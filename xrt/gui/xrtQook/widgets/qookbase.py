@@ -444,7 +444,7 @@ class XrtQookBase(qt.QMainWindow):
         methods = [self.addElement]*7 + [self.addPlot]
         pngs = ['add-source.png', 'add-oe.png', 'add-aperture.png',
                 'add-screen.png', 'add-material.png', 'add-figure-error.png',
-                'add-stage_3.png', 'add-plot.png']
+                'add-stage.png', 'add-plot.png']
         for menuName, amodule, afunction, aicon, tabName in zip(
                 menuNames, modules, methods, pngs, tabNames):
             amenuButton = qt.QToolButton()
