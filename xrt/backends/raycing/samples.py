@@ -34,8 +34,8 @@ class Sphere(Plate):
         z2 = self.r**2 - x**2 - y**2
         a = np.zeros_like(x)
         b = np.zeros_like(x)
-        a[z2 > 0] = -x[z2 > 0] / z2[z2 > 0]**(-0.5)  # -dz/dx
-        b[z2 > 0] = -y[z2 > 0] / z2[z2 > 0]**(-0.5)  # -dz/dy
+        a[z2 > 0] = x[z2 > 0] * z2[z2 > 0]**(-0.5)  # -dz/dx=x/z
+        b[z2 > 0] = y[z2 > 0] * z2[z2 > 0]**(-0.5)  # -dz/dy=y/z
         c = np.ones_like(x)
         norm = (a**2 + b**2 + 1)**0.5
         return [a/norm, b/norm, c/norm]
