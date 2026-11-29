@@ -355,6 +355,8 @@ class MountingFrame:
 
     @classmethod
     def get_argument_editor_hint(cls, argName):
+        if argName == 'axis' and hasattr(cls, '_axes'):
+            return {'editor': 'choice', 'choices': tuple(cls._axes)}
         if argName == 'direction' and hasattr(cls, 'direction'):
             return {'editor': 'choice', 'choices': ('1', '-1')}
         if argName == 'renderOptions':
