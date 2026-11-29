@@ -101,7 +101,6 @@ _ELEMENT_PRESETS = {
     'Pd': 'Palladium',
     'Pt': 'Platinum',
     'Rh': 'Rhodium',
-    'Si': 'Silicon',
     'Ti': 'Titanium',
     'W': 'Tungsten',
 }
@@ -114,6 +113,8 @@ def get_render_material(name, default, optical_material=None):
             elements = getattr(optical_material, 'elements', None)
             if elements is not None and len(elements) == 1:
                 symbol = getattr(elements[0], 'name', None)
+                if symbol == 'Si':
+                    return AUTO_MATERIALS['Si']
                 name = _ELEMENT_PRESETS.get(symbol, name)
         if name in RENDER_MATERIALS:
             return RENDER_MATERIALS[name]

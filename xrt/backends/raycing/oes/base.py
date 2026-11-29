@@ -136,7 +136,10 @@ class OE(OEMainMethods):
         *renderOptions*: dict or None
             Glow surface options. Use 'color' for a material preset or 'auto'
             to match the optical material when a preset exists. Use 'thickness'
-            for the rendered thickness in mm.
+            for the rendered thickness in mm. For coated and multilayer optics,
+            automatic color uses the exposed layer within the optical limits
+            and the substrate finish elsewhere. A missing optical limit lets
+            the coating span the full physical extent along that axis.
 
         *pitch, roll, yaw*: floats
             Rotations Rx, Ry, Rz, correspondingly, defined in the local system.

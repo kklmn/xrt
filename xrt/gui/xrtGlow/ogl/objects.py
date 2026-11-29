@@ -6,6 +6,7 @@ Created on Tue Jan 27 13:23:24 2026
 
 import copy
 import inspect
+from ctypes import c_void_p
 import numpy as np
 
 from .._utils import create_qt_buffer, update_qt_buffer
@@ -34,14 +35,14 @@ __author__ = "Roman Chernikov, Konstantin Klementiev"
 __date__ = "27 Jan 2026"
 
 
-def _set_surface_material(shader, material, isSelected):
+def _set_surface_material(shader, material, isSelected, uniform="frontMaterial"):
     ambient = SELECTED_AMBIENT if isSelected else material.ambient
-    shader.setUniformValue("frontMaterial.ambient", qt.QVector4D(*ambient, 1.))
-    shader.setUniformValue("frontMaterial.diffuse",
+    shader.setUniformValue(f"{uniform}.ambient", qt.QVector4D(*ambient, 1.))
+    shader.setUniformValue(f"{uniform}.diffuse",
                            qt.QVector4D(*material.diffuse, 1.))
-    shader.setUniformValue("frontMaterial.specular",
+    shader.setUniformValue(f"{uniform}.specular",
                            qt.QVector4D(*material.specular, 1.))
-    shader.setUniformValue("frontMaterial.shininess", material.shininess)
+    shader.setUniformValue(f"{uniform}.shininess", material.shininess)
 
 
 def contour_segments(paths, closed=False):
@@ -398,17 +399,17 @@ class OEMesh3D():
     uniform mat4 v_inv;
     uniform vec2 texlimitsx;
     uniform vec2 texlimitsy;
-    uniform vec2 texlimitsz;
     uniform sampler2D u_texture;
-    uniform float opacity;
+    uniform int useCoatingMask;
+    uniform sampler2D beamHistogram;
+    uniform int useBeamTexture;
+    uniform vec2 beamLimitsX;
+    uniform vec2 beamLimitsY;
+    uniform vec2 beamLimitsZ;
+    uniform float histogramOpacity;
     uniform float surfOpacity;
-    uniform int isApt;
 
     out vec4 fragColor;
-    float texOpacity;
-
-    vec2 texUV;
-    vec4 histColor;
 
     const int lightCount = 8;
     const vec3 lightDirections[8] = vec3[8](
@@ -439,48 +440,56 @@ class OEMesh3D():
     };
 
     uniform material frontMaterial;
+    uniform material coatingMaterial;
 
     void main()
     {
+      material surface = frontMaterial;
+      if (useCoatingMask != 0)
+        {
+          vec2 uv = (localPos.xy - vec2(texlimitsx.x, texlimitsy.x)) /
+                    vec2(texlimitsx.y - texlimitsx.x, texlimitsy.y - texlimitsy.x);
+          if (texture(u_texture, uv).r > 0.5)
+            surface = coatingMaterial;
+        }
       vec3 normalDirection = normalize(varyingNormalDirection);
       vec3 viewDirection = normalize(vec3(v_inv * vec4(0.0, 0.0, 0.0, 1.0) -
                                           w_position));
 
-      vec3 ambientLighting = vec3(scene_ambient) * vec3(frontMaterial.ambient);
+      vec3 ambientLighting = vec3(scene_ambient) * vec3(surface.ambient);
 
       vec3 diffuseReflection = vec3(0.0, 0.0, 0.0);
       vec3 specularReflection = vec3(0.0, 0.0, 0.0);
-      float gloss = max(frontMaterial.shininess * 1.6, 1.0);
+      float gloss = max(surface.shininess * 1.6, 1.0);
       for (int i = 0; i < lightCount; ++i)
         {
           vec3 lightDirection = normalize(lightDirections[i]);
           float normalLight = max(0.0, dot(normalDirection, lightDirection));
-          diffuseReflection += lightDiffuse * vec3(frontMaterial.diffuse) *
+          diffuseReflection += lightDiffuse * vec3(surface.diffuse) *
             normalLight;
           if (normalLight > 0.0)
             {
               specularReflection += lightSpecular *
-                vec3(frontMaterial.specular) *
+                vec3(surface.specular) *
                 pow(max(0.0, dot(reflect(-lightDirection, normalDirection),
                                  viewDirection)), gloss);
             }
         }
       diffuseReflection *= diffuseScale;
       specularReflection *= specularScale;
-      specularReflection += vec3(frontMaterial.specular) * fresnelScale *
+      specularReflection += vec3(surface.specular) * fresnelScale *
         pow(1.0 - max(0.0, dot(normalDirection, viewDirection)), 5.0);
-     texUV = vec2((localPos.x-texlimitsx.x)/(texlimitsx.y-texlimitsx.x),
-                 (localPos.y-texlimitsy.x)/(texlimitsy.y-texlimitsy.x));
-
-     texOpacity = surfOpacity;
-     if (texUV.x>0 && texUV.x<1 && texUV.y>0 && texUV.y<1 &&
-         localPos.z<texlimitsz.y && localPos.z>texlimitsz.x) {
-         histColor = texture(u_texture, texUV);
-         if (isApt>0) texOpacity = 0.; }
-     else
-         histColor = vec4(0, 0, 0, 0);
       fragColor = vec4(ambientLighting + diffuseReflection +
-                       specularReflection, texOpacity) + histColor*opacity;
+                       specularReflection, surfOpacity);
+      if (useBeamTexture != 0)
+        {
+          vec2 uv = (localPos.xy - vec2(beamLimitsX.x, beamLimitsY.x)) /
+                    vec2(beamLimitsX.y - beamLimitsX.x, beamLimitsY.y - beamLimitsY.x);
+          if (all(greaterThan(uv, vec2(0.0))) &&
+              all(lessThan(uv, vec2(1.0))) &&
+              localPos.z >= beamLimitsZ.x && localPos.z <= beamLimitsZ.y)
+            fragColor.rgb += texture(beamHistogram, uv).rgb * histogramOpacity;
+        }
     }
     '''
 
@@ -753,16 +762,6 @@ class OEMesh3D():
     """
 
     def __init__(self, parentOE, parentWidget):
-        self.emptyTex = qt.QOpenGLTexture(
-                qt.QImage(np.zeros((256, 256, 4)),
-                          256, 256, qt.QImage.Format_RGBA8888))
-        self.defaultLimits = np.array([[-1.]*3, [1.]*3])
-#        print("def shape", self.defaultLimits.shape)
-#        texture.save(str(oe.name)+"_beam_hist.png")
-#        if hasattr(meshObj, 'beamTexture'):
-#            oe.beamTexture.setData(texture)
-#        meshObj.beamTexture[nsIndex] = qg.QOpenGLTexture(texture)
-#        meshObj.beamLimits[nsIndex] = beamLimits
         self.oe = parentOE
         self.parent = parentWidget
         self.isStl = False
@@ -771,6 +770,8 @@ class OEMesh3D():
         self.vao = {}
         self.vao_c = {}
         self.ibo = {}
+        self.opticalFaces = {}
+        self.coatingTextures = {}
         self.beamTexture = {}
         self.beamLimits = {}
         self.transMatrix = {}
@@ -1842,6 +1843,7 @@ class OEMesh3D():
             allIndices = triangulate_polar_grid(*localTiles)
         else:
             allIndices = triangulate_grid(*localTiles)
+        faceIndexCount = allIndices.size
 
         if not isPlate:
             bottomPoints = points.copy()
@@ -2051,13 +2053,14 @@ class OEMesh3D():
                 contourPoints = contourPoints[:, [0, 2, 1]]
                 allNormals[:, [1, 2]] = allNormals[:, [2, 1]]
         self.contourVertices[nsIndex] = contourPoints
-        return allSurfaces, allNormals, allIndices
+        return allSurfaces, allNormals, allIndices, faceIndexCount
 
     def prepare_surface_mesh(self, nsIndex=0, updateMesh=False,
                              autoSize=False):
 
         self.sync_rendering_settings()
         gl.glGetError()
+        self.opticalFaces.pop(nsIndex, None)
 
         is2ndXtal = False
 
@@ -2109,16 +2112,20 @@ class OEMesh3D():
             xLimits, yLimits = self.get_limits(nsIndex, is2ndXtal, autoSize)
             self.xLimits = copy.deepcopy(xLimits)
             self.yLimits = copy.deepcopy(yLimits)
-            allSurfaces, allNormals, allIndices =\
+            allSurfaces, allNormals, allIndices, faceCount = \
                 self.generate_surface_local_f(nsIndex, is2ndXtal,
                                               xLimits, yLimits)
+            if is_oe(self.oe):
+                self.opticalFaces[nsIndex] = (
+                    faceCount, tuple(xLimits), tuple(yLimits))
 
         self.allSurfaces = allSurfaces
         self.allNormals = allNormals
         self.allIndices = allIndices
 
-        self._upload_surface(nsIndex, allSurfaces, allNormals, allIndices,
-                             updateMesh=updateMesh)
+        # Qt needs contiguous vertex data, including for transposed face arrays.
+        self._upload_surface(nsIndex, allSurfaces.copy(), allNormals.copy(),
+                             allIndices, updateMesh=updateMesh)
         self.prepare_contour(nsIndex, self.contourVertices.pop(nsIndex))
 
     def _upload_surface(self, nsIndex, points, normals, indices=None,
@@ -2288,9 +2295,13 @@ class OEMesh3D():
             gl.glGetError()
             self.vao[nsIndex] = None
 
-        for tex in self.beamTexture.values():
-            if tex is not None:
-                tex.destroy()
+        for _, texture in self.coatingTextures.values():
+            texture.destroy()
+        self.coatingTextures.clear()
+        self.opticalFaces.clear()
+        for texture in self.beamTexture.values():
+            if texture is not None:
+                texture.destroy()
         self.beamTexture.clear()
         self.beamLimits.clear()
         self.transMatrix.clear()
@@ -2305,10 +2316,6 @@ class OEMesh3D():
             self.grid_vbo = None
 
         self._destroy_trajectory_buffers()
-
-        if self.emptyTex is not None:
-            self.emptyTex.destroy()
-            self.emptyTex = None
 
     def _destroy_trajectory_buffers(self):
         for bufferName in ('trajectory_vbo_vertices',
@@ -2885,19 +2892,45 @@ class OEMesh3D():
         return self.transMatrix[0] if is_aperture(self.oe) else\
             self.transMatrix[oeIndex]*rotOffsets
 
+    def _coating_texture(self, index, physX, physY):
+        """Cache the coating mask for the active optical limits."""
+        suffix = '2' if index == 1 else ''
+        optX = getattr(self.oe, f'surfOptX{suffix}', None)
+        optY = getattr(self.oe, f'surfOptY{suffix}', None)
+
+        optX = physX if optX is None else tuple(optX)
+        optY = physY if optY is None else tuple(optY)
+        key = physX, physY, optX, optY
+        previous, texture = self.coatingTextures.get(index, (None, None))
+        if key == previous:
+            return texture
+
+        size = 256
+        u = (np.arange(size) + 0.5) / size
+        x = physX[0] + u * (physX[1] - physX[0])
+        y = physY[0] + u * (physY[1] - physY[0])
+        insideX = (x >= optX[0]) & (x <= optX[1])
+        insideY = (y >= optY[0]) & (y <= optY[1])
+        mask = (insideY[:, None] & insideX).astype(np.uint8) * 255
+
+        Tex = qt.QOpenGLTexture
+        if texture is None:
+            texture = Tex(Tex.Target2D)
+            texture.setSize(size, size)
+            texture.setFormat(Tex.R8_UNorm)
+            texture.setMipLevels(1)
+            texture.setMinificationFilter(Tex.Nearest)
+            texture.setMagnificationFilter(Tex.Nearest)
+            texture.setWrapMode(Tex.ClampToEdge)
+            texture.allocateStorage(Tex.Red, Tex.UInt8)
+        texture.setData(Tex.Red, Tex.UInt8, mask.tobytes())
+        self.coatingTextures[index] = key, texture
+        return texture
+
     def render_surface(self, mMod, mView, mProj, oeIndex=0,
                        isSelected=False, shader=None, material=None):
 
         vao = self.vao[oeIndex]
-
-        beamTexture = self.beamTexture[oeIndex] if len(self.beamTexture) > 0\
-            else self.emptyTex  # what if there's no texture?
-        beamLimits = self.beamLimits[oeIndex] if len(self.beamLimits) > 0\
-            else self.defaultLimits
-
-        xLimits, yLimits, zLimits =\
-            beamLimits[:, 0], beamLimits[:, 1], beamLimits[:, 2]
-
         options = getattr(self.oe, 'renderOptions', None) or {}
         surfOpacity = 1.0
         if is_screen(self.oe):
@@ -2905,8 +2938,6 @@ class OEMesh3D():
             surfOpacity = 0.75 if opacity is None else opacity
         elif is_plate(self.oe):
             surfOpacity = 0.85
-#        elif is_aperture(self.oe):
-#            xLimits, yLimits = self.xLimits, self.yLimits
 
         oeOrientation = self.surface_orientation(oeIndex)
 
@@ -2923,10 +2954,6 @@ class OEMesh3D():
 #        mvp = mMod*oeOrientation*mView
         shader.setUniformValue("m_3x3_inv_transp", model.normalMatrix())
         shader.setUniformValue("v_inv", mView.inverted()[0])
-
-        shader.setUniformValue("texlimitsx", qt.QVector2D(*xLimits))
-        shader.setUniformValue("texlimitsy", qt.QVector2D(*yLimits))
-        shader.setUniformValue("texlimitsz", qt.QVector2D(*zLimits))
 
         if self.oe is None:
             default = 'Steel'
@@ -2952,25 +2979,61 @@ class OEMesh3D():
                     opticalMaterial = opticalMaterial[self.oe.curSurface]
                 except (IndexError, TypeError):
                     opticalMaterial = None
+        layered = isinstance(opticalMaterial, rmats.Multilayer)
+        substrate = opticalMaterial.substrate if layered else opticalMaterial
         _set_surface_material(
-            shader, get_render_material(material, default, opticalMaterial),
+            shader, get_render_material(material, default, substrate),
             isSelected)
-
-        shader.setUniformValue("opacity", float(self.parent.pointOpacity*2))
         shader.setUniformValue("surfOpacity", float(surfOpacity))
-        shader.setUniformValue("isApt", 0)
+        shader.setUniformValue("useCoatingMask", 0)
 
-        if beamTexture is not None:
-            beamTexture.bind()
+        histogram = self.beamTexture.get(oeIndex)
+        histogramLimits = self.beamLimits.get(oeIndex)
+        useHistogram = histogram is not None and histogramLimits is not None
+        shader.setUniformValue("useBeamTexture", int(useHistogram))
+        if useHistogram:
+            for axis, limits in zip('XYZ', np.asarray(histogramLimits).T):
+                shader.setUniformValue(
+                    f"beamLimits{axis}", qt.QVector2D(*limits))
+            pointOpacity = getattr(self.parent, 'pointOpacity', 0.5)
+            shader.setUniformValue("histogramOpacity", float(2 * pointOpacity))
+            shader.setUniformValue("beamHistogram", 0)
+            histogram.bind(0)
 
         if self.isStl:
             gl.glDrawArrays(gl.GL_TRIANGLES, 0, arrLen)
         else:
-            gl.glDrawElements(gl.GL_TRIANGLES, arrLen,
-                              gl.GL_UNSIGNED_INT, [])
+            faceCount = 0
+            if layered and oeIndex in self.opticalFaces:
+                count, physX, physY = self.opticalFaces[oeIndex]
+                if count and physX[0] < physX[1] and physY[0] < physY[1]:
+                    layer = (opticalMaterial.coating
+                             if isinstance(opticalMaterial, rmats.Coated)
+                             else opticalMaterial.tLayer)
+                    _set_surface_material(
+                        shader, get_render_material('auto', default, layer),
+                        isSelected, uniform="coatingMaterial")
+                    texture = self._coating_texture(oeIndex, physX, physY)
+                    shader.setUniformValue("texlimitsx", qt.QVector2D(*physX))
+                    shader.setUniformValue("texlimitsy", qt.QVector2D(*physY))
+                    textureUnit = int(useHistogram)
+                    shader.setUniformValue("u_texture", textureUnit)
+                    texture.bind(textureUnit)
+                    shader.setUniformValue("useCoatingMask", 1)
+                    try:
+                        gl.glDrawElements(gl.GL_TRIANGLES, count,
+                                          gl.GL_UNSIGNED_INT, None)
+                    finally:
+                        texture.release(textureUnit)
+                        shader.setUniformValue("useCoatingMask", 0)
+                    faceCount = count
 
-        if beamTexture is not None:
-            beamTexture.release()
+            if arrLen > faceCount:
+                offset = c_void_p(faceCount * np.dtype(np.uint32).itemsize)
+                gl.glDrawElements(gl.GL_TRIANGLES, arrLen - faceCount,
+                                  gl.GL_UNSIGNED_INT, offset)
+        if useHistogram:
+            histogram.release(0)
         shader.release()
         vao.release()
 
