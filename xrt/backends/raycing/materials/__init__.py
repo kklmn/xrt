@@ -103,6 +103,7 @@ allArguments = (
     'c', 'alpha', 'beta', 'gamma', 'atoms', 'atomsXYZ', 'atomsFraction',
     'tK')
 
+import numpy as np
 import collections
 __allSectioned__ = collections.OrderedDict([
     ('Material', None),
@@ -113,7 +114,6 @@ __allSectioned__ = collections.OrderedDict([
     ('Advanced', ('Powder', 'CrystalHarmonics', 'MonoCrystal',
                   'EmptyMaterial'))
     ])
-
 
 from ... import raycing
 from ..physconsts import CH, CHBAR
@@ -145,4 +145,4 @@ class EmptyMaterial(object):
                 str(raycing.uuid.uuid4())
 
     def get_refractive_index(self, E):
-        return 1.
+        return np.ones_like(E)

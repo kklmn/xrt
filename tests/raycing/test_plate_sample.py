@@ -22,12 +22,12 @@ import xrt.backends.raycing.materials.elemental as rme
 import xrt.plotter as xrtp
 import xrt.runner as xrtr
 
-# case = '15keV'
-# E0 = 15000.
-case = '5keV'
-E0 = 5000.
+case = '15keV'
+E0 = 15000.
+# case = '5keV'
+# E0 = 5000.
 
-repeats, nrays = 1, 4e6
+repeats, nrays = 1, 1e6
 bins, ppb = 256, 1
 binsS, ppbS = 512, 1
 # binsE, ppbE = 2000, 1

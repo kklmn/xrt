@@ -1036,9 +1036,13 @@ class OEMainMethods(object):
                     n1overn2 = refractive_index / vacuum_refractive_index
                 signN = np.sign(-beamInDotNormal)
                 n1overn2cosTheta1 = -n1overn2 * beamInDotNormal
-                cosTheta2 = signN * \
-                    np.sqrt(1 - n1overn2**2 + n1overn2cosTheta1**2)
+                radicand = 1 - n1overn2**2 + n1overn2cosTheta1**2
+                cosTheta2 = np.zeros(goodNsum)
+                cosTheta2[radicand > 0] = signN[radicand > 0] * \
+                    np.sqrt(radicand[radicand > 0])
                 dn = (n1overn2cosTheta1 - cosTheta2)
+                dn[radicand < 0] = 0
+                n1overn2[radicand < 0] = 1
                 lb.a[goodN] = lb.a[goodN] * n1overn2 + oeNormal[0]*dn
                 lb.b[goodN] = lb.b[goodN] * n1overn2 + oeNormal[1]*dn
                 lb.c[goodN] = lb.c[goodN] * n1overn2 + oeNormal[2]*dn
