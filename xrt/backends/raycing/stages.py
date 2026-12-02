@@ -3,11 +3,67 @@
 Positioning stages
 ------------------
 
-MountingFrame provides a rigid mount for a group of elements. LinearStage
-and RotationStage add actuator motion. The globalPose describes the base
-and the mountPose describes the attachment for children. They coincide for
-a rigid frame. Distances are in mm. Euler angles follow the xrt OE
-convention and are stored in radians.
+A :class:`MountingFrame` carries optical elements or other frames.
+:class:`LinearStage` and :class:`RotationStage` add actuator motion.
+
+For a worked example, see :ref:`kinematics-tutorial`.
+
+* **Pose** describes an origin and orientation relative to a reference
+  frame. Its translation is in mm. Its orientation can be expressed by
+  local X and Z axes or by Euler angles in the xrt rotation convention.
+  Numeric angles are in radians.
+* **mount** is set on the child and identifies the parent frame or stage
+  that carries it. An unmounted frame or stage uses its authored center
+  and angles in world coordinates.
+* **mountOffset** is set on the child and gives its placement relative to
+  the parent's attachment. Its center and orientation are expressed in
+  the attachment's local coordinates. The default is the identity pose.
+* **globalPose** is the resolved world pose of the object's origin and
+  axes. For a stage it describes the stage base.
+* **mountPose** is the resolved world pose of the attachment offered to
+  children. On a rigid frame it equals ``globalPose``. On a stage it also
+  includes the actuator motion in the base's local coordinates.
+
+For a single parent, the child's world pose is the result of the product
+``parent.mountPose @ child.mountOffset``.
+
+A frame on two or three supports uses the pose computed from the support
+attachments as the reference for its ``mountOffset``.
+
+.. rubric:: Center and Euler angles
+
+A ``Pose(center=..., pitch=..., roll=..., yaw=...)`` groups the familiar
+xrt placement fields. *center* locates the local origin in mm. *pitch*,
+*roll* and *yaw* describe the orientation about X, Y and Z, respectively,
+with the rotations composed according to *rotationSequence*.
+
+* For an unmounted frame or stage, set its ``center``, ``pitch``,
+  ``roll`` and ``yaw`` to place its base in world coordinates. The
+  constructor's ``pose=`` argument supplies those same values as a bundle.
+* To place a mounted child, supply the same fields in its ``mountOffset``.
+  Its ``mountOffset.center`` and Euler angles are measured in the parent's
+  attachment coordinates. The child's regular ``center`` reports
+  ``globalPose.center``, and its regular angles express
+  ``globalPose.orientation`` in its own Euler convention. For OEs, this
+  includes the beamline reference orientation.
+* Changing a stage's ``position`` moves its ``mountPose`` and the children
+  attached to it. The stage's own ``center`` and angles describe its base.
+
+For example, rolling a slide by 90 degrees points its local +Z along
+world +X.
+
+.. code-block:: python
+
+    from xrt.backends.raycing.stages import LinearStage, MountingFrame, Pose
+
+    slide = LinearStage(center=(0, 1000, 0), roll='90 deg',
+                        axis='z', position=2)
+    child = MountingFrame(mount=slide, mountOffset=Pose(center=(0, 0, 10)))
+
+The 2 mm travel puts ``slide.mountPose.center`` at (2, 1000, 0). The
+child's 10 mm local Z offset puts ``child.center`` at (12, 1000, 0).
+With zero angles in its ``mountOffset``, the child inherits the slide's
+90-degree roll.
 
 The legacy Tripod, OneXStage and TwoXStages classes work in both directions:
 they set the primary stages given the OE orientation and, inversely, find the
@@ -289,13 +345,16 @@ class MountingFrame:
             unmounted or to extract its Euler angles when mounted.
 
         *pose*: :class:`Pose` or None
-            Optional unmounted placement. Takes precedence over *center*,
-            *pitch*, *roll* and *yaw*.
+            Constructor shorthand for the authored unmounted placement.
+            A precomputed pose, such as one from :meth:`Pose.from_matrix`,
+            supplies *center*, *pitch*, *roll* and *yaw*. The orientation is
+            expressed using the frame's *rotationSequence* and *positionRoll*.
+            The frame stores the resulting center and angles.
 
         *mount*: :class:`MountingFrame`, name, UUID or None
-            Parent frame or stage. While mounted, *center*, *pitch*, *roll*
-            and *yaw* are world readouts. The authored placement is used
-            when detached.
+            Parent frame or stage, or the first support in a multi-support
+            mount. While mounted, *center*, *pitch*, *roll* and *yaw* are
+            resolved world readouts. Detaching restores the authored placement.
 
         *mount2, mount3*: :class:`LinearStage`, name, UUID or None
             Additional supports for a dual mount or tripod. Supports must be
@@ -307,8 +366,9 @@ class MountingFrame:
             midpoint or centroid. Defaults to mount.
 
         *mountOffset*: :class:`Pose`, mapping or None
-            Pose relative to the parent attachment or to the frame computed
-            from the support points. Defaults to the identity pose.
+            Placement of this frame in the local coordinates of the parent
+            attachment or the frame computed from the supports. Defaults
+            to the identity pose.
 
         *bl*: :class:`~xrt.backends.raycing.BeamLine` or None
             Beamline that registers the mount and resolves named parents.
@@ -549,6 +609,7 @@ class MountingFrame:
 
     @property
     def mount(self):
+        """Parent frame, stage or first support that carries this frame."""
         return self._mount
 
     @mount.setter
@@ -667,6 +728,7 @@ class MountingFrame:
 
     @property
     def mountOffset(self):
+        """Local placement relative to the parent attachment or supports."""
         return self._mountOffset
 
     @mountOffset.setter
