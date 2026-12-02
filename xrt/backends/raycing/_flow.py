@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 
 import time
+import logging
 import queue
 
 from ._sets_units import (
@@ -9,6 +10,10 @@ from ._flow_utils import parametrize, format_energy_input
 from .singletons import is_sequence
 
 from .beamline import BeamLine, _DEBUG_
+from .stages import update_stage
+
+
+logger = logging.getLogger(__name__)
 
 
 DEFAULT_OUTPUT_POLICY = {
@@ -18,6 +23,7 @@ DEFAULT_OUTPUT_POLICY = {
     'footprints': True,
     'diagnostics': True,
     'progress': True,
+    'epics_readbacks': False,
 }
 
 
@@ -34,7 +40,9 @@ def propagationProcess(q_in, q_out, with_epics_histograms=False,
             pass
         else:
             try:
-                handler.process_message(message)
+                reply = handler.process_message(message)
+                if reply is not None:
+                    q_out.put(reply)
             except Exception as e:
                 if _DEBUG_:
                     raise
@@ -224,7 +232,7 @@ class MessageHandler:
             return arrayValue
         if hasattr(arrayValue, 'tolist'):
             arrayValue = arrayValue.tolist()
-        elif isinstance(arrayValue, tuple):
+        elif isinstance(arrayValue, (tuple, list)):
             arrayValue = list(arrayValue)
 
         for fList in compoundArgs.values():
@@ -257,11 +265,37 @@ class MessageHandler:
             self.bl.init_material_from_json(objuuid, kwargs)
         elif object_type == 'fe':
             self.bl.init_fe_from_json(objuuid, kwargs)
+        elif object_type == 'stage':
+            try:
+                self.bl.init_stage_from_json(objuuid, kwargs)
+            except (AttributeError, ImportError, KeyError, TypeError,
+                    ValueError, OverflowError) as error:
+                logger.warning('Stage %s could not be created: %s', objuuid, error)
 
         if self.autoUpdate:
             if object_type in ['oe']:
                 self.needUpdate = True
                 self.startEl = objuuid
+
+    def _epics_readback_message(self, elements):
+        from .epics.records import MOTOR_FIELDS, POSE_FIELDS
+        from .stages import Stage
+
+        readbacks = []
+        motor_attrs = tuple(dict.fromkeys(attr for _, attr, _, _ in MOTOR_FIELDS))
+        for uuid, element in elements:
+            if isinstance(element, Stage):
+                readbacks.extend((uuid, attr, getattr(element, attr))
+                                 for attr in motor_attrs)
+            if getattr(element, 'mount', None) is not None:
+                for attr in POSE_FIELDS:
+                    value = getattr(element, attr, None)
+                    if value is not None:
+                        readbacks.append((uuid, attr, value))
+        return {
+            'epics_readbacks': readbacks,
+            'will_propagate': self.needUpdate and not self.stop,
+        }
 
     def handle_modify(self, message):
 #        print(message)
@@ -276,7 +310,10 @@ class MessageHandler:
                 element = eLine[0]
                 for key, value in kwargs.items():
                     if isinstance(value, str):
-                        value = parametrize(value)
+                        if key == 'mount':
+                            value = None if value == 'None' else value
+                        else:
+                            value = parametrize(value)
                     args = key.split('.')
                     arg = args[0]
                     if len(args) > 1:
@@ -291,7 +328,8 @@ class MessageHandler:
                             if elId == objuuid:
                                 del self.bl.oenamesToUUIDs[oeName]
                         self.bl.oenamesToUUIDs[str(element.name)] = objuuid
-                    if arg.lower().startswith('center'):
+                    if (arg.lower().startswith('center') or
+                            arg in ('mount', 'mountOffset')):
                         self.bl.sort_flow()
 
                 if self.autoUpdate:
@@ -308,6 +346,25 @@ class MessageHandler:
                 if not (len(modified_kwargs) == 1 and
                         (modified_kwargs.keys() & renderOnlyArgSet)):
                     self._set_start_element(modifiedEl)
+                if (self.output_policy.get('epics_readbacks') and
+                        getattr(element, 'mount', None) is not None and
+                        modified_kwargs.keys() & {
+                            'mount', 'mountOffset', 'positionRoll',
+                            'rotationSequence'}):
+                    return self._epics_readback_message(((objuuid, element),))
+        elif object_type == 'stage':
+            stage = self.bl.stagesDict.get(objuuid)
+            if stage is None:
+                return
+            update_stage(stage, kwargs)
+
+            if kwargs.keys() - renderOnlyArgSet - {'uuid', 'bl'}:
+                self._restart_from_stage(stage)
+                if self.output_policy.get('epics_readbacks'):
+                    elements = [(objuuid, stage)]
+                    elements.extend(self.bl.iter_stage_dependents(
+                        stage, include_stages=True))
+                    return self._epics_readback_message(elements)
         elif object_type == 'mat':
             # element = self.bl.materialsDict.get(objuuid)
             # We reinstantiate the material object instead of updating. Single-
@@ -437,6 +494,9 @@ class MessageHandler:
             if self.autoUpdate and self.startEl is not None:
                 self.needUpdate = True
 
+        elif object_type == 'stage':
+            self.bl.delete_stage_by_id(objuuid)
+
     def handle_start(self, message):
         print("Starting processing loop.")
         self.stop = False
@@ -481,6 +541,22 @@ class MessageHandler:
         print("Stopping processing loop.")
         self.stop = True
 
+    def _restart_from_stage(self, stage):
+        affected = list(self.bl.iter_stage_dependents(stage))
+        if not affected:
+            return
+        self.bl.sort_flow()
+        for oeid, element in affected:
+            if oeid not in self.bl.flowU:
+                continue
+            if hasattr(element, 'propagate'):
+                # Apertures can mark the upstream rays lost in place.
+                args = next(iter(self.bl.flowU[oeid].values()), {})
+                oeid = args.get('beam', oeid)
+            self._set_start_element(oeid)
+        if self.autoUpdate and self.startEl is not None:
+            self.needUpdate = True
+
     def _set_start_element(self, oeid):
         keys = list(self.bl.flowU.keys())
         if oeid not in keys:
@@ -511,6 +587,6 @@ class MessageHandler:
                            'start'):
                 self.mode = 'update'
             # print(message)
-            handler(message)
+            return handler(message)
         else:
             print(f"Unknown command: {command}")

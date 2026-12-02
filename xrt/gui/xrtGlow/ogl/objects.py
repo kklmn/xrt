@@ -6,11 +6,13 @@ Created on Tue Jan 27 13:23:24 2026
 
 import copy
 import inspect
+from ctypes import c_void_p
 import numpy as np
 
 from .._utils import create_qt_buffer, update_qt_buffer
 from .._utils import (is_oe, is_dcm, is_plate, is_aperture, is_screen)
-from .._constants import (ambient, diffuse, specular, shininess)
+from ...commons.render_materials import (
+    AUTO_MATERIALS, SELECTED_AMBIENT, get_render_material)
 
 from ...commons import qt
 from ...commons import gl
@@ -31,6 +33,16 @@ except ImportError:
 
 __author__ = "Roman Chernikov, Konstantin Klementiev"
 __date__ = "27 Jan 2026"
+
+
+def _set_surface_material(shader, material, isSelected, uniform="frontMaterial"):
+    ambient = SELECTED_AMBIENT if isSelected else material.ambient
+    shader.setUniformValue(f"{uniform}.ambient", qt.QVector4D(*ambient, 1.))
+    shader.setUniformValue(f"{uniform}.diffuse",
+                           qt.QVector4D(*material.diffuse, 1.))
+    shader.setUniformValue(f"{uniform}.specular",
+                           qt.QVector4D(*material.specular, 1.))
+    shader.setUniformValue(f"{uniform}.shininess", material.shininess)
 
 
 def contour_segments(paths, closed=False):
@@ -387,17 +399,17 @@ class OEMesh3D():
     uniform mat4 v_inv;
     uniform vec2 texlimitsx;
     uniform vec2 texlimitsy;
-    uniform vec2 texlimitsz;
     uniform sampler2D u_texture;
-    uniform float opacity;
+    uniform int useCoatingMask;
+    uniform sampler2D beamHistogram;
+    uniform int useBeamTexture;
+    uniform vec2 beamLimitsX;
+    uniform vec2 beamLimitsY;
+    uniform vec2 beamLimitsZ;
+    uniform float histogramOpacity;
     uniform float surfOpacity;
-    uniform int isApt;
 
     out vec4 fragColor;
-    float texOpacity;
-
-    vec2 texUV;
-    vec4 histColor;
 
     const int lightCount = 8;
     const vec3 lightDirections[8] = vec3[8](
@@ -428,48 +440,56 @@ class OEMesh3D():
     };
 
     uniform material frontMaterial;
+    uniform material coatingMaterial;
 
     void main()
     {
+      material surface = frontMaterial;
+      if (useCoatingMask != 0)
+        {
+          vec2 uv = (localPos.xy - vec2(texlimitsx.x, texlimitsy.x)) /
+                    vec2(texlimitsx.y - texlimitsx.x, texlimitsy.y - texlimitsy.x);
+          if (texture(u_texture, uv).r > 0.5)
+            surface = coatingMaterial;
+        }
       vec3 normalDirection = normalize(varyingNormalDirection);
       vec3 viewDirection = normalize(vec3(v_inv * vec4(0.0, 0.0, 0.0, 1.0) -
                                           w_position));
 
-      vec3 ambientLighting = vec3(scene_ambient) * vec3(frontMaterial.ambient);
+      vec3 ambientLighting = vec3(scene_ambient) * vec3(surface.ambient);
 
       vec3 diffuseReflection = vec3(0.0, 0.0, 0.0);
       vec3 specularReflection = vec3(0.0, 0.0, 0.0);
-      float gloss = max(frontMaterial.shininess * 1.6, 120.0);
+      float gloss = max(surface.shininess * 1.6, 1.0);
       for (int i = 0; i < lightCount; ++i)
         {
           vec3 lightDirection = normalize(lightDirections[i]);
           float normalLight = max(0.0, dot(normalDirection, lightDirection));
-          diffuseReflection += lightDiffuse * vec3(frontMaterial.diffuse) *
+          diffuseReflection += lightDiffuse * vec3(surface.diffuse) *
             normalLight;
           if (normalLight > 0.0)
             {
               specularReflection += lightSpecular *
-                vec3(frontMaterial.specular) *
+                vec3(surface.specular) *
                 pow(max(0.0, dot(reflect(-lightDirection, normalDirection),
                                  viewDirection)), gloss);
             }
         }
       diffuseReflection *= diffuseScale;
       specularReflection *= specularScale;
-      specularReflection += vec3(frontMaterial.specular) * fresnelScale *
+      specularReflection += vec3(surface.specular) * fresnelScale *
         pow(1.0 - max(0.0, dot(normalDirection, viewDirection)), 5.0);
-     texUV = vec2((localPos.x-texlimitsx.x)/(texlimitsx.y-texlimitsx.x),
-                 (localPos.y-texlimitsy.x)/(texlimitsy.y-texlimitsy.x));
-
-     texOpacity = surfOpacity;
-     if (texUV.x>0 && texUV.x<1 && texUV.y>0 && texUV.y<1 &&
-         localPos.z<texlimitsz.y && localPos.z>texlimitsz.x) {
-         histColor = texture(u_texture, texUV);
-         if (isApt>0) texOpacity = 0.; }
-     else
-         histColor = vec4(0, 0, 0, 0);
       fragColor = vec4(ambientLighting + diffuseReflection +
-                       specularReflection, texOpacity) + histColor*opacity;
+                       specularReflection, surfOpacity);
+      if (useBeamTexture != 0)
+        {
+          vec2 uv = (localPos.xy - vec2(beamLimitsX.x, beamLimitsY.x)) /
+                    vec2(beamLimitsX.y - beamLimitsX.x, beamLimitsY.y - beamLimitsY.x);
+          if (all(greaterThan(uv, vec2(0.0))) &&
+              all(lessThan(uv, vec2(1.0))) &&
+              localPos.z >= beamLimitsZ.x && localPos.z <= beamLimitsZ.y)
+            fragColor.rgb += texture(beamHistogram, uv).rgb * histogramOpacity;
+        }
     }
     '''
 
@@ -674,7 +694,7 @@ class OEMesh3D():
 
       vec3 diffuseReflection = vec3(0.0, 0.0, 0.0);
       vec3 specularReflection = vec3(0.0, 0.0, 0.0);
-      float gloss = max(frontMaterial.shininess * 1.6, 120.0);
+      float gloss = max(frontMaterial.shininess * 1.6, 1.0);
       for (int i = 0; i < lightCount; ++i)
         {
           vec3 lightDirection = normalize(lightDirections[i]);
@@ -742,16 +762,6 @@ class OEMesh3D():
     """
 
     def __init__(self, parentOE, parentWidget):
-        self.emptyTex = qt.QOpenGLTexture(
-                qt.QImage(np.zeros((256, 256, 4)),
-                          256, 256, qt.QImage.Format_RGBA8888))
-        self.defaultLimits = np.array([[-1.]*3, [1.]*3])
-#        print("def shape", self.defaultLimits.shape)
-#        texture.save(str(oe.name)+"_beam_hist.png")
-#        if hasattr(meshObj, 'beamTexture'):
-#            oe.beamTexture.setData(texture)
-#        meshObj.beamTexture[nsIndex] = qg.QOpenGLTexture(texture)
-#        meshObj.beamLimits[nsIndex] = beamLimits
         self.oe = parentOE
         self.parent = parentWidget
         self.isStl = False
@@ -760,6 +770,8 @@ class OEMesh3D():
         self.vao = {}
         self.vao_c = {}
         self.ibo = {}
+        self.opticalFaces = {}
+        self.coatingTextures = {}
         self.beamTexture = {}
         self.beamLimits = {}
         self.transMatrix = {}
@@ -773,6 +785,7 @@ class OEMesh3D():
         self.vbo_contour = {}
         self.contourLengths = {}
         self.contourVertices = {}
+        self.surfaceBounds = {}
         self._firstPlateEdges = None
         self.trajectory = None
         self.trajectory_vao = None
@@ -789,15 +802,7 @@ class OEMesh3D():
         self.envelope_instance_count = 0
         self.envelope_step = None
 
-        if self.parent is not None:
-            self.sync_rendering_settings()
-        else:
-            self.oeThickness = 5
-            self.apertureThickness = 0.1
-            self.apertureBladeWidth = 5
-            self.apertureDefaultSpan = 10
-            self.slitThicknessFraction = 50
-            self.tiles = [25, 25]
+        self.sync_rendering_settings()
         self.showLocalAxes = False
         self.isEnabled = False
         self.stencilNum = 0
@@ -855,23 +860,35 @@ class OEMesh3D():
 
     def sync_rendering_settings(self):
         if self.parent is None:
-            return
-        self.oeThickness = self.parent.oeThickness
-        self.apertureBladeWidth = self.parent.apertureBladeWidth
-        self.apertureDefaultSpan = self.parent.apertureDefaultSpan
-        self.apertureThickness = self.parent.apertureThickness
-        self.slitThicknessFraction = self.parent.slitThicknessFraction
-        self.tiles = self.parent.tiles
+            self.oeThickness = 5
+            self.apertureThickness = 0.1
+            self.apertureBladeWidth = 5
+            self.apertureDefaultSpan = 10
+            self.slitThicknessFraction = 50
+            self.tiles = [25, 25]
+        else:
+            self.oeThickness = self.parent.oeThickness
+            self.apertureBladeWidth = self.parent.apertureBladeWidth
+            self.apertureDefaultSpan = self.parent.apertureDefaultSpan
+            self.apertureThickness = self.parent.apertureThickness
+            self.slitThicknessFraction = self.parent.slitThicknessFraction
+            self.tiles = self.parent.tiles
 
-        renderSize = getattr(self.oe, 'renderSize', None)
-        if isinstance(renderSize, dict):
-            for attrName in ('slitThicknessFraction',
-                             'apertureBladeWidth',
-                             'apertureDefaultSpan',
-                             'apertureThickness'):
-                localValue = renderSize.get(attrName)
-                if localValue is not None:
-                    setattr(self, attrName, localValue)
+        options = getattr(self.oe, 'renderOptions', None) or {}
+        self.apertureStyle = options.get('style') or getattr(
+            self.oe, 'renderStyle', None)
+        if is_aperture(self.oe):
+            legacySizes = getattr(self.oe, 'renderSize', None) or {}
+            for attrName, key in (
+                    ('slitThicknessFraction', 'slitThicknessFraction'),
+                    ('apertureBladeWidth', 'apertureBladeWidth'),
+                    ('apertureDefaultSpan', 'apertureDefaultSpan'),
+                    ('apertureThickness', 'thickness')):
+                value = options.get(key)
+                if value is None:
+                    value = legacySizes.get(attrName)
+                if value is not None:
+                    setattr(self, attrName, value)
 
     def get_aperture_frame_width(self, renderStyle=None):
         if renderStyle != 'mask':
@@ -1024,7 +1041,13 @@ class OEMesh3D():
     def generate_disk_ring_segment(
             rmin=0, rmax=10, phimin=0, phimax=2*np.pi,
             thickness=0.1, radial_steps=5, angular_steps=60,
-            center_z=0.0, dtype=np.float32):
+            center_z=0.0, dtype=np.float32, chordOffset=None):
+        """Build a cylinder sector or a solid section closed by y=chordOffset."""
+        if chordOffset is not None:
+            if rmin != 0 or not -rmax < chordOffset < rmax:
+                raise ValueError('The chord must cross a solid disk')
+            half_arc = np.arccos(chordOffset / rmax)
+            phimin, phimax = np.pi / 2 - half_arc, np.pi / 2 + half_arc
 
         dphi = phimax - phimin
         if dphi <= 0:
@@ -1061,33 +1084,42 @@ class OEMesh3D():
                     indices.extend([a, c, b])
                     indices.extend([b, c, d])
 
-        # Top and bottom faces
-        rs = np.linspace(rmin, rmax, radial_steps + 1)
         phis = np.linspace(phimin, phimax, angular_steps + 1)
-        rr, pp = np.meshgrid(rs, phis, indexing='ij')
+        if chordOffset is not None:
+            # Each convex cap follows the arc and closes along its chord.
+            arc = rmax * np.column_stack((np.cos(phis), np.sin(phis)))
+            for z, face, normal in ((z1, arc, 1.), (z0, arc[::-1], -1.)):
+                start = len(vertices)
+                vertices.extend(np.column_stack((face, np.full(len(face), z))))
+                normals.extend([(0., 0., normal)] * len(face))
+                for i in range(1, len(face) - 1):
+                    indices.extend((start, start + i, start + i + 1))
+        else:
+            # Top and bottom faces
+            rs = np.linspace(rmin, rmax, radial_steps + 1)
+            rr, pp = np.meshgrid(rs, phis, indexing='ij')
 
-        x = rr * np.cos(pp)
-        y = rr * np.sin(pp)
+            x = rr * np.cos(pp)
+            y = rr * np.sin(pp)
 
-        # Top
-        vtop = np.stack([x, y, np.full_like(x, z1)], axis=-1)
-        ntop = np.zeros_like(vtop)
-        ntop[..., 2] = 1.0
-        add_face_grid(vtop, ntop)
+            # Top
+            vtop = np.stack([x, y, np.full_like(x, z1)], axis=-1)
+            ntop = np.zeros_like(vtop)
+            ntop[..., 2] = 1.0
+            add_face_grid(vtop, ntop)
 
-        # Bottom
-        # Reverse angular direction to keep outward normal
-        # consistent with winding
-        vbot = np.stack([x[:, ::-1], y[:, ::-1],
-                         np.full_like(x[:, ::-1], z0)], axis=-1)
-        nbot = np.zeros_like(vbot)
-        nbot[..., 2] = -1.0
-        add_face_grid(vbot, nbot)
+            # Bottom
+            # Reverse angular direction to keep outward normal
+            # consistent with winding
+            vbot = np.stack([x[:, ::-1], y[:, ::-1],
+                             np.full_like(x[:, ::-1], z0)], axis=-1)
+            nbot = np.zeros_like(vbot)
+            nbot[..., 2] = -1.0
+            add_face_grid(vbot, nbot)
 
         # Outer cylindrical wall
-        phis_side = np.linspace(phimin, phimax, angular_steps + 1)
         zz = np.linspace(z0, z1, 2)
-        pp2, zz2 = np.meshgrid(phis_side, zz, indexing='ij')
+        pp2, zz2 = np.meshgrid(phis, zz, indexing='ij')
 
         xo = rmax * np.cos(pp2)
         yo = rmax * np.sin(pp2)
@@ -1095,6 +1127,8 @@ class OEMesh3D():
         vouter = np.stack([xo, yo, zz2], axis=-1).transpose(1, 0, 2)
         nouter = np.stack([np.cos(pp2), np.sin(pp2), np.zeros_like(pp2)],
                           axis=-1).transpose(1, 0, 2)
+        if chordOffset is not None:
+            vouter, nouter = vouter[:, ::-1], nouter[:, ::-1]
         add_face_grid(vouter, nouter)
 
         # Inner cylindrical wall
@@ -1110,8 +1144,15 @@ class OEMesh3D():
                               axis=-1).transpose(1, 0, 2)
             add_face_grid(vinner, ninner)
 
-        # Radial side walls for open segment
-        if not full_circle:
+        if chordOffset is not None:
+            ends = rmax * np.cos(phis[[0, -1]])
+            x, z = np.meshgrid(ends, (z0, z1))
+            chord = np.stack((x, np.full_like(x, chordOffset), z), axis=-1)
+            chord_normals = np.zeros_like(chord)
+            chord_normals[..., 1] = -1.
+            add_face_grid(chord, chord_normals)
+        elif not full_circle:
+            # Radial side walls for an open sector.
             rs_side = np.linspace(rmin, rmax, radial_steps + 1)
             zz = np.linspace(z0, z1, 2)
             rr2, zz2 = np.meshgrid(rs_side, zz, indexing='ij')
@@ -1173,8 +1214,7 @@ class OEMesh3D():
         xIntervals, zIntervals = self.get_grid_intervals()
         xmin, xmax = xIntervals[0][0], xIntervals[-1][1]
         zmin, zmax = zIntervals[0][0], zIntervals[-1][1]
-        bt = self.get_aperture_frame_width(getattr(self.oe, 'renderStyle',
-                                                   None))
+        bt = self.get_aperture_frame_width(self.apertureStyle)
 
         if part[0] == 'gridFrame' and len(part) == 2:
             if part[1] == 'left':
@@ -1214,9 +1254,13 @@ class OEMesh3D():
             yDim = 2
 
         if isScreen:
+            options = getattr(self.oe, 'renderOptions', None) or {}
+            width, height = options.get('width'), options.get('height')
             autoSizedX = False
             autoSizedY = False
-            if self.oe.limPhysX is not None and np.sum(np.abs(
+            if width is not None:
+                xLimits = [-0.5 * width, 0.5 * width]
+            elif self.oe.limPhysX is not None and np.sum(np.abs(
                     self.oe.limPhysX)) > 0:
                 xLimits = self.oe.limPhysX if isinstance(
                     self.oe.limPhysX, list) else self.oe.limPhysX.tolist()
@@ -1227,7 +1271,9 @@ class OEMesh3D():
             else:
                 xLimits = [-10, 10]
 
-            if self.oe.limPhysY is not None and np.sum(np.abs(
+            if height is not None:
+                yLimits = [-0.5 * height, 0.5 * height]
+            elif self.oe.limPhysY is not None and np.sum(np.abs(
                     self.oe.limPhysY)) > 0:
                 yLimits = self.oe.limPhysY if isinstance(
                     self.oe.limPhysY, list) else self.oe.limPhysY.tolist()
@@ -1254,7 +1300,7 @@ class OEMesh3D():
 
             yDim = 2
         elif isAperture:
-            renderStyle = getattr(self.oe, 'renderStyle', 'mask')
+            renderStyle = self.apertureStyle or 'mask'
             blades = getattr(self.oe, 'blades', {})
             defaultSpan = self.apertureDefaultSpan
             defaultHalfSpan = 0.5 * defaultSpan
@@ -1416,12 +1462,16 @@ class OEMesh3D():
 
         def get_thickness():
             thsrc = self.parent or self
-            if thsrc.oeThicknessForce is not None:
-                return thsrc.oeThicknessForce
+            forced = getattr(thsrc, 'oeThicknessForce', None)
+            if forced is not None:
+                return forced
             thickness = thsrc.oeThickness
 
             if isScreen or isAperture:
                 return 0
+            options = getattr(self.oe, 'renderOptions', None) or {}
+            if options.get('thickness') is not None:
+                return options['thickness']
             if isPlate:
                 if self.oe.t is not None:
                     thickness = self.oe.t
@@ -1717,7 +1767,7 @@ class OEMesh3D():
         elif isAperture:
             apThick = self.apertureThickness
             local_n = lambda x, y: [0, 0, 1]
-            renderStyle = getattr(self.oe, 'renderStyle', 'mask')
+            renderStyle = self.apertureStyle or 'mask'
             if str(nsIndex) in ['left', 'right'] and renderStyle != 'mask':
                 local_z = lambda x, y: 0 * np.ones_like(x)  # actual thickness
                 thickness = -apThick  # Inverted position of the back side
@@ -1793,6 +1843,7 @@ class OEMesh3D():
             allIndices = triangulate_polar_grid(*localTiles)
         else:
             allIndices = triangulate_grid(*localTiles)
+        faceIndexCount = allIndices.size
 
         if not isPlate:
             bottomPoints = points.copy()
@@ -2002,13 +2053,14 @@ class OEMesh3D():
                 contourPoints = contourPoints[:, [0, 2, 1]]
                 allNormals[:, [1, 2]] = allNormals[:, [2, 1]]
         self.contourVertices[nsIndex] = contourPoints
-        return allSurfaces, allNormals, allIndices
+        return allSurfaces, allNormals, allIndices, faceIndexCount
 
     def prepare_surface_mesh(self, nsIndex=0, updateMesh=False,
                              autoSize=False):
 
         self.sync_rendering_settings()
         gl.glGetError()
+        self.opticalFaces.pop(nsIndex, None)
 
         is2ndXtal = False
 
@@ -2019,46 +2071,15 @@ class OEMesh3D():
             self.get_loc2glo_transformation_matrix(
                 self.oe, is2ndXtal=is2ndXtal)
 
-        if nsIndex in self.vao.keys():  # Updating existing
-            vao = self.vao[nsIndex]
-        else:
-            vao = qt.QOpenGLVertexArrayObject()
-            vao.create()
-            self.vao[nsIndex] = None  # Will be updated after generation
-
         self.isStl = (
             getattr(self.oe, 'stl_mesh', None) is not None and
             getattr(self.oe, 'points', None) is not None and
             getattr(self.oe, 'normals', None) is not None)
         if self.isStl:
-            self.vbo_vertices[nsIndex] = create_qt_buffer(
-                    self.oe.points.copy())
-            self.vbo_normals[nsIndex] = create_qt_buffer(
-                    self.oe.normals.copy())
-            self.arrLengths[nsIndex] = len(self.oe.points)
-            gl.glGetError()
-
-            vao.bind()
-
-            self.vbo_vertices[nsIndex].bind()
-            gl.glVertexAttribPointer(0, 3, gl.GL_FLOAT, gl.GL_FALSE, 0, None)
-            gl.glEnableVertexAttribArray(0)
-            self.vbo_vertices[nsIndex].release()
-
-            self.vbo_normals[nsIndex].bind()
-            gl.glVertexAttribPointer(1, 3, gl.GL_FLOAT, gl.GL_FALSE, 0, None)
-            gl.glEnableVertexAttribArray(1)
-            self.vbo_normals[nsIndex].release()
-
-            vao.release()
-
-            self.vao[nsIndex] = vao
-            self.ibo[nsIndex] = None  # Check if works with glDrawElements
+            self._upload_surface(nsIndex, self.oe.points, self.oe.normals,
+                                 updateMesh=updateMesh)
             self.prepare_contour(nsIndex, mesh_contour_segments(self.oe.points))
             return
-
-        surfmesh = {}
-        # TODO: Consider plates
 
         if isinstance(self.oe, rapts.RoundAperture):
             if self.oe.isBeamStop:
@@ -2067,7 +2088,7 @@ class OEMesh3D():
             else:
                 rmin = self.oe.r
                 rmax = self.oe.r+self.get_aperture_frame_width(
-                    getattr(self.oe, 'renderStyle', None))
+                    self.apertureStyle)
             allSurfaces, allNormals, allIndices =\
                 self.generate_disk_ring_segment(
                     rmin=rmin, rmax=rmax, thickness=self.apertureThickness)
@@ -2091,88 +2112,89 @@ class OEMesh3D():
             xLimits, yLimits = self.get_limits(nsIndex, is2ndXtal, autoSize)
             self.xLimits = copy.deepcopy(xLimits)
             self.yLimits = copy.deepcopy(yLimits)
-            allSurfaces, allNormals, allIndices =\
+            allSurfaces, allNormals, allIndices, faceCount = \
                 self.generate_surface_local_f(nsIndex, is2ndXtal,
                                               xLimits, yLimits)
-
-        surfmesh['points'] = allSurfaces.copy()
-        surfmesh['normals'] = allNormals.copy()
-        surfmesh['indices'] = allIndices
+            if is_oe(self.oe):
+                self.opticalFaces[nsIndex] = (
+                    faceCount, tuple(xLimits), tuple(yLimits))
 
         self.allSurfaces = allSurfaces
         self.allNormals = allNormals
         self.allIndices = allIndices
 
-        if updateMesh:
-            oldVBOpoints = self.vbo_vertices[nsIndex] if\
-                nsIndex in self.vbo_vertices.keys() else None
-            oldVBOnorms = self.vbo_normals[nsIndex] if\
-                nsIndex in self.vbo_normals.keys() else None
-            oldIBO = self.ibo[nsIndex] if nsIndex in self.ibo.keys() else None
-            if oldVBOpoints is not None:
-                oldVBOpoints.destroy()
-                gl.glGetError()
-            if oldVBOnorms is not None:
-                oldVBOnorms.destroy()
-                gl.glGetError()
-            if oldIBO is not None:
-                oldIBO.destroy()
-                gl.glGetError()
-            oldVBOpoints, oldVBOnorms, oldIBO = None, None, None
-            # check existence
-#            del self.vbo_vertices[nsIndex]
-#            del self.vbo_normals[nsIndex]
-#            del self.ibo[nsIndex]
-            self.vbo_vertices[nsIndex] = None
-            self.vbo_normals[nsIndex] = None
-            self.ibo[nsIndex] = None
-            if vao is not None:
-                vao.destroy()
-            gl.glGetError()
-#            del self.vao[nsIndex]
-            self.vao[nsIndex] = None
-
-        self.vbo_vertices[nsIndex] = create_qt_buffer(surfmesh['points'])
-        self.vbo_normals[nsIndex] = create_qt_buffer(surfmesh['normals'])
-        self.ibo[nsIndex] = create_qt_buffer(surfmesh['indices'], isIndex=True)
-        self.arrLengths[nsIndex] = len(surfmesh['indices'])
-        gl.glGetError()
-
-        if updateMesh:
-            vao = qt.QOpenGLVertexArrayObject()
-            vao.create()
-            gl.glGetError()
-
-        vao.bind()
-
-        self.vbo_vertices[nsIndex].bind()
-        gl.glVertexAttribPointer(0, 3, gl.GL_FLOAT, gl.GL_FALSE, 0, None)
-        gl.glEnableVertexAttribArray(0)
-        self.vbo_vertices[nsIndex].release()
-
-        self.vbo_normals[nsIndex].bind()
-        gl.glVertexAttribPointer(1, 3, gl.GL_FLOAT, gl.GL_FALSE, 0, None)
-        gl.glEnableVertexAttribArray(1)
-        self.vbo_normals[nsIndex].release()
-
-        self.ibo[nsIndex].bind()
-
-        vao.release()
-
-        self.vao[nsIndex] = vao
+        # Qt needs contiguous vertex data, including for transposed face arrays.
+        self._upload_surface(nsIndex, allSurfaces.copy(), allNormals.copy(),
+                             allIndices, updateMesh=updateMesh)
         self.prepare_contour(nsIndex, self.contourVertices.pop(nsIndex))
 
-#        if isScreen:
-#            axisGridArray, gridLabels, precisionLabels =\
-#                CoordinateBox.make_plane([xLimits, yLimits])
-#            self.grid_vbo = {}
-#            self.grid_vbo['vertices'] = create_qt_buffer(axisGridArray)
-#            self.grid_vbo['gridLen'] = len(axisGridArray)
-#            self.grid_vbo['gridLabels'] = gridLabels
-#            self.grid_vbo['precisionLabels'] = precisionLabels
+    def _upload_surface(self, nsIndex, points, normals, indices=None,
+                        updateMesh=False):
+        if updateMesh:
+            # Glow iterates the VAO keys while refreshing surfaces.
+            for buffers in (self.vao, self.vbo_vertices, self.vbo_normals,
+                            self.ibo):
+                old = buffers.get(nsIndex)
+                if old is not None:
+                    old.destroy()
+                    buffers[nsIndex] = None
 
-#        gridvao = qt.QOpenGLVertexArrayObject()
-#        gridvao.create()
+        vao = self.vao.get(nsIndex)
+        if vao is None:
+            vao = qt.QOpenGLVertexArrayObject()
+            vao.create()
+
+        self.vbo_vertices[nsIndex] = create_qt_buffer(points)
+        self.vbo_normals[nsIndex] = create_qt_buffer(normals)
+        self.arrLengths[nsIndex] = len(points if indices is None else indices)
+        self.ibo[nsIndex] = (None if indices is None else
+                             create_qt_buffer(indices, isIndex=True))
+
+        vao.bind()
+        for field, buffer in enumerate((self.vbo_vertices[nsIndex],
+                                        self.vbo_normals[nsIndex])):
+            buffer.bind()
+            gl.glVertexAttribPointer(field, 3, gl.GL_FLOAT, gl.GL_FALSE, 0, None)
+            gl.glEnableVertexAttribArray(field)
+            buffer.release()
+        if self.ibo[nsIndex] is not None:
+            self.ibo[nsIndex].bind()
+        vao.release()
+        self.vao[nsIndex] = vao
+
+        self.surfaceBounds.pop(nsIndex, None)
+        if getattr(self.oe, 'mount', None) is not None:
+            finite = points[np.isfinite(points).all(axis=1)]
+            if len(finite):
+                self.surfaceBounds[nsIndex] = np.array((
+                    finite.min(axis=0), finite.max(axis=0)))
+
+    def prepare_stage_plate(self, index):
+        """Upload a unit box, disk or chord-cut cylinder for stage rendering."""
+        if isinstance(index, tuple):
+            points, normals, indices = self.generate_disk_ring_segment(
+                rmax=0.5, thickness=1., chordOffset=index[1])
+        elif index == 1:
+            points, normals, indices = self.generate_disk_ring_segment(
+                rmax=0.5, thickness=1., radial_steps=1)
+        else:
+            cube = self.cube_vertices.reshape(-1, 6)
+            points = np.ascontiguousarray(cube[:, :3])
+            normals = np.ascontiguousarray(cube[:, 3:])
+            indices = np.arange(len(points), dtype=np.uint32)
+        self._upload_surface(index, points, normals, indices)
+        self.prepare_contour(index, mesh_contour_segments(points, indices))
+        self.transMatrix[index] = qt.QMatrix4x4()
+
+    def discard_unused_cradles(self, active):
+        for index in tuple(self.vao):
+            if isinstance(index, tuple) and index not in active:
+                self.delete_contour(index)
+                for store in (self.vao, self.vbo_vertices, self.vbo_normals,
+                              self.ibo):
+                    store.pop(index).destroy()
+                self.arrLengths.pop(index)
+                self.transMatrix.pop(index)
 
     def delete_contour(self, nsIndex):
         for store in (self.vao_c, self.vbo_contour):
@@ -2215,7 +2237,8 @@ class OEMesh3D():
                 color = qt.QVector4D(*self.parent.textColor, 1.)
             elif is_aperture(self.oe):
                 brightness = 0.5 if self.parent.invertColors else 2.
-                color = qt.QVector4D(ambient['Cu'].toVector3D()*brightness, 1.)
+                copper = qt.QVector3D(*AUTO_MATERIALS['Cu'].ambient)
+                color = qt.QVector4D(copper * brightness, 1.)
             else:
                 color = qt.QVector4D(*self.parent.lineColor, 1.)
             shader.setUniformValue("cColor", color)
@@ -2230,6 +2253,7 @@ class OEMesh3D():
             self.delete_contour(nsIndex)
         self.contourLengths.clear()
         self.contourVertices.clear()
+        self.surfaceBounds.clear()
         for nsIndex in self.vao.keys():
             vao = self.vao[nsIndex]
 
@@ -2271,9 +2295,13 @@ class OEMesh3D():
             gl.glGetError()
             self.vao[nsIndex] = None
 
-        for tex in self.beamTexture.values():
-            if tex is not None:
-                tex.destroy()
+        for _, texture in self.coatingTextures.values():
+            texture.destroy()
+        self.coatingTextures.clear()
+        self.opticalFaces.clear()
+        for texture in self.beamTexture.values():
+            if texture is not None:
+                texture.destroy()
         self.beamTexture.clear()
         self.beamLimits.clear()
         self.transMatrix.clear()
@@ -2288,10 +2316,6 @@ class OEMesh3D():
             self.grid_vbo = None
 
         self._destroy_trajectory_buffers()
-
-        if self.emptyTex is not None:
-            self.emptyTex.destroy()
-            self.emptyTex = None
 
     def _destroy_trajectory_buffers(self):
         for bufferName in ('trajectory_vbo_vertices',
@@ -2868,26 +2892,52 @@ class OEMesh3D():
         return self.transMatrix[0] if is_aperture(self.oe) else\
             self.transMatrix[oeIndex]*rotOffsets
 
+    def _coating_texture(self, index, physX, physY):
+        """Cache the coating mask for the active optical limits."""
+        suffix = '2' if index == 1 else ''
+        optX = getattr(self.oe, f'surfOptX{suffix}', None)
+        optY = getattr(self.oe, f'surfOptY{suffix}', None)
+
+        optX = physX if optX is None else tuple(optX)
+        optY = physY if optY is None else tuple(optY)
+        key = physX, physY, optX, optY
+        previous, texture = self.coatingTextures.get(index, (None, None))
+        if key == previous:
+            return texture
+
+        size = 256
+        u = (np.arange(size) + 0.5) / size
+        x = physX[0] + u * (physX[1] - physX[0])
+        y = physY[0] + u * (physY[1] - physY[0])
+        insideX = (x >= optX[0]) & (x <= optX[1])
+        insideY = (y >= optY[0]) & (y <= optY[1])
+        mask = (insideY[:, None] & insideX).astype(np.uint8) * 255
+
+        Tex = qt.QOpenGLTexture
+        if texture is None:
+            texture = Tex(Tex.Target2D)
+            texture.setSize(size, size)
+            texture.setFormat(Tex.R8_UNorm)
+            texture.setMipLevels(1)
+            texture.setMinificationFilter(Tex.Nearest)
+            texture.setMagnificationFilter(Tex.Nearest)
+            texture.setWrapMode(Tex.ClampToEdge)
+            texture.allocateStorage(Tex.Red, Tex.UInt8)
+        texture.setData(Tex.Red, Tex.UInt8, mask.tobytes())
+        self.coatingTextures[index] = key, texture
+        return texture
+
     def render_surface(self, mMod, mView, mProj, oeIndex=0,
-                       isSelected=False, shader=None):
+                       isSelected=False, shader=None, material=None):
 
         vao = self.vao[oeIndex]
-
-        beamTexture = self.beamTexture[oeIndex] if len(self.beamTexture) > 0\
-            else self.emptyTex  # what if there's no texture?
-        beamLimits = self.beamLimits[oeIndex] if len(self.beamLimits) > 0\
-            else self.defaultLimits
-
-        xLimits, yLimits, zLimits =\
-            beamLimits[:, 0], beamLimits[:, 1], beamLimits[:, 2]
-
+        options = getattr(self.oe, 'renderOptions', None) or {}
         surfOpacity = 1.0
         if is_screen(self.oe):
-            surfOpacity = 0.75
+            opacity = options.get('opacity')
+            surfOpacity = 0.75 if opacity is None else opacity
         elif is_plate(self.oe):
             surfOpacity = 0.85
-#        elif is_aperture(self.oe):
-#            xLimits, yLimits = self.xLimits, self.yLimits
 
         oeOrientation = self.surface_orientation(oeIndex)
 
@@ -2905,46 +2955,85 @@ class OEMesh3D():
         shader.setUniformValue("m_3x3_inv_transp", model.normalMatrix())
         shader.setUniformValue("v_inv", mView.inverted()[0])
 
-        shader.setUniformValue("texlimitsx", qt.QVector2D(*xLimits))
-        shader.setUniformValue("texlimitsy", qt.QVector2D(*yLimits))
-        shader.setUniformValue("texlimitsz", qt.QVector2D(*zLimits))
-
-        if is_aperture(self.oe):
-            mat = 'Cu'
+        if self.oe is None:
+            default = 'Steel'
+        elif is_aperture(self.oe):
+            default = 'Cu'
         elif is_screen(self.oe):
-            mat = 'Screen'
+            default = 'Screen'
         elif is_plate(self.oe):
-            mat = 'Quartz'
+            default = 'Quartz'
         else:
-            mat = 'Si'
-
-#        mat = 'Cu' if is_aperture(self.oe) else 'Si'
-
-        ambient_in = ambient['selected'] if isSelected else ambient[mat]
-        diffuse_in = diffuse[mat]
-        specular_in = specular[mat]
-        shininess_in = shininess[mat]
-
-        shader.setUniformValue("frontMaterial.ambient", ambient_in)
-        shader.setUniformValue("frontMaterial.diffuse", diffuse_in)
-        shader.setUniformValue("frontMaterial.specular", specular_in)
-        shader.setUniformValue("frontMaterial.shininess", shininess_in)
-
-        shader.setUniformValue("opacity", float(self.parent.pointOpacity*2))
+            default = 'Si'
+        if material is None:
+            material = options.get('color')
+            if material is None:
+                material = getattr(self.oe, 'renderColor', 'auto')
+        opticalMaterial = None
+        if isinstance(material, str) and material == 'auto' and is_oe(self.oe):
+            opticalMaterial = (
+                self.oe.material2 if oeIndex == 1 and is_dcm(self.oe)
+                else self.oe.material)
+            if raycing.is_sequence(opticalMaterial):
+                try:
+                    opticalMaterial = opticalMaterial[self.oe.curSurface]
+                except (IndexError, TypeError):
+                    opticalMaterial = None
+        layered = isinstance(opticalMaterial, rmats.Multilayer)
+        substrate = opticalMaterial.substrate if layered else opticalMaterial
+        _set_surface_material(
+            shader, get_render_material(material, default, substrate),
+            isSelected)
         shader.setUniformValue("surfOpacity", float(surfOpacity))
-        shader.setUniformValue("isApt", 0)
+        shader.setUniformValue("useCoatingMask", 0)
 
-        if beamTexture is not None:
-            beamTexture.bind()
+        histogram = self.beamTexture.get(oeIndex)
+        histogramLimits = self.beamLimits.get(oeIndex)
+        useHistogram = histogram is not None and histogramLimits is not None
+        shader.setUniformValue("useBeamTexture", int(useHistogram))
+        if useHistogram:
+            for axis, limits in zip('XYZ', np.asarray(histogramLimits).T):
+                shader.setUniformValue(
+                    f"beamLimits{axis}", qt.QVector2D(*limits))
+            pointOpacity = getattr(self.parent, 'pointOpacity', 0.5)
+            shader.setUniformValue("histogramOpacity", float(2 * pointOpacity))
+            shader.setUniformValue("beamHistogram", 0)
+            histogram.bind(0)
 
         if self.isStl:
             gl.glDrawArrays(gl.GL_TRIANGLES, 0, arrLen)
         else:
-            gl.glDrawElements(gl.GL_TRIANGLES, arrLen,
-                              gl.GL_UNSIGNED_INT, [])
+            faceCount = 0
+            if layered and oeIndex in self.opticalFaces:
+                count, physX, physY = self.opticalFaces[oeIndex]
+                if count and physX[0] < physX[1] and physY[0] < physY[1]:
+                    layer = (opticalMaterial.coating
+                             if isinstance(opticalMaterial, rmats.Coated)
+                             else opticalMaterial.tLayer)
+                    _set_surface_material(
+                        shader, get_render_material('auto', default, layer),
+                        isSelected, uniform="coatingMaterial")
+                    texture = self._coating_texture(oeIndex, physX, physY)
+                    shader.setUniformValue("texlimitsx", qt.QVector2D(*physX))
+                    shader.setUniformValue("texlimitsy", qt.QVector2D(*physY))
+                    textureUnit = int(useHistogram)
+                    shader.setUniformValue("u_texture", textureUnit)
+                    texture.bind(textureUnit)
+                    shader.setUniformValue("useCoatingMask", 1)
+                    try:
+                        gl.glDrawElements(gl.GL_TRIANGLES, count,
+                                          gl.GL_UNSIGNED_INT, None)
+                    finally:
+                        texture.release(textureUnit)
+                        shader.setUniformValue("useCoatingMask", 0)
+                    faceCount = count
 
-        if beamTexture is not None:
-            beamTexture.release()
+            if arrLen > faceCount:
+                offset = c_void_p(faceCount * np.dtype(np.uint32).itemsize)
+                gl.glDrawElements(gl.GL_TRIANGLES, arrLen - faceCount,
+                                  gl.GL_UNSIGNED_INT, offset)
+        if useHistogram:
+            histogram.release(0)
         shader.release()
         vao.release()
 
@@ -3021,16 +3110,7 @@ class OEMesh3D():
 
         shader.setUniformValue("v_inv", mView.inverted()[0])
 
-        mat = 'Si'
-        ambient_in = ambient['selected'] if isSelected else ambient[mat]
-        diffuse_in = diffuse[mat]
-        specular_in = specular[mat]
-        shininess_in = shininess[mat]
-
-        shader.setUniformValue("frontMaterial.ambient", ambient_in)
-        shader.setUniformValue("frontMaterial.diffuse", diffuse_in)
-        shader.setUniformValue("frontMaterial.specular", specular_in)
-        shader.setUniformValue("frontMaterial.shininess", shininess_in)
+        _set_surface_material(shader, AUTO_MATERIALS['Si'], isSelected)
 
         magnetArrays = getattr(
             self, 'magnet_arrays',

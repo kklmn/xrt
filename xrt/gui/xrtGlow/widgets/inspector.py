@@ -19,6 +19,7 @@ from .._utils import is_aperture, is_screen, is_parametric_oe, is_closed_surface
 
 from ....backends import raycing
 from ....backends.raycing._flow_utils import _class_from_string
+from ....backends.raycing.stages import MountingFrame, Stage
 from ....backends.raycing._sets_units import (
     argumentUnitExceptions, argumentUnitContextExceptions)
 from ....backends.raycing import materials as rmats
@@ -27,7 +28,8 @@ from ....backends.raycing.myopencl import ALL_CL_DEVICES
 from ....multipro import GenericProcessOrThread as GP
 from ....runner import RunCardVals
 from ....plotter import deserialize_plots
-from .scan import ScanInstructionDialog, find_catalog_property
+from .scan import (
+    SCAN_STAGE_PREFIX, ScanInstructionDialog, find_catalog_property)
 
 __author__ = "Roman Chernikov, Konstantin Klementiev"
 __date__ = "27 Jan 2026"
@@ -36,6 +38,8 @@ ACCUMULATION_ENABLED = False
 
 oeDiagnosticArgs = ('incoming from', 'center distance (mm)',
                     'grazing angle (°)', 'incidence angle (°)')
+_MOUNT_ANGLES = ('pitch', 'roll', 'yaw')
+_MOUNT_POSE_FIELDS = ('center', 'x', 'z') + _MOUNT_ANGLES
 
 
 # Resolve the declared class paths once for both the inspector and Qook trees.
@@ -145,13 +149,15 @@ class InstanceInspector(qt.QDialog):
         if viewOnly:
             self.windowTitleStr += ' - Static Mode - View Only'
         self.setWindowTitle(self.windowTitleStr)
-        self.comboDelegate = qt.DynamicArgumentDelegate(bl=beamLine,
-                                                        mainWidget=self)
+        self.comboDelegate = qt.DynamicArgumentDelegate(
+            bl=beamLine, mainWidget=self,
+            formatDisplay=lambda _name, value: _format_display_value(value))
         self.model = qt.QStandardItemModel()
         self.modelRoot = self.model.invisibleRootItem()
         self.original_data = raycing.OrderedDict()
         headerLine = ["Property", "Value"]
         self.viewOnly = viewOnly
+        self.read_only_color = qt.QColor('#E0F7FA')
         self.liveUpdateEnabled = True
         self.widgetType = 'oe'
         self.objectFlag = qt.Qt.ItemFlags(0)
@@ -199,7 +205,10 @@ class InstanceInspector(qt.QDialog):
             self.itemGroups['Other'] =\
                 self.add_prop(self.modelRoot, 'Other')
 
+        isStage = isinstance(self.editorObject, MountingFrame)
         for key, value in dataDict.items():
+            if isStage and key == 'uuid':
+                continue
             if categoriesDict is not None:
                 for igName, igSet in categoriesDict.items():
                     if key in igSet:
@@ -227,7 +236,8 @@ class InstanceInspector(qt.QDialog):
                         epv = None
                     self.add_param(parentItem, nkey, nvalue, epv=epv)
                     self.original_data[nkey] = nvalue
-                self.add_param(parentItem, f"{key} rbk", value)
+                if not isStage:
+                    self.add_param(parentItem, f"{key} rbk", value)
 
             elif key in ['limPhysX', 'limPhysY', 'limPhysX2', 'limPhysY2',
                          'limOptX', 'limOptY', 'limOptX2', 'limOptY2']:
@@ -255,7 +265,7 @@ class InstanceInspector(qt.QDialog):
                 else:
                     epv = None
                 self.original_data[key] = str(value)
-                if key in raycing.derivedArgSet:
+                if key in raycing.derivedArgSet and not isStage:
                     spVal = raycing.parametrize(initDict.get(key))
                     rawValue = getattr(self.editorObject, f'_{key}', None)
                     if key in raycing.calculatedArgSet and\
@@ -284,6 +294,8 @@ class InstanceInspector(qt.QDialog):
 
 #        for item in self.itemGroups.values():
         self.changed_data = {}
+        self._pose_mounted = False
+        self.refresh_mounted_pose()
         self.model.itemChanged.connect(self.on_item_changed)
         self.highlight_color = qt.QColor("#fffacd")
 
@@ -347,7 +359,7 @@ class InstanceInspector(qt.QDialog):
             self.widgetType = 'fe'
             self.dynamicPlotWidget = SurfacePlotWidget(
                     beamLine=beamLine, elementId=elementId)
-        elif self.beamLine.beamsDictU.get(elementId) is None:
+        elif isStage or self.beamLine.beamsDictU.get(elementId) is None:
             self.liveUpdateEnabled = False
             self.dynamicPlotWidget = None
         else:  # create dynamicPlotWidget
@@ -434,7 +446,7 @@ class InstanceInspector(qt.QDialog):
             return self.beamLine.materialsDict[elementId]
         if elementId in self.beamLine.fesDict:
             return self.beamLine.fesDict[elementId]
-        return None
+        return self.beamLine.stagesDict.get(elementId)
 
     def getArgumentEditorHint(self, argName, index=None):
         return raycing.get_argument_editor_hint(self.editorObject, argName)
@@ -506,13 +518,17 @@ class InstanceInspector(qt.QDialog):
 
         child1.setFlags(ch1flag)
 
-        if self.viewOnly:
+        stageReadOnly = (
+            isinstance(self.editorObject, MountingFrame) and
+            self.editorObject.mount is not None and
+            paramName.split('.')[0] in _MOUNT_POSE_FIELDS)
+        if self.viewOnly or stageReadOnly:
             child1.setEditable(False)
 
-        if paramName.endswith('rbk') or\
+        if stageReadOnly or paramName.endswith('rbk') or\
                 parent is self.itemGroups.get('Diagnostic'):
-            child1.setBackground(qt.QColor('#E0F7FA'))
-            child0.setBackground(qt.QColor('#E0F7FA'))
+            child1.setBackground(self.read_only_color)
+            child0.setBackground(self.read_only_color)
 
         if unit is not None:
             child1u = qt.QStandardItem(str(unit))
@@ -623,19 +639,21 @@ class InstanceInspector(qt.QDialog):
             self.changed_data.pop(key, None)
             self.set_row_highlight(item, False)
 
-    def set_row_highlight(self, item, highlight=True):
+    def set_row_highlight(self, item, highlight=True, *, readOnly=False):
         row = item.row()
         parent = item.parent() or item.model().invisibleRootItem()
-        item.model().blockSignals(True)
+        signalsBlocked = item.model().blockSignals(True)
         for col in range(self.model.columnCount()):
             itemH = parent.child(row, col)
             if itemH is None:
                 continue
             if highlight:
                 itemH.setBackground(self.highlight_color)
+            elif readOnly and col < 2:
+                itemH.setBackground(self.read_only_color)
             else:
                 itemH.setBackground(qt.QBrush(qt.Qt.NoBrush))
-        item.model().blockSignals(False)
+        item.model().blockSignals(signalsBlocked)
 
     def show_context_menu(self, position):
         index = self.table.indexAt(position)
@@ -646,17 +664,20 @@ class InstanceInspector(qt.QDialog):
         copy_action = qt.QAction("Copy value", self)
         menu.addAction(copy_action)
         scan_action = None
-        scanProperty = None
 
-        rowParent = index.parent()
-        if rowParent.isValid():
+        targetName = self.elementName
+        isStage = isinstance(self.editorObject, Stage)
+        if isStage:
+            targetName = SCAN_STAGE_PREFIX + self.editorObject.name
+        if index.parent().isValid() or isStage:
             keyIndex = index.sibling(index.row(), 0)
             valueIndex = index.sibling(index.row(), 1)
             keyItem = self.model.itemFromIndex(keyIndex)
             valueItem = self.model.itemFromIndex(valueIndex)
             if keyItem is not None and valueItem is not None:
                 propName = str(keyItem.text())
-                scanProperty = self.scanCatalogProperty(propName)
+                scanProperty = find_catalog_property(
+                    self.scanInstructionCatalog(), targetName, propName)
                 if scanProperty is not None:
                     scan_action = qt.QAction("Create scan...", self)
                     menu.addAction(scan_action)
@@ -673,7 +694,7 @@ class InstanceInspector(qt.QDialog):
                 beam_names=glowObj.customGlWidget.beamline.beamNamesDict,
                 scan_targets=glowObj.scanDescription.get('scanTargets', []),
                 plots_by_beam=glowObj._scan_plot_names_by_beam(),
-                initial_property=(self.elementName, propName))
+                initial_property=(targetName, propName))
             dialog.targetsChanged.connect(glowObj.setScanTargets)
             dialog.scanCreated.connect(self.add_scan_item)
             dialog.exec_()
@@ -698,10 +719,6 @@ class InstanceInspector(qt.QDialog):
             return []
         return []
 
-    def scanCatalogProperty(self, propName):
-        return find_catalog_property(
-            self.scanInstructionCatalog(), self.elementName, propName)
-
     def add_scan_item(self, item):
         self.scanItems.append(copy.deepcopy(item))
         self.scanCreated.emit(item)
@@ -718,7 +735,29 @@ class InstanceInspector(qt.QDialog):
             self.changed_data))
         self.propertiesChanged.emit(changedData)
 
-        if self.widgetType == 'oe':
+        if isinstance(self.editorObject, MountingFrame):
+            stage = self.editorObject
+            values = raycing.get_init_kwargs(stage, compact=False)
+            values.update(zip(('center.x', 'center.y', 'center.z'), stage.center))
+            for row in range(self.modelRoot.rowCount()):
+                keyItem = self.modelRoot.child(row, 0)
+                key = keyItem.text()
+                if key not in values:
+                    continue
+                value = values[key]
+                kind = raycing.ref_kind_for_arg(key)
+                if kind is not None:
+                    value = raycing.normalize_ref(
+                        value, self.beamLine, kind, target='display')
+                valueItem = self.modelRoot.child(row, 1)
+                self.set_param_item_value(valueItem, key, value)
+                self.original_data[key] = str(value)
+                poseField = key.split('.')[0] in _MOUNT_POSE_FIELDS
+                readOnly = poseField and stage.mount is not None
+                if poseField:
+                    valueItem.setEditable(not self.viewOnly and not readOnly)
+                self.set_row_highlight(keyItem, False, readOnly=readOnly)
+        elif self.widgetType == 'oe':
             for row in range(self.modelRoot.rowCount()):
                 catItem = self.modelRoot.child(row, 0)
                 for j in range(catItem.rowCount()):
@@ -732,6 +771,7 @@ class InstanceInspector(qt.QDialog):
                             self.set_param_item_value(
                                 catItem.child(j, 1), key, new_value)
                         self.set_row_highlight(catItem.child(j, 0), False)
+            self.refresh_mounted_pose()
         elif self.widgetType in ['mat', 'fe']:
             rootItem = self.modelRoot
             for j in range(rootItem.rowCount()):
@@ -760,7 +800,54 @@ class InstanceInspector(qt.QDialog):
                 changedData.pop(key, None)
         return changedData
 
+    def refresh_mounted_pose(self):
+        """Show the resolved optical pose or restore the detached inputs."""
+        obj = self.editorObject
+        if isinstance(obj, MountingFrame):
+            return
+        mounted = getattr(obj, 'mount', None) is not None
+        if not mounted and not self._pose_mounted:
+            return
+        self._pose_mounted = mounted
+
+        parent = self.itemGroups.get('Position', self.modelRoot)
+        signalsBlocked = self.model.blockSignals(True)
+        try:
+            for row in range(parent.rowCount()):
+                label = parent.child(row, 0)
+                key = label.text()
+                field, _, component = key.removesuffix(' rbk').partition('.')
+                if field not in _MOUNT_POSE_FIELDS:
+                    continue
+                item = parent.child(row, 1)
+                readback = key.endswith(' rbk')
+                value = getattr(obj, field)
+                if mounted and field in _MOUNT_ANGLES:
+                    value = f'{_format_display_value(np.degrees(value))} deg'
+                if not readback:
+                    if not mounted:
+                        value = getattr(obj, f'_{field}Init', value)
+                    if component:
+                        value = raycing.parametrize(value)
+                        if isinstance(value, str):
+                            value = value.strip('([])').split(',')
+                        value = value[raycing.compoundArgs['center'].index(component)]
+                    item.setEditable(not mounted and not self.viewOnly)
+                    qt.set_param_tooltip(
+                        label, item, key, _getArgumentUnit(key, obj))
+                    self.original_data[key] = str(value)
+                    self.changed_data.pop(key, None)
+                    self.set_row_highlight(item, False, readOnly=mounted)
+                self.set_param_item_value(item, key, value)
+        finally:
+            self.model.blockSignals(signalsBlocked)
+
     def update_param(self, pTuple):
+        if pTuple[0] == self.elementId and pTuple[1] in (
+                None, 'mount', 'mountOffset', 'rotationSequence', 'positionRoll'):
+            self.refresh_mounted_pose()
+            self.table.viewport().update()
+
         if self.beamLine is not None and\
                 all(arg in self.original_data for arg in oeDiagnosticArgs):
             incomingIds = []
@@ -847,6 +934,8 @@ class InstanceInspector(qt.QDialog):
 
         parentItem = None
         if pTuple[0] == self.elementId:
+            if self._pose_mounted and pTuple[1] in _MOUNT_POSE_FIELDS:
+                return
             if self.categoriesDict is not None:
                 for igName, igSet in self.categoriesDict.items():
                     if pTuple[1] in igSet:
