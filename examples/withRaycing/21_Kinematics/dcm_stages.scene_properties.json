@@ -1,13 +1,13 @@
 {
-  "aspect": 1.0800000429153442,
+  "aspect": 1.0800450958286358,
   "viewPortGL": [
     0,
     0,
-    1215,
-    1125
+    958,
+    887
   ],
   "cameraAngle": 60.0,
-  "cameraDistance": 3.5,
+  "cameraDistance": 1.67403915,
   "sceneColors": {
     "normalColors": {
       "bgColor": [
@@ -45,13 +45,13 @@
     }
   },
   "scaleVec": [
-    61.69057083129883,
-    61.17274475097656,
-    61.69057083129883
+    67.85962677001953,
+    67.29002380371094,
+    67.85962677001953
   ],
   "rotations": [
-    -54.34440994262695,
-    14.266684532165527
+    -0.49996984004974365,
+    -3.4160330295562744
   ],
   "coordOffset": [
     0.0,
@@ -95,14 +95,14 @@
     ]
   ],
   "colorAxis": "energy",
-  "colorMin": 12375.0,
-  "colorMax": 12625.0,
-  "selColorMin": 12375.0,
-  "selColorMax": 12625.0,
+  "colorMin": 11400.0,
+  "colorMax": 12600.0,
+  "selColorMin": 11400.0,
+  "selColorMax": 12600.0,
   "cutoffI": 0.01,
   "globalNorm": true,
   "iHSV": false,
-  "lineOpacity": 0.1,
+  "lineOpacity": 0.10000000149011612,
   "lineWidth": 1,
   "pointOpacity": 0.1,
   "pointSize": 1,
@@ -187,11 +187,11 @@
   "size": [
     0,
     31,
-    1311,
-    1125
+    1054,
+    887
   ],
   "sizeGL": [
-    1215,
+    958,
     0
   ]
 }

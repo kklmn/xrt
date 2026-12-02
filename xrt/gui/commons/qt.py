@@ -1017,6 +1017,18 @@ class DynamicArgumentDelegate(QStyledItemDelegate):
 #            combo.setEditable(True)
 #            combo.setInsertPolicy(QComboBox.InsertAtCurrent)
 #            return combo
+        elif argNameL == 'crystal':
+            from ...backends.raycing.stages import RotationStage
+
+            bl = self._beamLine()
+            if bl is None:
+                return self._createLineEditor(parent, argName)
+            crystals = [
+                name for name, uuid in bl.matnamesToUUIDs.items()
+                if callable(RotationStage._bragg_method(
+                    bl.materialsDict.get(uuid)))]
+            combo.addItems(['None'] + crystals)
+            return combo
         elif any(argNameL.startswith(v) for v in
                  ['mater', 'tlay', 'blay', 'coat', 'substrate']):  # mat and bl
             currentElement = None

@@ -84,6 +84,7 @@ import logging
 import math
 
 import numpy as np
+from scipy.optimize import newton
 from scipy.spatial.transform import Rotation
 
 from .. import raycing
@@ -283,6 +284,17 @@ def update_stage(stage, kwargs):
               if key in kwargs}
     if mounts:
         stage._set_mounts(mounts)
+    if 'positionUnit' in kwargs and isinstance(stage, Stage):
+        kwargs = kwargs.copy()
+        unit = kwargs.pop('positionUnit')
+        # Apply travel edits in the displayed unit before converting them.
+        clear_crystal = (stage.positionUnit == 'eV' and 'crystal' in kwargs and
+                         kwargs['crystal'] in (None, 'None'))
+        if clear_crystal:
+            kwargs.pop('crystal')
+        kwargs['positionUnit'] = unit
+        if clear_crystal:
+            kwargs['crystal'] = None
     components = raycing.compoundArgs['center']
     for key, value in kwargs.items():
         if key in ('uuid', 'bl') or key in mounts:
@@ -417,6 +429,8 @@ class MountingFrame:
     def get_argument_editor_hint(cls, argName):
         if argName == 'axis' and hasattr(cls, '_axes'):
             return {'editor': 'choice', 'choices': tuple(cls._axes)}
+        if argName == 'positionUnit' and hasattr(cls, '_units'):
+            return {'editor': 'choice', 'choices': tuple(cls._units)}
         if argName == 'direction' and hasattr(cls, 'direction'):
             return {'editor': 'choice', 'choices': ('1', '-1')}
         if argName == 'renderOptions':
@@ -827,9 +841,9 @@ class Stage(MountingFrame):
             For eV stages the sign applies to the calculated Bragg angle.
 
         *positionUnit*: str or None
-            Unit of position, offset and limits, fixed at construction. Defaults
-            to 'mm' for a linear stage and 'rad' for a rotation stage. Other
-            units use the raycing length or angle unit dictionary.
+            Unit of position, offset and limits. Defaults to 'mm' for a linear
+            stage and 'rad' for a rotation stage. Changing the unit converts
+            these values while preserving the stage's position and travel.
 
         *renderOptions*: dict or None
             Glow geometry and color settings. 'auto' style is selected from
@@ -843,15 +857,7 @@ class Stage(MountingFrame):
         self._axis = next(iter(self._axes))
         if axis is not None:
             self.axis = axis
-        unit = self._defaultPositionUnit if positionUnit is None else positionUnit
-        unit = raycing.normalize_mu(unit)
-        if isinstance(unit, str) and unit not in self._units:
-            unit = next((key for key, symbol in self._unitSymbols.items()
-                         if raycing.normalize_mu(symbol) == unit), unit)
-        if not isinstance(unit, str) or unit not in self._units:
-            raise ValueError('positionUnit must be one of {}'.format(
-                ', '.join(self._units)))
-        self._positionUnit = unit
+        self._positionUnit = self._normalize_position_unit(positionUnit)
         self._direction = 1
         self.direction = direction
         self._position = self._positionOffset = 0.
@@ -903,10 +909,45 @@ class Stage(MountingFrame):
         else:
             logger.warning('%s: direction must be +1 or -1', self.name)
 
+    def _normalize_position_unit(self, unit):
+        unit = self._defaultPositionUnit if unit is None else unit
+        unit = raycing.normalize_mu(unit)
+        if isinstance(unit, str) and unit not in self._units:
+            unit = next((key for key, symbol in self._unitSymbols.items()
+                         if raycing.normalize_mu(symbol) == unit), unit)
+        if not isinstance(unit, str) or unit not in self._units:
+            raise ValueError('positionUnit must be one of {}'.format(
+                ', '.join(self._units)))
+        return unit
+
     @property
     def positionUnit(self):
         """Unit of position, offset and travel limits."""
         return self._positionUnit
+
+    @positionUnit.setter
+    def positionUnit(self, unit):
+        try:
+            unit = self._normalize_position_unit(unit)
+            if unit == self.positionUnit:
+                return
+            values = self._position_values_in_unit(unit)
+            if any(value is not None and not math.isfinite(value)
+                   for value in values):
+                raise ValueError('converted travel must be finite')
+        except (ArithmeticError, TypeError, ValueError) as error:
+            logger.warning('%s: %s', self.name, error)
+            return
+
+        (self._position, self._positionMin,
+         self._positionMax, self._positionOffset) = values
+        self._positionUnit = unit
+
+    def _position_values_in_unit(self, unit):
+        scale = self._units[self.positionUnit] / self._units[unit]
+        values = (self.position, self.positionMin,
+                  self.positionMax, self.positionOffset)
+        return tuple(None if value is None else value * scale for value in values)
 
     @property
     def position(self):
@@ -1033,7 +1074,10 @@ class RotationStage(Stage):
 
     With *positionUnit='eV'*, provide a *crystal* material with a Bragg angle
     method returning radians. The position and both travel limits are then
-    photon energies in eV.
+    photon energies in eV. If the material supplies *get_dtheta*, the stage
+    uses the symmetric alignment angle *theta_B - dtheta*. When converting
+    to eV, any angular position offset is absorbed into the converted values.
+    The energy limits run in the opposite order to the angle limits.
 
     Glow styles are 'auto', 'disk' and 'cradle'. The automatic style is
     'disk' for yaw and 'cradle' for pitch and roll. *renderOptions* accepts
@@ -1099,6 +1143,14 @@ class RotationStage(Stage):
             logger.warning('%s: crystal must provide a Bragg angle method',
                            self.name)
             return
+        if getattr(self, '_positionUnit', None) == 'eV':
+            try:
+                for energy in (self.position, self.positionMin, self.positionMax):
+                    if energy is not None:
+                        self._bragg_pitch(value, energy)
+            except (ArithmeticError, TypeError, ValueError) as error:
+                logger.warning('%s: invalid crystal: %s', self.name, error)
+                return
         self._crystal = value
 
     def _travel_value(self, value, field):
@@ -1112,13 +1164,84 @@ class RotationStage(Stage):
             elif value <= 0.:
                 logger.warning('%s: %s in eV must be positive', self.name, field)
                 return None
+            else:
+                energy = (self._clamp_position(value)
+                          if field == 'position' else value)
+                try:
+                    self._bragg_pitch(self.crystal, energy)
+                except (ArithmeticError, TypeError, ValueError) as error:
+                    logger.warning('%s: invalid %s: %s', self.name, field, error)
+                    return None
         return value
+
+    @classmethod
+    def _bragg_pitch(cls, crystal, energy):
+        with np.errstate(divide='ignore', invalid='ignore'):
+            angle = float(cls._bragg_method(crystal)(energy))
+            dtheta = getattr(crystal, 'get_dtheta', None)
+            if callable(dtheta):
+                angle -= float(dtheta(energy))
+        if not math.isfinite(angle):
+            raise ValueError('no finite Bragg angle at {:g} eV'.format(energy))
+        return angle
 
     def position_to_base_units(self, position):
         if self.positionUnit == 'eV':
-            angle = self._bragg_method(self.crystal)(position)
-            return self.direction * float(angle)
+            return self.direction * self._bragg_pitch(self.crystal, position)
         return super().position_to_base_units(position)
+
+    def _position_values_in_unit(self, unit):
+        if 'eV' not in (self.positionUnit, unit):
+            return super()._position_values_in_unit(unit)
+
+        bragg_angle = self._bragg_method(self.crystal)
+        if not callable(bragg_angle):
+            raise ValueError('an eV rotation stage requires a crystal material')
+
+        # Bragg energy decreases with angle, so the endpoints change places.
+        values = (self.position, self.positionMax, self.positionMin)
+        angles = [None if value is None else
+                  self.direction * self.position_to_base_units(value)
+                  for value in values]
+        if unit != 'eV':
+            scale = self._units[unit]
+            return (*(None if angle is None else angle / scale
+                      for angle in angles), 0.)
+
+        # Bragg's law gives E = E_backscatter / sin(theta).
+        backscatter = getattr(self.crystal, 'get_backscattering_energy', None)
+        if callable(backscatter):
+            energy_at_90 = float(backscatter())
+        else:
+            # Recover the Bragg constant for materials that only supply theta(E).
+            reference_energy = 1e6
+            energy_at_90 = reference_energy * math.sin(
+                float(bragg_angle(reference_energy)))
+        corrected = callable(getattr(self.crystal, 'get_dtheta', None))
+        energies = []
+        for angle in angles:
+            if angle is None:
+                energies.append(None)
+                continue
+            if not 0 < angle <= math.pi / 2:
+                raise ValueError(
+                    'eV requires Bragg angles above 0 and at most 90 deg')
+            energy = energy_at_90 / math.sin(angle)
+            if corrected:
+                # Use the ideal Bragg energy as the starting point.
+                try:
+                    energy = newton(
+                        lambda e: self._bragg_pitch(self.crystal, e) - angle,
+                        energy, rtol=1e-12)
+                except RuntimeError as error:
+                    raise ValueError(
+                        'no equivalent Bragg energy for the stage travel'
+                    ) from error
+            if not math.isfinite(energy) or energy <= 0 or not math.isclose(
+                    self._bragg_pitch(self.crystal, energy), angle, rel_tol=1e-9):
+                raise ValueError('no equivalent Bragg energy for the stage travel')
+            energies.append(energy)
+        return (*energies, 0.)
 
     @property
     def pivotPoint(self):

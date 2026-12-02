@@ -53,7 +53,7 @@
 				<pitch type="param">0</pitch>
 				<roll type="param">0</roll>
 				<yaw type="param">0</yaw>
-				<nrays type="param">50000</nrays>
+				<nrays type="param">500000</nrays>
 				<distx type="param">normal</distx>
 				<dx type="param">2</dx>
 				<disty type="param">None</disty>
@@ -64,8 +64,8 @@
 				<dxprime type="param">0.0001</dxprime>
 				<distzprime type="param">normal</distzprime>
 				<dzprime type="param">0.0001</dzprime>
-				<distE type="param">normal</distE>
-				<energies type="param">[12500.0, 10]</energies>
+				<distE type="param">flat</distE>
+				<energies type="param">11400, 12600</energies>
 				<polarization type="param">horizontal</polarization>
 				<filamentBeam type="param">False</filamentBeam>
 				<uniformRayDensity type="param">False</uniformRayDensity>
@@ -144,7 +144,7 @@
 				<targetOpenCL type="param">None</targetOpenCL>
 				<precisionOpenCL type="param">float32</precisionOpenCL>
 				<figureError type="param">None</figureError>
-				<renderOptions type="param">{}</renderOptions>
+				<renderOptions type="param">{'color': 'Silicon', 'thickness': None}</renderOptions>
 			</properties>
 			<_object type="param">xrt.backends.raycing.oes.base.OE</_object>
 			<reflect type="prop">
@@ -191,7 +191,7 @@
 				<targetOpenCL type="param">None</targetOpenCL>
 				<precisionOpenCL type="param">float32</precisionOpenCL>
 				<figureError type="param">None</figureError>
-				<renderOptions type="param">{}</renderOptions>
+				<renderOptions type="param">{'color': 'Silicon', 'thickness': None}</renderOptions>
 			</properties>
 			<_object type="param">xrt.backends.raycing.oes.base.OE</_object>
 			<reflect type="prop">
@@ -291,9 +291,9 @@
 			<properties type="prop">
 				<name type="param">Bragg_disk</name>
 				<axis type="param">yaw</axis>
-				<position type="param">9.101863673348971</position>
+				<position type="param">11500.0</position>
 				<pivotPoint type="param">[0.0, 0.0, 0.0]</pivotPoint>
-				<crystal type="param">None</crystal>
+				<crystal type="param">Si_111_</crystal>
 				<center type="param">[0.0, 0.0, 0.0]</center>
 				<pitch type="param">0.0</pitch>
 				<roll type="param">0.0</roll>
@@ -302,9 +302,9 @@
 				<rotationSequence type="param">RzRyRx</rotationSequence>
 				<mount type="param">Base_height</mount>
 				<mountOffset type="param">{'center': [-10.0, 0.0, 250.0], 'pitch': -0.0, 'roll': 1.5707963267948966, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
-				<positionMin type="param">5.0</positionMin>
-				<positionMax type="param">35.0</positionMax>
-				<positionUnit type="param">deg</positionUnit>
+				<positionMin type="param">3447.456404900922</positionMin>
+				<positionMax type="param">22687.841884113768</positionMax>
+				<positionUnit type="param">eV</positionUnit>
 				<positionOffset type="param">0.0</positionOffset>
 				<renderOptions type="param">{'style': 'auto', 'color': 'auto', 'width': None, 'length': None, 'shape': None, 'topHeight': 2.0, 'bottomHeight': 2.0, 'radius': 150.0}</renderOptions>
 				<direction type="param">1</direction>
@@ -407,23 +407,23 @@
 {
   "version": 1,
   "kind": "timeline_recipe",
-  "frames": 17,
+  "frames": 101,
   "output": {
     "glowFrameName": "frame{index:04d}.jpg"
   },
   "items": [
     {
       "type": "track",
-      "id": "Stage: X2_perpendicular.position",
+      "id": "Stage: Bragg_disk.position",
       "start": 0,
-      "duration": 17,
-      "target": "Stage: X2_perpendicular",
+      "duration": 101,
+      "target": "Stage: Bragg_disk",
       "property": "position",
       "values": {
         "type": "linspace",
-        "start": -3.0,
-        "stop": 5.0,
-        "steps": 17
+        "start": 11500.0,
+        "stop": 12500.0,
+        "steps": 101
       }
     }
   ],

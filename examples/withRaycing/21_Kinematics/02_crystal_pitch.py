@@ -25,7 +25,8 @@ def build_beamline(isBragg=IS_BRAGG):
         positionMin, positionMax = source.eMin, source.eMax
     else:
         positionMin, positionMax = sorted(
-            np.degrees(crystalSi01.get_Bragg_angle(energy))
+            np.degrees(crystalSi01.get_Bragg_angle(energy) -
+                       crystalSi01.get_dtheta(energy))
             for energy in (source.eMin, source.eMax))
 
     stage = RotationStage(

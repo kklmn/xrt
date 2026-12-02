@@ -518,10 +518,10 @@ class InstanceInspector(qt.QDialog):
 
         child1.setFlags(ch1flag)
 
-        stageReadOnly = isinstance(self.editorObject, MountingFrame) and (
-            paramName == 'positionUnit' or (
-                self.editorObject.mount is not None and
-                paramName.split('.')[0] in _MOUNT_POSE_FIELDS))
+        stageReadOnly = (
+            isinstance(self.editorObject, MountingFrame) and
+            self.editorObject.mount is not None and
+            paramName.split('.')[0] in _MOUNT_POSE_FIELDS)
         if self.viewOnly or stageReadOnly:
             child1.setEditable(False)
 
@@ -753,8 +753,7 @@ class InstanceInspector(qt.QDialog):
                 self.set_param_item_value(valueItem, key, value)
                 self.original_data[key] = str(value)
                 poseField = key.split('.')[0] in _MOUNT_POSE_FIELDS
-                readOnly = key == 'positionUnit' or (
-                    poseField and stage.mount is not None)
+                readOnly = poseField and stage.mount is not None
                 if poseField:
                     valueItem.setEditable(not self.viewOnly and not readOnly)
                 self.set_row_highlight(keyItem, False, readOnly=readOnly)

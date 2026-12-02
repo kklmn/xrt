@@ -153,8 +153,7 @@ class XrtQook(QookScanMixin, XrtQookElements):
                                         if isStage:
                                             self.setParamItemValue(
                                                 pVItem, argName, argValue)
-                                            readOnly = argName in (
-                                                'name', 'positionUnit') or (
+                                            readOnly = argName == 'name' or (
                                                 oeObj.mount is not None and
                                                 argName in ('center', 'pitch',
                                                             'roll', 'yaw'))
