@@ -3,78 +3,108 @@
 Positioning stages
 ------------------
 
-A :class:`MountingFrame` carries optical elements or other frames.
-:class:`LinearStage` and :class:`RotationStage` add actuator motion.
+Stages describe how optical elements move on their supports. Use a
+:class:`MountingFrame` for a rigid support such as a granite base, a
+:class:`LinearStage` to slide an optic along one axis, or a
+:class:`RotationStage` to turn it about a pivot. Both stage types share
+the :class:`Stage` parameters for position and travel limits.
 
-For a worked example, see :ref:`kinematics-tutorial`.
+A parent's **attachment** defines the origin and local axes used to place
+the objects it carries. On a rigid frame, these are the frame's center
+and axes. On a stage, changing ``position`` moves the attachment and the
+parts it carries. The stage's base can itself ride on another stage.
 
-* **Pose** describes an origin and orientation relative to a reference
-  frame. Its translation is in mm. Its orientation can be expressed by
-  local X and Z axes or by Euler angles in the xrt rotation convention.
-  Numeric angles are in radians.
-* **mount** is set on the child and identifies the parent frame or stage
-  that carries it. An unmounted frame or stage uses its authored center
-  and angles in world coordinates.
-* **mountOffset** is set on the child and gives its placement relative to
-  the parent's attachment. Its center and orientation are expressed in
-  the attachment's local coordinates. The default is the identity pose.
-* **globalPose** is the resolved world pose of the object's origin and
-  axes. For a stage it describes the stage base.
-* **mountPose** is the resolved world pose of the attachment offered to
-  children. On a rigid frame it equals ``globalPose``. On a stage it also
-  includes the actuator motion in the base's local coordinates.
+Several children can share one support. The
+:ref:`tripod mirror example <kinematics-tripod-mirror>` shows two horizontal
+stages mounted on the same frame.
 
-For a single parent, the child's world pose is the result of the product
-``parent.mountPose @ child.mountOffset``.
+Placing and moving an optic
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A frame on two or three supports uses the pose computed from the support
-attachments as the reference for its ``mountOffset``.
+Place an unmounted frame or stage in global coordinates with ``center``,
+``pitch``, ``roll`` and ``yaw``. To attach a child, set its ``mount`` to the
+parent. In xrtQook, select the parent from the list of frames and stages.
 
-.. rubric:: Center and Euler angles
-
-A ``Pose(center=..., pitch=..., roll=..., yaw=...)`` groups the familiar
-xrt placement fields. *center* locates the local origin in mm. *pitch*,
-*roll* and *yaw* describe the orientation about X, Y and Z, respectively,
-with the rotations composed according to *rotationSequence*.
-
-* For an unmounted frame or stage, set its ``center``, ``pitch``,
-  ``roll`` and ``yaw`` to place its base in world coordinates. The
-  constructor's ``pose=`` argument supplies those same values as a bundle.
-* To place a mounted child, supply the same fields in its ``mountOffset``.
-  Its ``mountOffset.center`` and Euler angles are measured in the parent's
-  attachment coordinates. The child's regular ``center`` reports
-  ``globalPose.center``, and its regular angles express
-  ``globalPose.orientation`` in its own Euler convention. For OEs, this
-  includes the beamline reference orientation.
-* Changing a stage's ``position`` moves its ``mountPose`` and the children
-  attached to it. The stage's own ``center`` and angles describe its base.
-
-For example, rolling a slide by 90 degrees points its local +Z along
-world +X.
+Use ``mountOffset`` to set the child's center and angles in the parent's
+attachment coordinates. The offset can be a dictionary. With the default
+zero offset, the child's origin and axes coincide with the attachment.
+Once mounted, the child's center and orientation are readbacks. Frames and
+stages report their world orientation as Euler angles ``pitch``, ``roll``
+and ``yaw``. Objects derived from :class:`~xrt.backends.raycing.oes.OE` report
+the same angles relative to the beamline's reference orientation. Screens and
+apertures report ``x`` and ``z``, their local X and Z axes expressed as vectors
+in global coordinates.
 
 .. code-block:: python
 
-    from xrt.backends.raycing.stages import LinearStage, MountingFrame, Pose
+    from xrt.backends.raycing.oes import OE
+    from xrt.backends.raycing.stages import LinearStage, MountingFrame
 
-    slide = LinearStage(center=(0, 1000, 0), roll='90 deg',
-                        axis='z', position=2)
-    child = MountingFrame(mount=slide, mountOffset=Pose(center=(0, 0, 10)))
+    support = MountingFrame(center=(0, 1000, -50))
+    lift = LinearStage(mount=support, axis='z')
+    mirror = OE(mount=lift, mountOffset={'center': (0, 0, 10)})
 
-The 2 mm travel puts ``slide.mountPose.center`` at (2, 1000, 0). The
-child's 10 mm local Z offset puts ``child.center`` at (12, 1000, 0).
-With zero angles in its ``mountOffset``, the child inherits the slide's
-90-degree roll.
+    lift.position = 2
+    print(mirror.center)  # (0.0, 1000.0, -38.0)
 
-The legacy Tripod, OneXStage and TwoXStages classes work in both directions:
-they set the primary stages given the OE orientation and, inversely, find the
-OE orientation given the primary stages. They are meant to be used as co-parent
-classes along with a class derived from
-:class:`~xrt.backends.raycing.oes.OE`. They use some fields of
-:class:`~xrt.backends.raycing.oes.OE` (essentially the position and rotations)
-without subclassing from it. Therefore, another co-parent class derived from
-:class:`~xrt.backends.raycing.oes.OE` must be initialized before the
-positioning stages in the inheriting class. Consider
-:class:`MirrorOnTripodWithTwoXStages(OE, Tripod, TwoXStages)` as an example.
+The lift moves its attachment from Z = -50 mm to Z = -48 mm. The mirror's
+10 mm offset puts its center at Z = -38 mm. For a worked example with
+stacked stages and several supports, see :ref:`kinematics-tutorial`.
+
+Reading the position and orientation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A :class:`Pose` combines a center and an orientation. The center is in mm.
+The Euler angles ``pitch``, ``roll`` and ``yaw`` are rotations about X,
+Y and Z, composed according to ``rotationSequence``. Numeric angles are in
+radians. You can also construct a pose from its X and Z axes.
+
+``globalPose`` gives the object's origin and axes in global coordinates.
+For a stage, it describes the base. ``mountPose`` gives the
+attachment in the same global coordinate system. With one parent,
+the child's global pose is ``parent.mountPose @ child.mountOffset``.
+With two or three supports, their attachment points define the reference
+for the offset.
+
+Stage classes
+~~~~~~~~~~~~~
+
+.. autosummary::
+   :signatures: none
+
+   MountingFrame
+   Stage
+   LinearStage
+   RotationStage
+
+.. autoclass:: xrt.backends.raycing.stages.MountingFrame()
+   :members: __init__, globalPose, mountPose
+
+.. autoclass:: xrt.backends.raycing.stages.Stage()
+   :members: __init__
+
+.. autoclass:: xrt.backends.raycing.stages.LinearStage()
+   :members: __init__
+
+.. autoclass:: xrt.backends.raycing.stages.RotationStage()
+   :members: __init__
+
+Pose and state
+~~~~~~~~~~~~~~
+
+.. autoclass:: xrt.backends.raycing.stages.Pose()
+   :members: __init__, from_xz, from_matrix
+
+.. autoclass:: xrt.backends.raycing.stages.StageState
+
+Legacy positioning classes
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``Tripod``, ``OneXStage`` and ``TwoXStages`` are mixins for subclasses
+of :class:`~xrt.backends.raycing.oes.OE`. They can set the actuator
+positions from the optic's orientation and calculate the orientation from
+the actuator positions. Initialize the optical element before the mixin,
+as in ``MirrorOnTripodWithTwoXStages(OE, Tripod, TwoXStages)``.
 """
 __author__ = "Konstantin Klementiev, Roman Chernikov"
 __date__ = "07 Jan 2016"
@@ -105,18 +135,29 @@ MOUNT_REFERENCE_FIELDS = MOUNT_FIELDS + ('yReference',)
 
 
 class Pose:
-    """A translation and an orientation relative to a reference frame.
+    """An origin and orientation expressed in a reference coordinate system.
 
-    *center* is a mutable three-component list in mm. *pitch*, *roll* and
-    *yaw* default to zero and follow the xrt *rotationSequence* convention.
-    Numeric angles are in radians. Unit strings such as '90 deg' are accepted.
-    The resolved :class:`Orientation` provides X/Z axes and Euler readouts.
-    ``parent @ child`` takes a child pose expressed in the parent frame and
-    returns it expressed in the parent's reference frame.
+    Use the same center and angle fields as for an unmounted frame.
+    ``parent @ child`` expresses the child pose in the parent's reference
+    coordinates.
     """
 
     def __init__(self, center=(0, 0, 0), *, pitch=0., roll=0., yaw=0.,
                  rotationSequence=DEFAULT_ROTATION_SEQUENCE):
+        """
+        *center*: 3-sequence of floats
+            Origin in the reference coordinate system, in mm. Stored as a
+            mutable list.
+
+        *pitch*, *roll*, *yaw*: float or str
+            Rotations about X, Y and Z. Numeric values are in radians.
+            Strings such as '90 deg' can specify a unit.
+
+        *rotationSequence*: str
+            xrt rotation sequence used to compose and report the orientation.
+
+
+        """
         self.center = center
         self._orientation = Orientation(
             pitch=pitch, roll=roll, yaw=yaw, rotationSequence=rotationSequence)
@@ -321,7 +362,11 @@ def update_stage(stage, kwargs):
 
 
 class MountingFrame:
-    """Rigid mount for optical elements, stages and other mounting frames."""
+    """Rigid support for optical elements, stages and other frames.
+
+    Set its location directly or mount it on a parent. With two or three
+    linear supports, the frame follows their combined position and tilt.
+    """
 
     hiddenParams = ('renderStyle', 'renderSize', 'renderColor')
     _renderStyles = ('rectangular', 'round')
@@ -336,65 +381,63 @@ class MountingFrame:
                  renderStyle='rectangular', renderSize=None, renderColor='auto',
                  renderOptions=None):
         """
+        *bl*: :class:`~xrt.backends.raycing.BeamLine` or None
+            Beamline that registers the frame and resolves named mounts.
+
         *name*: str
-            Human-readable name of the mount.
+            User-specified name for displays and diagnostics.
 
         *center*: 3-sequence of floats
-            World origin in mm when unmounted, stored as a mutable list.
-            Edit the center or its components directly to scan the translation.
+            Origin in world coordinates when unmounted, in mm. Stored as a
+            mutable list.
 
-        *pitch, roll, yaw*: float or str
-            Editable world angles when unmounted. Numeric values are in radians.
-            Strings can specify angle units.
+        *pitch*, *roll*, *yaw*: float or str
+            Rotations about X, Y and Z when unmounted. Numeric values are in
+            radians. Angle strings can include a unit, for example '90 deg'.
 
         *positionRoll*: float or str
-            User-supplied roll contribution, using the OE convention
-            ``roll + positionRoll``. When mounted, this contribution is
-            subtracted from the resolved Y Euler angle to report *roll*.
+            Extra rotation about Y. In xrt's Euler convention the total
+            Y rotation is ``roll + positionRoll``.
 
         *rotationSequence*: str
-            OE rotation sequence used to compose the base orientation when
-            unmounted or to extract its Euler angles when mounted.
+            xrt rotation sequence used to compose the orientation or extract
+            the Euler angles.
+
+        *mount*: :class:`MountingFrame`, str or None
+            Parent frame or stage, or the first support of a bipod or tripod.
+            Accepts an object, its name or its UUID. While mounted, the
+            center and angles are readouts. Detaching restores the original
+            unmounted placement.
+
+        *mount2*, *mount3*: :class:`LinearStage`, str or None
+            Additional supports. Use distinct linear stages, with axis 'z'
+            for all three on a tripod. Set the mounts in order.
+
+        *yReference*: :class:`LinearStage`, str or None
+            Support toward which the local +Y axis points from the average
+            attachment point. Defaults to *mount*.
+
+        *mountOffset*: :class:`Pose`, dict or None
+            Center and orientation relative to the parent's attachment or
+            the coordinate system defined by the supports. Defaults to a
+            zero translation and zero angles.
 
         *pose*: :class:`Pose` or None
-            Constructor shorthand for the authored unmounted placement.
-            A precomputed pose, such as one from :meth:`Pose.from_matrix`,
-            supplies *center*, *pitch*, *roll* and *yaw*. The orientation is
-            expressed using the frame's *rotationSequence* and *positionRoll*.
-            The frame stores the resulting center and angles.
-
-        *mount*: :class:`MountingFrame`, name, UUID or None
-            Parent frame or stage, or the first support in a multi-support
-            mount. While mounted, *center*, *pitch*, *roll* and *yaw* are
-            resolved world readouts. Detaching restores the authored placement.
-
-        *mount2, mount3*: :class:`LinearStage`, name, UUID or None
-            Additional supports for a dual mount or tripod. Supports must be
-            distinct linear stages. Tripods require axis 'z' on each support.
-            Set mount2 before mount3.
-
-        *yReference*: :class:`LinearStage`, name, UUID or None
-            Support whose attachment point defines positive Y from the
-            midpoint or centroid. Defaults to mount.
-
-        *mountOffset*: :class:`Pose`, mapping or None
-            Placement of this frame in the local coordinates of the parent
-            attachment or the frame computed from the supports. Defaults
-            to the identity pose.
-
-        *bl*: :class:`~xrt.backends.raycing.BeamLine` or None
-            Beamline that registers the mount and resolves named parents.
+            Shorthand for setting the unmounted center and orientation.
+            The orientation is expressed in the frame's *rotationSequence*
+            and *positionRoll* convention.
 
         *uuid*: str or None
-            Identifier to restore from a layout. Defaults to a new UUID.
+            Identifier when restoring a layout. Defaults to a new UUID.
 
         *renderOptions*: dict or None
-            Glow plate settings. 'style' is 'rectangular' or 'round', and
-            'color' selects the material preset. 'width' and 'length' take
-            a centered span, local limits or None to fit the mounted geometry.
-            'height' is the thickness and defaults to 2 mm. Dimensions are in
-            mm. The legacy rendering arguments supply defaults for omitted
-            options.
+            Glow options. Use 'style' for 'rectangular' or 'round' and
+            'color' for the material preset. 'width' and 'length' take a
+            span in mm or a pair of local limits. With None they fit the
+            mounted geometry. 'height' is the thickness in mm and defaults
+            to 2 mm.
+
+
         """
         self.bl = bl
         self.uuid = str(raycing.uuid.uuid4()) if uuid is None else str(uuid)
@@ -792,7 +835,7 @@ class MountingFrame:
 
 
 class Stage(MountingFrame):
-    """A mounting frame with an actuator that moves its attachment."""
+    """Base class for a mounting frame with a moving attachment."""
 
     _axes = AXES
     _units = raycing.allUnitsLen
@@ -811,45 +854,44 @@ class Stage(MountingFrame):
                  renderColor='auto', positionOffset=0., renderOptions=None,
                  direction=1):
         """
-        Base placement, parent mounting and registration use the parameters
-        of :class:`MountingFrame`.
+        The base is placed using the arguments of :class:`MountingFrame`.
+        The following arguments control the moving attachment.
 
-        *axis*: str
-            Motion axis in the stage base. The allowed axes depend on the
-            stage type. Defaults to the first allowed axis.
+        *axis*: str or None
+            Direction of motion in the base's coordinate system. The active
+            axes depend on the subclass. None selects its first axis.
 
         *position*: float
-            Controller position in *positionUnit*. Values beyond the travel
+            Actuator setting in *positionUnit*. Values beyond the travel
             limits are clamped to the nearest limit.
 
-        *positionMin, positionMax*: float or None
-            Inclusive lower and upper travel limits, in *positionUnit*. A
-            limit of None leaves travel unbounded on that side. Tightening
-            a limit clamps the current position. A limit edit that crosses
-            the opposite limit is ignored.
-
-        *positionOffset*: float
-            Controller position at the modeled zero, in *positionUnit*. The
-            signed travel is *direction* times (*position* minus
-            *positionOffset*). Defaults to zero. Nonzero offsets require
-            length or angle units.
-
-        *direction*: int
-            Use +1 for motion along the positive local axis or right-hand
-            rotation about it. Use -1 to reverse the modeled motion.
-            Position and limits are expressed in controller coordinates.
-            For eV stages the sign applies to the calculated Bragg angle.
+        *positionMin*, *positionMax*: float or None
+            Inclusive lower and upper travel limits in *positionUnit*.
+            None leaves travel unbounded on that side. Tightening a limit
+            clamps the current position to the new range.
 
         *positionUnit*: str or None
-            Unit of position, offset and limits. Defaults to 'mm' for a linear
-            stage and 'rad' for a rotation stage. Changing the unit converts
-            these values while preserving the stage's position and travel.
+            Unit for the position, offset and travel limits. Defaults to 'mm'
+            for linear stages and 'rad' for rotation stages. Changing the unit
+            converts the settings to preserve the stage's motion and travel.
+
+        *positionOffset*: float
+            Actuator setting that corresponds to zero motion, in
+            *positionUnit*. Motion is *direction* times
+            (``position - positionOffset``). Energy-driven stages use
+            a zero offset.
+
+        *direction*: int
+            +1 for motion along the positive axis or right-hand rotation,
+            -1 to reverse it. On an energy-driven stage this sign applies
+            to the calculated Bragg angle.
 
         *renderOptions*: dict or None
-            Glow geometry and color settings. 'auto' style is selected from
-            the actuator axis. Width and length take a centered span, local
-            limits or None to fit the supported geometry. Heights set part
-            thicknesses. Dimensions are in mm.
+            Glow options for the stage type, including 'style' and 'color'.
+            The 'auto' style depends on the actuator axis. Dimensions are
+            in mm.
+
+
         """
         # Validate the actuator before the mount is registered on the beamline.
         self.bl = bl
@@ -1040,13 +1082,7 @@ class Stage(MountingFrame):
 
 
 class LinearStage(Stage):
-    """One signed translation along x, y or z of the stage base.
-
-    Glow styles are 'auto', 'plates' and 'grooved'. *renderOptions* accepts
-    width across travel, topLength and bottomLength along travel, topHeight,
-    bottomHeight, grooves, grooveWidth, grooveDepth and gap. Automatic groove
-    counts are one for X/Y and zero for Z. The default gap is 0.5 mm.
-    """
+    """A stage that moves its attachment along one axis of the base."""
 
     _renderStyles = ('auto', 'plates', 'grooved')
     _renderSizes = dict(width=None, topLength=None, bottomLength=None,
@@ -1055,6 +1091,25 @@ class LinearStage(Stage):
     _renderExtents = ('width', 'topLength', 'bottomLength')
 
     def __init__(self, name='linear', axis='x', position=0., **kwargs):
+        """
+        Placement and travel limits are inherited from :class:`Stage`.
+
+        *axis*: str
+            'x', 'y' or 'z' of the stage base. Defaults to 'x'.
+
+        *position*: float
+            Current slide position in *positionUnit* ('mm' by default).
+
+        *renderOptions*: dict or None
+            Glow styles are 'auto', 'plates' and 'grooved'. Use 'width'
+            across travel and 'topLength' and 'bottomLength' along it.
+            'topHeight' and 'bottomHeight' set plate thicknesses. Other
+            keys are 'grooves', 'grooveWidth', 'grooveDepth' and 'gap'.
+            The automatic groove count is one for X/Y and zero for Z.
+            The default gap is 0.5 mm.
+
+
+        """
         super().__init__(name=name, axis=axis, position=position, **kwargs)
 
     def motion_pose(self):
@@ -1063,29 +1118,7 @@ class LinearStage(Stage):
 
 
 class RotationStage(Stage):
-    """One signed rotation about an axis fixed in the stage base.
-
-    *axis* is 'pitch', 'roll' or 'yaw', corresponding to the x, y and z
-    directions of the base. With direction=1, positive angles follow the
-    right-hand rule.
-    *pivotPoint* is a point on the rotation axis, in base coordinates (mm).
-    It defaults to the stage origin. Set it away from the origin to model
-    a cradle. Travel and its limits use *positionUnit*, radians by default.
-
-    With *positionUnit='eV'*, provide a *crystal* material with a Bragg angle
-    method returning radians. The position and both travel limits are then
-    photon energies in eV. If the material supplies *get_dtheta*, the stage
-    uses the symmetric alignment angle *theta_B - dtheta*. When converting
-    to eV, any angular position offset is absorbed into the converted values.
-    The energy limits run in the opposite order to the angle limits.
-
-    Glow styles are 'auto', 'disk' and 'cradle'. The automatic style is
-    'disk' for yaw and 'cradle' for pitch and roll. *renderOptions* accepts
-    width, length, shape ('square' or 'round'), topHeight, bottomHeight and
-    radius. A disk radius sets the bearing radius and supplies the moving
-    plate's automatic width and length. The cradle radius can be inferred
-    from the plate and pivot.
-    """
+    """A stage that turns its attachment about an axis fixed in the base."""
 
     _renderStyles = ('auto', 'disk', 'cradle')
     _renderSizes = dict(width=None, length=None, shape=None, topHeight=2.,
@@ -1099,6 +1132,38 @@ class RotationStage(Stage):
 
     def __init__(self, name='rotation', axis='pitch', position=0.,
                  pivotPoint=(0, 0, 0), crystal=None, **kwargs):
+        """
+        Placement and travel limits are inherited from :class:`Stage`.
+
+        *axis*: str
+            'pitch', 'roll' or 'yaw', corresponding to the base's X, Y or
+            Z axis. Defaults to 'pitch'.
+
+        *position*: float
+            Current setting in *positionUnit*. Use an angle ('rad' by
+            default) or a photon energy with *positionUnit* set to 'eV'.
+
+        *pivotPoint*: 3-sequence of floats
+            Point on the rotation axis, in the base coordinates in mm.
+            Defaults to the base origin. Set it at the point you want to
+            hold fixed, such as the center of a crystal surface.
+
+        *crystal*: material, str or None
+            Material or material name for Bragg conversion in eV. The
+            material supplies a Bragg angle in radians. When it provides
+            ``get_dtheta``, the stage uses the symmetric alignment angle
+            ``theta_B - dtheta``. Switching to eV absorbs the angular
+            offset into the converted values and reverses the limit
+            endpoints.
+
+        *renderOptions*: dict or None
+            Glow styles are 'auto', 'disk' and 'cradle'. Automatic rendering
+            uses a disk for yaw and a cradle for pitch or roll. Set 'width',
+            'length', 'topHeight', 'bottomHeight', 'shape' ('square' or
+            'round') and 'radius' to size the model.
+
+
+        """
         self.bl = kwargs.get('bl')
         self.name = name
         self._crystal = None

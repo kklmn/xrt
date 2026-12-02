@@ -171,6 +171,8 @@ the exit beam move sideways across the screen.
    With the Bragg disk mounted flat, diffraction shifts the beam
    sideways.
 
+.. _kinematics-tripod-mirror:
+
 Supporting a mirror with a tripod and bipod
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
