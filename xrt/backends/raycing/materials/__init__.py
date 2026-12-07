@@ -15,6 +15,7 @@ reflectivity, transmittivity, refractive index, absorption coefficient etc.
     Material
     Multilayer
     Coated
+    Grating
     Crystal
     CrystalFcc
     CrystalDiamond
@@ -39,6 +40,8 @@ reflectivity, transmittivity, refractive index, absorption coefficient etc.
              get_dtheta_symmetric_Bragg
 .. autoclass:: Coated()
    :members: __init__
+.. autoclass:: Grating()
+   :members: __init__, get_amplitude, get_amplitude_grating
 
 .. autoclass:: Crystal(Material)
    :members: __init__, get_Darwin_width, get_amplitude, get_amplitude_pytte,
@@ -85,7 +88,7 @@ __date__ = "6 Jul 2023"
 
 __all__ = ('Material', 'TXMMaterial', 'EmptyMaterial',
            'Multilayer', 'GradedMultilayer',
-           'Coated', 'Crystal', 'CrystalFcc',
+           'Coated', 'Grating', 'Crystal', 'CrystalFcc',
            'CrystalDiamond', 'CrystalSi', 'CrystalFromCell',
            'Powder', 'CrystalHarmonics', 'MonoCrystal')
 
@@ -101,7 +104,7 @@ allArguments = (
     'power', 'substRoughness', 'substThickness', 'geom', 'hkl', 'd', 'V',
     'factDW', 'volumetricDiffraction', 'useTT', 'nu', 'mosaicity', 'a', 'b',
     'c', 'alpha', 'beta', 'gamma', 'atoms', 'atomsXYZ', 'atomsFraction',
-    'tK')
+    'tK', 'truncation', 'integrationTolerance')
 
 import collections
 __allSectioned__ = collections.OrderedDict([
@@ -109,6 +112,7 @@ __allSectioned__ = collections.OrderedDict([
     ('Crystals', ('CrystalSi', 'CrystalDiamond', 'CrystalFcc',
                   'CrystalFromCell')),  # don't include 'Crystal'
     ('Layered', ('Coated', 'Multilayer', 'GradedMultilayer')),
+    ('Gratings', ('Grating',)),
     ('Volume', ('TXMMaterial',)),
     ('Advanced', ('Powder', 'CrystalHarmonics', 'MonoCrystal',
                   'EmptyMaterial'))
@@ -121,6 +125,7 @@ from .element import elementsList, Element, read_atomic_data
 from .material import Material
 from .volume import TXMMaterial
 from .multilayer import Multilayer, GradedMultilayer, Coated
+from .grating import Grating
 from .crystal import Crystal
 from .crystals_basic import (
     CrystalFcc, CrystalDiamond, CrystalSi, CrystalFromCell, Powder,
