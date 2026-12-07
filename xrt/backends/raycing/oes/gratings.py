@@ -5,7 +5,7 @@ from scipy import interpolate
 
 from ... import raycing
 from ..physconsts import CH
-from ..materials import EmptyMaterial
+from ..materials import EmptyMaterial, Grating
 from .base import OE
 
 
@@ -331,10 +331,11 @@ class ProfiledGrating(OE):
         if self.propagationMode == 'rays':
             warning = (
                 "{0} uses propagationMode='rays'. Diffraction is approximated "
-                "by the grating equation on the macroscopic surface. "
-                "Diffraction efficiency is not calculated automatically; "
-                "provide it explicitly in the material if needed.".format(
+                "by the grating equation on the macroscopic surface.".format(
                     self.name if self.name else self.__class__.__name__))
+            if not isinstance(self.material, Grating):
+                warning += (' Assign a Grating material to calculate the '
+                            'diffraction efficiency from the groove profile.')
             warning = raycing.colorama.Style.BRIGHT + warning + \
                 raycing.colorama.Style.RESET_ALL
             raycing.colorPrint(warning, 'RED')
@@ -360,6 +361,30 @@ class ProfiledGrating(OE):
         if self.propagationMode == 'rays':
             return 'grating'
         return super()._get_material_kind(material)
+
+    def get_grating_geometry(self):
+        """Groove parameters for the local grating material calculation."""
+        if isinstance(self, BlazedGrating):
+            return dict(blaze=self.blaze, antiblaze=self.antiblaze)
+        if isinstance(self, (LaminarGrating, VLSLaminarGrating)):
+            return dict(depth=self.depth, aspect=self.aspect)
+        return {}
+
+    def _get_grating_amplitude(self, material, E, beamInDotNormal, incoming,
+                               gNormal, order):
+        geometry = self.get_grating_geometry()
+        if not geometry:
+            return material.get_amplitude(E, beamInDotNormal)
+        # Resolve the reciprocal groove vector with +y across the grooves.
+        # Its sign maps the OE's order convention to the groove coordinates.
+        rho = np.copysign(
+            np.sqrt(gNormal[0]**2 + gNormal[1]**2 + gNormal[2]**2),
+            gNormal[1])
+        beamInDotG = (incoming[0]*gNormal[0] + incoming[1]*gNormal[1] +
+                      incoming[2]*gNormal[2]) / rho
+        return material.get_amplitude_grating(
+            E, beamInDotNormal, rho, order, beamInDotG=beamInDotG,
+            perRay=True, ucl=self.ucl, **geometry)
 
     @property
     def targetE(self):

@@ -8,6 +8,7 @@ from scipy.spatial.transform import Rotation
 
 from ... import raycing
 from .. import sources as rs
+from ..materials.grating import Grating
 from ..physconsts import CH, CHBAR
 
 __author__ = "Konstantin Klementiev, Roman Chernikov"
@@ -953,6 +954,7 @@ class OEMainMethods(object):
                     beamInDotNormalOld = beamInDotNormal
                     beamInDotNormal = beamInDotNormalN
 # direction:
+            gratingIncoming = None
             if toWhere in [3, 4]:  # grating, FZP
                 if gNormal is None:
                     if self.isParametric:
@@ -970,6 +972,11 @@ class OEMainMethods(object):
                             print("Warning: "
                                   "local_g is not orthogonal to local_n!")
 
+                if (toWhere == 3 and fromVacuum and
+                        isinstance(matSur, Grating) and
+                        getattr(self, 'propagationMode', None) == 'rays' and
+                        hasattr(self, '_get_grating_amplitude')):
+                    gratingIncoming = lb.a[goodN], lb.b[goodN], lb.c[goodN]
                 giveSign = 1 if toWhere == 4 else -1
                 lb.a[goodN], lb.b[goodN], lb.c[goodN] =\
                     self._grating_deflection(goodN, lb, gNormal, oeNormal,
@@ -1108,6 +1115,10 @@ class OEMainMethods(object):
                             lb.E[goodN], beamInDotSurfaceNormal,
                             beamOutDotSurfaceNormal, beamInDotNormal,
                             lb.x[goodN], lb.y[goodN])
+                elif gratingIncoming is not None:
+                    refl = self._get_grating_amplitude(
+                        matSur, lb.E[goodN], beamInDotSurfaceNormal,
+                        gratingIncoming, gNormal, lb.order[goodN])
                 elif matKind == 'multilayer':
                     refl = matSur.get_amplitude(
                         lb.E[goodN], beamInDotSurfaceNormal,

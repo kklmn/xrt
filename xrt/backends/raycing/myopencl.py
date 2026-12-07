@@ -155,6 +155,8 @@ class XRT_CL(object):
 
     def set_cl(self, targetOpenCL=raycing.targetOpenCL,
                precisionOpenCL=raycing.precisionOpenCL, strict=False):
+        if isinstance(targetOpenCL, str):
+            targetOpenCL = ALL_CL_DEVICES.get(targetOpenCL, targetOpenCL)
         if (targetOpenCL == self.lastTargetOpenCL) and\
                 (precisionOpenCL == self.lastPrecisionOpenCL):
             return
@@ -411,12 +413,32 @@ class XRT_CL(object):
                         os.name.endswith('nt'):
                     self.run_parallel = self.run_parallel_desktop
 
+    def _work_group_launch(self, ctx, buffers, pointCount, workGroupSize,
+                           workGroupsPerPoint, scratchBytesPerPoint,
+                           localMemoryBytes):
+        """Append device-only kernel arguments and size a grouped launch."""
+        if scratchBytesPerPoint:
+            buffers.append(cl.Buffer(
+                ctx, self.cl_mf.READ_WRITE,
+                size=int(pointCount)*scratchBytesPerPoint))
+        if localMemoryBytes:
+            buffers.append(cl.LocalMemory(localMemoryBytes))
+        return ((int(pointCount)*workGroupsPerPoint*workGroupSize,),
+                (workGroupSize,))
+
     def run_parallel_max(self, kernelName='', scalarArgs=None,
                          slicedROArgs=None, nonSlicedROArgs=None,
                          slicedRWArgs=None, nonSlicedRWArgs=None, dimension=0,
-                         complexity=0, signal=None):
+                         complexity=0, signal=None, *, workGroupSize=None,
+                         workGroupsPerPoint=1, scratchBytesPerPoint=0,
+                         localMemoryBytes=0):
 
-        #        print("Complexity", complexity, "; Dimension", dimension)
+        """Run one work-item per point, or a fixed number of work-groups.
+
+        Sliced arguments are indexed by point in both cases. A grouped
+        kernel can take device scratch and local memory after its normal
+        buffer arguments.
+        """
 
         if self.useZMQ:
             outgoing_dict = {'kernelName': kernelName,
@@ -427,6 +449,12 @@ class XRT_CL(object):
                              'nonSlicedRWArgs': nonSlicedRWArgs,
                              'dimension': dimension,
                              'complexity': complexity}
+            if workGroupSize is not None:
+                outgoing_dict.update(
+                    workGroupSize=workGroupSize,
+                    workGroupsPerPoint=workGroupsPerPoint,
+                    scratchBytesPerPoint=scratchBytesPerPoint,
+                    localMemoryBytes=localMemoryBytes)
 #            self.ZMQsocket.send_pyobj(outgoing_dict, protocol=0)
             self.send_zipped_pickle(self.ZMQsocket, outgoing_dict)
             #  Get the reply.
@@ -466,7 +494,7 @@ class XRT_CL(object):
             n2f = np.remainder(dimension, divider)
             needResize = False
             # odd dimension performance fix
-            if n2f != 0 and dimension > divider:
+            if workGroupSize is None and n2f != 0 and dimension > divider:
                 oldSize = dimension
                 dimension = (np.trunc(dimension/divider) + 1) * divider
                 nDiff = int(dimension - oldSize)
@@ -482,7 +510,7 @@ class XRT_CL(object):
                     kernel_bufs[ictx].extend(scalarArgs)
                 ndstart.extend([sum(ndsize)])
 
-                if dimension > 1:
+                if dimension > 0:
                     if ictx < nctx - 1:
                         ndsize.extend([np.floor(dimension*nCU[ictx]/totalCUs)])
                     else:
@@ -493,8 +521,10 @@ class XRT_CL(object):
                     ndslice.extend([0])
     # In case each photon has an array of input/output data we define a second
     # dimension
-                if slicedROArgs is not None and dimension > 1:
+                if slicedROArgs is not None and dimension > 0:
                     for iarg, arg in enumerate(slicedROArgs):
+                        # A sliced input may become scalar for one point.
+                        arg = np.atleast_1d(arg)
                         newArg = np.concatenate([arg, arg[:nDiff]]) if needResize\
                             else arg
 
@@ -532,12 +562,17 @@ class XRT_CL(object):
                             self.cl_mf.COPY_HOST_PTR, hostbuf=arg)])
                     global_size.extend([np.array([1]).shape])
 
-            local_size = None
             for ictx, ctx in enumerate(work_cl_ctx):
+                if workGroupSize is None:
+                    globalSize, local_size = global_size[ictx], None
+                else:
+                    globalSize, local_size = self._work_group_launch(
+                        ctx, kernel_bufs[ictx], ndsize[ictx], workGroupSize,
+                        workGroupsPerPoint, scratchBytesPerPoint, localMemoryBytes)
                 kernel = getattr(self.cl_program[ictx], kernelName)
                 ev_run.extend([kernel(
                     self.cl_queue[ictx],
-                    global_size[ictx],
+                    globalSize,
                     local_size,
                     *kernel_bufs[ictx])])
 
@@ -585,9 +620,11 @@ class XRT_CL(object):
     def run_parallel_desktop(self, kernelName='', scalarArgs=None,
                              slicedROArgs=None, nonSlicedROArgs=None,
                              slicedRWArgs=None, nonSlicedRWArgs=None,
-                             dimension=0, complexity=0, signal=None):
+                             dimension=0, complexity=0, signal=None, *, workGroupSize=None,
+                             workGroupsPerPoint=1, scratchBytesPerPoint=0,
+                             localMemoryBytes=0):
 
-        # print("Running in GUI-friendly GPGPU mode")
+        """Run the same point-based launch in GUI-friendly batches."""
         # print("Complexity", int(complexity), "; Dimension", dimension)
 
         if self.useZMQ:
@@ -599,6 +636,12 @@ class XRT_CL(object):
                              'nonSlicedRWArgs': nonSlicedRWArgs,
                              'dimension': dimension,
                              'complexity': complexity}
+            if workGroupSize is not None:
+                outgoing_dict.update(
+                    workGroupSize=workGroupSize,
+                    workGroupsPerPoint=workGroupsPerPoint,
+                    scratchBytesPerPoint=scratchBytesPerPoint,
+                    localMemoryBytes=localMemoryBytes)
 #            self.ZMQsocket.send_pyobj(outgoing_dict, protocol=0)
             self.send_zipped_pickle(self.ZMQsocket, outgoing_dict)
             #  Get the reply.
@@ -636,7 +679,7 @@ class XRT_CL(object):
             n2f = np.remainder(dimension, divider)
             needResize = False
             # odd dimension performance fix
-            if n2f != 0 and dimension > divider:
+            if workGroupSize is None and n2f != 0 and dimension > divider:
                 oldSize = dimension
                 dimension = (np.trunc(dimension/divider) + 1) * divider
                 nDiff = int(dimension - oldSize)
@@ -688,8 +731,10 @@ class XRT_CL(object):
 
     # In case each photon has an array of input/output data we define a second
     # dimension
-                if slicedROArgs is not None and dimension > 1:
+                if slicedROArgs is not None and dimension > 0:
                     for iarg, arg in enumerate(slicedROArgs):
+                        # A sliced input may become scalar for one point.
+                        arg = np.atleast_1d(arg)
                         newArg = np.concatenate([arg, arg[:nDiff]]) if needResize\
                             else arg
                         secondDim = np.int32(len(newArg) / dimension)
@@ -721,12 +766,17 @@ class XRT_CL(object):
                     global_size.extend([np.array([1]).shape])
                 t1 = time.time()
 
-                local_size = None
+                if workGroupSize is None:
+                    globalSize, local_size = global_size[0], None
+                else:
+                    globalSize, local_size = self._work_group_launch(
+                        self.cl_ctx[0], kernel_bufs, ndsize, workGroupSize,
+                        workGroupsPerPoint, scratchBytesPerPoint, localMemoryBytes)
                 kernel = getattr(self.cl_program[0], kernelName)
 
                 ev_run.extend([kernel(
                     self.cl_queue[0],
-                    global_size[0],
+                    globalSize,
                     local_size,
                     *kernel_bufs)])
 

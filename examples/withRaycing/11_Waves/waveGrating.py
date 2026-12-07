@@ -1,6 +1,6 @@
 ﻿# -*- coding: utf-8 -*-
 r"""
-.. !!! select one of the three functions to run at the very bottom !!!
+.. !!! select a function to run at the very bottom !!!
 
 .. _gratingDiffraction:
 
@@ -100,12 +100,13 @@ The factors which definitely will affect the efficiency are (1) restricted
 coherence radius and (2) roughness. Both will be added into this example in a
 later release of xrt.
 """
-# Set proper setting for the grating and comment/uncomment one of the three main
+# Set proper setting for the grating and comment/uncomment one of the main
 # invoked functions (at the very bottom).
 __author__ = "Konstantin Klementiev", "Roman Chernikov"
 __date__ = "16 Mar 2017"
 import os, sys; sys.path.append(os.path.join('..', '..', '..'))  # analysis:ignore
 import pickle
+import re
 import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
@@ -132,49 +133,25 @@ minOrder = 0  # even -1 is wrong because |beta| becomes > pi/2
 maxOrder = 3
 maxDisplayOrder = 3
 
-# LEG:
-pitch = np.radians(4.)
-blazeDeg = 1.85
-blaze = np.radians(blazeDeg)
-rho = 600.  # lines/mm
-material = 'Au'
-coating = rm.Material('Au', rho=19.3, kind='mirror')
-coatingGr = rm.Material('Au', rho=19.3, kind='grating')
-# energies = np.linspace(60, 275, 44)
-energies = np.linspace(60, 280, 23)
+# Choose the grating for a wave calculation or a single-run visualization.
 prefix = '1-LEG'
+gratingCases = {
+    # pitch (deg), blaze (deg), lines/mm, element, density (g/cm³), energy grid
+    '1-LEG': (4., 1.85, 600., 'Au', 19.3, (60, 280, 23)),
+    '2-IMP': (3., 1.11, 900., 'Ni', 8.902, (75, 915, 22)),
+    '3-MEG': (2., 1.48, 1200., 'Ni', 8.902, (125, 925, 41)),
+    '4-HEG': (2., 1.52, 2000., 'Pt', 21.45, (240, 1160, 185)),
+}
+comparisonCases = ('1-LEG', '2-IMP', '3-MEG', '4-HEG')
 
-# #IMP:
-# pitch = np.radians(3.)
-# blaze = np.radians(1.11)
-# rho = 900.  # lines/mm
-# material = 'Ni'
-# coating = rm.Material('Ni', rho=8.902)
-# coatingGr = rm.Material('Ni', rho=8.902, kind='grating')
-# #energies = np.linspace(75, 905, 84)
-# energies = np.linspace(75, 915, 22)
-# prefix = '2-IMP'
+pitchDeg, blazeDeg, rho, material, density, energyGrid = gratingCases[prefix]
+pitch, blaze = np.radians([pitchDeg, blazeDeg])
+energies = np.linspace(*energyGrid)
+coating = rm.Material(material, rho=density, kind='mirror')
+coatingGr = rm.Material(material, rho=density, kind='grating')
 
-# #MEG:
-# pitch = np.radians(2.)
-# blaze = np.radians(1.48)
-# rho = 1200.  # lines/mm
-# material = 'Ni'
-# coating = rm.Material('Ni', rho=8.902)
-# coatingGr = rm.Material('Ni', rho=8.902, kind='grating')
-# #energies = np.linspace(125, 925, 161)
-# energies = np.linspace(125, 925, 41)
-# prefix = '3-MEG'
-
-# #HEG:
-# pitch = np.radians(2.)
-# blaze = np.radians(1.52)
-# rho = 2000.  # lines/mm
-# material = 'Pt'
-# coating = rm.Material('Pt', rho=21.45)
-# coatingGr = rm.Material('Pt', rho=21.45, kind='grating')
-# energies = np.linspace(240, 1160, 185)
-# prefix = '4-HEG'
+antiblaze = np.pi * 0.4999
+# antiblaze = pitch
 
 angles = np.linspace(0, 2e-3, 41)
 # whatToScan = 'angle'
@@ -268,8 +245,7 @@ def visualize_grating():
     beamLine = raycing.BeamLine()
     bg = roe.BlazedGrating(
         beamLine, 'BlazedGrating', (0, p, 0), pitch=pitch, material=coating,
-        blaze=blaze,
-        # antiblaze=pitch,
+        blaze=blaze, antiblaze=antiblaze,
         rho=rho,
         # gratingDensity=['y', rho, 1, 0, 1e-7]
         )
@@ -337,7 +313,7 @@ def build_beamline(nrays=nrays):
 
     beamLine.bg = roe.BlazedGrating(
         beamLine, 'BlazedGrating', (0, p, 0), pitch=pitch, material=coating,
-        blaze=blaze,
+        blaze=blaze, antiblaze=antiblaze,
         rho=rho,
         # gratingDensity=['y', rho, 1, 0, 1e-7]
         )
@@ -587,31 +563,38 @@ def create_fig(rect2d, cap, scanAxis, axisLabel, scanAxisFactor,
     return fig1, ax
 
 
-def visualize_efficiency():
-    if whatToScan == 'energy':
+def _plot_efficiency(scanAxis, eff, minOrder, maxOrder, casePrefix,
+                     properties, scanType, matCL, outputName):
+    pitch, blaze, rho, material, coating = properties
+    if scanType == 'energy':
         axisLabel = 'energy (eV)'
         scanAxisFactor = 1
     else:
         axisLabel = 'pitch (mrad)'
         scanAxisFactor = 1e3
 
+    refDir = os.path.dirname(os.path.abspath(__file__))
     fCalc1 = None
     fCalc2 = None
     fCalc3 = None
-    if prefix.startswith('1-LEG'):
-        eCalc1, fCalc1 = np.loadtxt('LEG_1st_1p85.dat', unpack=True)
-        eCalc2, fCalc2 = np.loadtxt('LEG_2nd_1p85.dat', unpack=True)
-    elif prefix.startswith('2-IMP'):
-        eCalc1, fCalc1 = np.loadtxt('IMP_1st_1p11.dat', unpack=True)
-        eCalc2, fCalc2 = np.loadtxt('IMP_2nd_1p11.dat', unpack=True)
-        eCalc3, fCalc3 = np.loadtxt('apex175p9.dat', unpack=True)
-    elif prefix.startswith('3-MEG'):
-        eCalc1, fCalc1 = np.loadtxt('MEG_1st_1p48.dat', unpack=True)
-        eCalc2, fCalc2 = np.loadtxt('MEG_2nd_1p48.dat', unpack=True)
+    if casePrefix.startswith('1-LEG'):
+        eCalc1, fCalc1 = np.loadtxt(
+            os.path.join(refDir, 'LEG_1st_1p85.dat'), unpack=True)
+        eCalc2, fCalc2 = np.loadtxt(
+            os.path.join(refDir, 'LEG_2nd_1p85.dat'), unpack=True)
+    elif casePrefix.startswith('2-IMP'):
+        eCalc1, fCalc1 = np.loadtxt(
+            os.path.join(refDir, 'IMP_1st_1p11.dat'), unpack=True)
+        eCalc2, fCalc2 = np.loadtxt(
+            os.path.join(refDir, 'IMP_2nd_1p11.dat'), unpack=True)
+        eCalc3, fCalc3 = np.loadtxt(
+            os.path.join(refDir, 'apex175p9.dat'), unpack=True)
+    elif casePrefix.startswith('3-MEG'):
+        eCalc1, fCalc1 = np.loadtxt(
+            os.path.join(refDir, 'MEG_1st_1p48.dat'), unpack=True)
+        eCalc2, fCalc2 = np.loadtxt(
+            os.path.join(refDir, 'MEG_2nd_1p48.dat'), unpack=True)
 
-    res = read_curves()
-    minOrder, maxOrder, scanAxis, eff, xBins, zBins, \
-        screenPhis, screenThetas, pickleCrossSection = res[0:9]
     maxPlotOrder = min(maxDisplayOrder, maxOrder)
 
     figEff = plt.figure(figsize=(6, 6), dpi=72)
@@ -620,24 +603,36 @@ def visualize_efficiency():
                             ylabel='absolute grating efficiency')
     axEff.set_title(
         u'{0} {1} at {2}° pitch and {3:.2f}° blaze angles'.format(
-            material, prefix[2:5], np.degrees(pitch), np.degrees(blaze)))
-    axEff.plot(scanAxis*scanAxisFactor, eff[:, 1-minOrder], '.r', lw=2,
-               label='1 xrt')
-    axEff.plot(scanAxis*scanAxisFactor, eff[:, 2-minOrder], '.g', lw=2,
-               label='2 xrt')
-    axEff.plot(scanAxis*scanAxisFactor, eff[:, 3-minOrder], '.b', lw=2,
-               label='3 xrt')
+            material, casePrefix[2:5], np.degrees(pitch), np.degrees(blaze)))
+    plotOrders = list(range(max(1, minOrder), maxPlotOrder + 1))
+    orderColors = {1: 'r', 2: 'g', 3: 'b'}
+    for order in plotOrders:
+        color = orderColors.get(order, f'C{(order-1) % 10}')
+        axEff.plot(scanAxis*scanAxisFactor, eff[:, order-minOrder],
+                   '.', color=color, lw=2, label=f'{order} xrt')
 
-    # axEff.plot(scanAxis*scanAxisFactor, eff[:, 4-minOrder], '.-', lw=2,
-    #            label='4 xrt')
-    # axEff.plot(scanAxis*scanAxisFactor, eff[:, 5-minOrder], '.-', lw=2,
-    #            label='5 xrt')
-    # axEff.plot(scanAxis*scanAxisFactor, eff[:, 6-minOrder], '.-', lw=2,
-    #            label='6 xrt')
-    # axEff.plot(scanAxis*scanAxisFactor, eff[:, 7-minOrder], '.-', lw=2,
-    #            label='7 xrt')
+    if plotOrders:
+        if scanType == 'energy':
+            E, graze = scanAxis, pitch
+        else:
+            E, graze = (energies[0] + energies[-1]) / 2, pitch + scanAxis
 
-    if whatToScan == 'energy':
+        grating = rm.Grating(substrate=coating,
+                             truncation=max(15, maxPlotOrder))
+        # Match the sign of the reciprocal vector in Grating.local_g.
+        ampS, ampP = grating.get_amplitude(
+            E, np.sin(graze), rho=-rho, order=plotOrders, blaze=blaze,
+            antiblaze=antiblaze, ucl=matCL)
+        incident = rs.Beam(nrays=1)
+        rs.make_polarization(polarization, incident, nrays=1)
+        fluxS, fluxP = incident.Jss[0], incident.Jpp[0]
+        gratingEff = (fluxS*abs(ampS)**2 + fluxP*abs(ampP)**2)/(fluxS + fluxP)
+        for order, efficiency in zip(plotOrders, gratingEff):
+            color = orderColors.get(order, f'C{(order-1) % 10}')
+            axEff.plot(scanAxis*scanAxisFactor, efficiency, '--', color=color,
+                       label=f'{order} Grating')
+
+    if scanType == 'energy':
         if fCalc1 is not None:
             axEff.plot(eCalc1, fCalc1, '-r', lw=1, label='1 reflec')
         if fCalc2 is not None:
@@ -648,9 +643,9 @@ def visualize_efficiency():
 
         refl = coating.get_amplitude(
             scanAxis*scanAxisFactor, np.sin(pitch+blaze))
-        rs = refl[0]
+        rsMirror = refl[0]
         axEff.plot(
-            scanAxis*scanAxisFactor, abs(rs)**2, '-b', lw=2,
+            scanAxis*scanAxisFactor, abs(rsMirror)**2, '-b', lw=2,
             label=material+u' mirror at\n{0:.2f}° pitch'.format(
                 np.degrees(pitch+blaze)))
 
@@ -662,7 +657,62 @@ def visualize_efficiency():
     axEff.set_ylim(0, 1)
     # axEff.set_xlim(50, 275)
 
-    figEff.savefig(fName + '-eff.png')
+    figEff.savefig(outputName)
+
+
+def _efficiency_opencl():
+    from xrt.backends.raycing import myopencl as mcl
+
+    if mcl.isOpenCL and raycing.targetOpenCL is not None:
+        return mcl.XRT_CL('materials.cl',
+                          targetOpenCL=raycing.targetOpenCL,
+                          precisionOpenCL=raycing.precisionOpenCL)
+    return None
+
+
+def visualize_efficiencies():
+    """Compare the saved energy scans and write one figure per grating."""
+    matCL = _efficiency_opencl()
+    for casePrefix in comparisonCases:
+        pitchDeg, blazeDeg, rho, material, density, _ = gratingCases[casePrefix]
+        pitch, blaze = np.radians([pitchDeg, blazeDeg])
+        coating = rm.Material(material, rho=density, kind='mirror')
+        filename = os.path.join(cwd, 'efficiency' + casePrefix + '.txt')
+        if os.path.isfile(filename):
+            with open(filename, encoding='ascii') as table:
+                header = re.fullmatch(r'# minOrder=(-?\d+), maxOrder=(-?\d+)',
+                                      table.readline().strip())
+                if header is None:
+                    raise ValueError(f'Missing diffraction-order header in {filename}')
+                minOrder, maxOrder = map(int, header.groups())
+                data = np.loadtxt(table, ndmin=2)
+            if data.shape[1] != maxOrder-minOrder+2:
+                raise ValueError(f'Wrong number of efficiency columns in {filename}')
+            scanAxis, eff = data[:, 0], data[:, 1:]
+        else:
+            filename = os.path.join(cwd, casePrefix + '_E.pickle')
+            with open(filename, 'rb') as file:
+                minOrder, maxOrder, scanAxis, eff = pickle.load(file)[:4]
+        properties = pitch, blaze, rho, material, coating
+        outputName = os.path.join(cwd, casePrefix + '_E-eff-comparison.png')
+        _plot_efficiency(scanAxis, eff, minOrder, maxOrder, casePrefix,
+                         properties, 'energy', matCL, outputName)
+    plt.show()
+
+
+def visualize_efficiency():
+    res = read_curves()
+    minOrder, maxOrder, scanAxis, eff, xBins, zBins, \
+        screenPhis, screenThetas, pickleCrossSection = res[0:9]
+    properties = pitch, blaze, rho, material, coating
+    _plot_efficiency(scanAxis, eff, minOrder, maxOrder, prefix, properties,
+                     whatToScan, _efficiency_opencl(), fName + '-eff.png')
+
+    maxPlotOrder = min(maxDisplayOrder, maxOrder)
+    if whatToScan == 'energy':
+        axisLabel, scanAxisFactor = 'energy (eV)', 1
+    else:
+        axisLabel, scanAxisFactor = 'pitch (mrad)', 1e3
 
     if pickleCrossSection:
         extFlux = res[9]
@@ -729,6 +779,7 @@ def visualize_efficiency():
 
 
 if __name__ == '__main__':
-    visualize_grating()
+    # visualize_grating()
     # get_efficiency()
     # visualize_efficiency()
+    visualize_efficiencies()
