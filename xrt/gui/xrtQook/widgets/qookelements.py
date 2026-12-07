@@ -271,13 +271,14 @@ class XrtQookElements(XrtQookBase):
             else:
                 methodInputDict = OrderedDict(
                     (arg, value) for arg, value in methodInputDict.items()
-                    if arg not in hiddenParams)
+                    if arg not in hiddenParams or arg == 'needNewGlobal')
             if 'beam' in methodInputDict:
-                fModel0 = qt.MultiColumnFilterProxy(
-                        {1: 'Global', 2: methodInputDict['beam']})
-                fModel0.setSourceModel(self.beamModel)
-                beamName = fModel0.data(fModel0.index(0, 0))
-                methodInputDict['beam'] = beamName
+                refs = raycing.beam_input_ids(methodInputDict['beam'])
+                names = [_getBeamName(self.beamModel, ref, 'beamGlobal')
+                         for ref in refs]
+                names = [name for name in names if name is not None]
+                methodInputDict['beam'] = names if len(names) > 1 else (
+                    names[0] if names else 'None')
         else:
             methodInputDict = OrderedDict()
             for pName, pVal in self.getParams(name):
@@ -301,6 +302,12 @@ class XrtQookElements(XrtQookBase):
                         fModel.rowCount() > 0 else "None"
                 methodInputDict[pName] = pVal
 
+        if ('needNewGlobal' in hiddenParams and name.endswith('.propagate')
+                and raycing.parametrize(
+                    methodInputDict.get('needNewGlobal')) is True
+                and 'beamGlobal' not in outBeams):
+            outBeams = ['beamGlobal', *outBeams]
+
         # Will always auto-generate with new naming scheme
         for outstr in outBeams:
             outval = outstr.strip()
@@ -315,7 +322,10 @@ class XrtQookElements(XrtQookBase):
 
         for arg, argVal in methodInputDict.items():
             child0, child1 = self.addParam(methodProps, arg, argVal)
-            self.addComboboxToolTip(arg, child0, child1)
+            if arg in hiddenParams:
+                self.tree.setRowHidden(child0.row(), methodProps.index(), True)
+            else:
+                self.addComboboxToolTip(arg, child0, child1)
 
         methodOut = self.addProp(methodItem, 'output')
 

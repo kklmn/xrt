@@ -234,6 +234,17 @@ def append_to_flow(meth, bOut, frame):
     oe.bl.flow.append([oe.uuid, meth.__func__, kwArgsIn, kwArgsOut])
 
 
+def beam_input_ids(value):
+    if isinstance(value, str) and value.startswith(('[', '(')):
+        try:
+            value = ast.literal_eval(value)
+        except (ValueError, SyntaxError):
+            pass
+    if isinstance(value, (list, tuple)):
+        return tuple(item for item in value if item not in (None, 'None'))
+    return () if value in (None, 'None') else (value,)
+
+
 def append_to_flow_decorator(func):
     @wraps(func)
     def wrapper(self, *args, **kwargsIn):
@@ -260,22 +271,62 @@ def append_to_flow_decorator(func):
             beamIn = 'accuBeam'
 
         toGlobal = kwargs.get('toGlobal', True)
+        bl = getattr(self, 'bl', None)
+        resolve = bl is not None and not bl.flowSource.endswith('refract')
+        beamId = None
+        inputIndices = None
+        sharedInput = False
+        inPlaceAperture = (methStr == 'propagate' and
+                           'needNewGlobal' in kwargs and
+                           not kwargs['needNewGlobal'])
 
         if beamIn:
-            if kwargs[beamIn] is not None:
-                if hasattr(self, 'bl') and self.bl is not None and\
-                        not self.bl.flowSource.endswith('refract'):
-                    if is_valid_uuid(kwargs[beamIn]):
-                        beamId = kwargs[beamIn]
-                        beamDict = self.bl.beamsDictU.get(beamId)
-                        beamType = 'beamGlobal' if toGlobal else 'beamLocal'
-                        kwargs[beamIn] = None if beamDict is None else\
-                            beamDict.get(beamType)
-                    else:
-                        beamId = kwargs[beamIn].parentId
-
-                    if kwargs[beamIn] is not None and methStr != 'shine':
-                        self.bl.auto_align(self, kwargs[beamIn])
+            beamArg = kwargs[beamIn]
+            beamType = 'beamGlobal' if toGlobal else 'beamLocal'
+            multiple = isinstance(beamArg, (list, tuple))
+            inputs = beamArg if multiple else (beamArg,)
+            beams = []
+            parentIds = []
+            for item in inputs:
+                if resolve and is_valid_uuid(item):
+                    parentIds.append(item)
+                    beams.append(bl.beamsDictU.get(item, {}).get(beamType))
+                else:
+                    parentIds.append(getattr(item, 'parentId', None))
+                    beams.append(item)
+            if multiple and not all(i is None for i in parentIds):
+                beamId = list(parentIds)
+            elif not multiple:
+                beamId = parentIds[0]
+            beam = None
+            if beams and all(item is not None for item in beams):
+                if len(beams) > 1:
+                    from .sources.beams import merge_beams
+                    beam, mapping = merge_beams(beams)
+                    inputIndices = dict(zip(parentIds, mapping))
+                else:
+                    beam = beams[0]
+                    if resolve and is_valid_uuid(inputs[0]):
+                        users = sum(parentIds[0] in beam_input_ids(
+                            operation.get('beam'))
+                            for operations in bl.flowU.values()
+                            for operation in operations.values())
+                        sharedInput = users > 1
+                        if sharedInput and not inPlaceAperture:
+                            from .sources.beams import Beam
+                            beam = Beam(copyFrom=beam)
+            kwargs[beamIn] = beam
+            if resolve and beam is not None and methStr != 'shine':
+                if bl.flowSource == 'Qook' and (
+                        inputIndices is not None or sharedInput or
+                        (methStr == 'propagate' and kwargs.get('needNewGlobal'))):
+                    # Qook's representative ray is for alignment only when
+                    # the propagated indices carry physical ray identities.
+                    from .sources.beams import Beam
+                    if len(beam.state):
+                        bl.auto_align(self, Beam(copyFrom=beam))
+                else:
+                    bl.auto_align(self, beam)
 
             if kwargs[beamIn] is None and methStr not in ['shine',
                                                           'prepare_wave']:
@@ -284,7 +335,9 @@ def append_to_flow_decorator(func):
                 beamOut = {} if beamStore is None else beamStore.get(
                     self.uuid, {})
                 if not beamOut:
-                    if methStr in ['propagate', 'expose']:
+                    if methStr == 'propagate' and kwargs.get('needNewGlobal'):
+                        beamOut = {'beamGlobal': None, 'beamLocal': None}
+                    elif methStr in ['propagate', 'expose']:
                         beamOut = {'beamLocal': None}
                     elif methStr in ['double_reflect', 'double_refract',
                                      'multiple_refract']:
@@ -306,6 +359,12 @@ def append_to_flow_decorator(func):
         result = func(self, **kwargs)
 
         if hasattr(self, 'bl') and self.bl is not None:
+            for output in result if isinstance(result, tuple) else (result,):
+                if (inputIndices is not None and
+                        len(output.state) == len(beam.state)):
+                    output._inputRayIndices = inputIndices
+                elif hasattr(output, '_inputRayIndices'):
+                    del output._inputRayIndices
             if isinstance(result, tuple):
                 for a in result:
                     a.parentId = self.uuid
@@ -750,6 +809,11 @@ def serialize_editor_value(value, hint=None, bl=None):
         return 'None'
     valueHint = dict(hint.get('valueHint') or {})
     mapping = parse_editor_mapping(value)
+    normalizeMapping = hint.get('normalizeMapping')
+    if normalizeMapping is not None:
+        mapping = normalizeMapping(mapping)
+        if mapping is None:
+            return 'None'
     items = []
     for key, itemValue in mapping.items():
         items.append('{0}: {1}'.format(

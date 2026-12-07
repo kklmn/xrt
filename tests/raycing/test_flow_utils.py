@@ -3,6 +3,7 @@
 import unittest
 from collections import OrderedDict
 
+from xrt.backends.raycing import BeamLine
 from xrt.backends.raycing._flow_utils import (
     create_paramdict_fe, create_paramdict_mat, create_paramdict_oe,
     get_init_kwargs, normalize_ref, ref_kind_for_arg)
@@ -269,6 +270,26 @@ class GetInitKwargsTest(unittest.TestCase):
         kwargs = get_init_kwargs(obj, compact=False)
 
         self.assertEqual(kwargs['baseFE'], BASE_FE_UUID)
+
+
+class BeamRegistryTest(unittest.TestCase):
+    def test_deleting_an_element_unregisters_its_beam_names(self):
+        beamline = BeamLine()
+        downstream_id = '66666666-6666-4666-8666-666666666666'
+        beamline.update_flow_from_json(OE_UUID, {'reflect': {
+            'parameters': {},
+            'output': {'beamGlobal': 'mirror_global', 'beamLocal': 'mirror_local'},
+        }})
+        beamline.update_flow_from_json(downstream_id, {'expose': {
+            'parameters': {'beam': 'mirror_global'},
+            'output': {'beamLocal': 'screen_local'},
+        }})
+
+        beamline.delete_oe_by_id(OE_UUID)
+
+        self.assertEqual(beamline.beamNamesDict, {
+            'screen_local': (downstream_id, 'beamLocal'),
+        })
 
 
 if __name__ == '__main__':

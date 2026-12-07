@@ -120,6 +120,20 @@ def _normalize_outer_limits(value):
     return edges or None
 
 
+_APERTURE_EDITOR_HINTS = {
+    'renderSize': _RENDER_SIZE_EDITOR_HINT,
+    'outerLimits': {
+        'editor': 'dict',
+        'title': 'Aperture outer limits',
+        'keyHeader': 'Edge',
+        'valueHeader': 'Local position (mm)',
+        'fixedKeys': _BLADE_ORDER,
+        'valueHint': {'type': 'float'},
+        'normalizeMapping': _normalize_outer_limits,
+        'preserveNone': True,
+    },
+}
+
 allArguments = ('bl', 'name', 'center', 'blades', 'vertices',
                 'outerLimits', 'x', 'z',
                 'alarmLevel', 'r', 'shadeFraction',
@@ -135,9 +149,7 @@ class _ApertureBase:
 
     @staticmethod
     def get_argument_editor_hint(argName):
-        if argName == 'renderSize':
-            return _RENDER_SIZE_EDITOR_HINT
-        return None
+        return _APERTURE_EDITOR_HINTS.get(argName)
 
     @property
     def outerLimits(self):
@@ -542,15 +554,11 @@ class RectangularAperture(_ApertureBase):
         intercepted by the aperture. The "lost" value is
         ``-self.ordinalNum - 1000.``
 
-        .. note::
-            ``needNewGlobal`` is script-only and unavailable in the GUI.
-
         *needNewGlobal*: bool
-            Script-only option. If True, returns
-            ``(beamGlobal, beamLocal)`` instead of ``beamLocal``.
+            True returns ``(beamGlobal, beamLocal)``. False returns
+            ``beamLocal``.
             The global beam is positioned at the aperture plane.
-            xrtQook does not expose this option and ignores its value
-            when importing layouts, using the default False.
+            xrtQook uses the default False and honors explicit layout values.
 
         .. Returned values: beamLocal
         """
@@ -1132,15 +1140,11 @@ class RoundAperture(_ApertureBase):
         intercepted by the aperture. The "lost" value is
         ``-self.ordinalNum - 1000.``
 
-        .. note::
-            ``needNewGlobal`` is script-only and unavailable in the GUI.
-
         *needNewGlobal*: bool
-            Script-only option. If True, returns
-            ``(beamGlobal, beamLocal)`` instead of ``beamLocal``.
+            True returns ``(beamGlobal, beamLocal)``. False returns
+            ``beamLocal``.
             The global beam is positioned at the aperture plane.
-            xrtQook does not expose this option and ignores its value
-            when importing layouts, using the default False.
+            xrtQook uses the default False and honors explicit layout values.
 
         .. Returned values: beamLocal
         """
@@ -1311,15 +1315,11 @@ class DoubleSlit(RectangularAperture):
         intercepted by the aperture. The "lost" value is
         ``-self.ordinalNum - 1000.``
 
-        .. note::
-            ``needNewGlobal`` is script-only and unavailable in the GUI.
-
         *needNewGlobal*: bool
-            Script-only option. If True, returns
-            ``(beamGlobal, beamLocal)`` instead of ``beamLocal``.
+            True returns ``(beamGlobal, beamLocal)``. False returns
+            ``beamLocal``.
             The global beam is positioned at the aperture plane.
-            xrtQook does not expose this option and ignores its value
-            when importing layouts, using the default False.
+            xrtQook uses the default False and honors explicit layout values.
 
         .. Returned values: beamLocal
         """
@@ -1675,15 +1675,11 @@ class PolygonalAperture(_ApertureBase):
         intercepted by the aperture. The "lost" value is
         ``-self.ordinalNum - 1000.``
 
-        .. note::
-            ``needNewGlobal`` is script-only and unavailable in the GUI.
-
         *needNewGlobal*: bool
-            Script-only option. If True, returns
-            ``(beamGlobal, beamLocal)`` instead of ``beamLocal``.
+            True returns ``(beamGlobal, beamLocal)``. False returns
+            ``beamLocal``.
             The global beam is positioned at the aperture plane.
-            xrtQook does not expose this option and ignores its value
-            when importing layouts, using the default False.
+            xrtQook uses the default False and honors explicit layout values.
 
         .. Returned values: beamLocal
         """

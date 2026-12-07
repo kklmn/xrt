@@ -42,7 +42,7 @@ from .render_materials import RENDER_COLOR_CHOICES
 from ...backends.raycing._sets_units import (
     allUnitsAng, allUnitsEnergy, argumentInputGroups, compoundArgs,
     argumentInputTooltips, argumentTooltips, SHOW_DOCS_IN_TOOLTIPS)
-from ...backends.raycing._flow_utils import normalize_mu
+from ...backends.raycing._flow_utils import beam_input_ids, normalize_mu
 
 RAW_VALUE_ROLE = Qt.UserRole + 1
 EDITOR_HINT_ROLE = Qt.UserRole + 2
@@ -799,18 +799,6 @@ class DynamicArgumentDelegate(QStyledItemDelegate):
     def argumentEditorHint(self, index, argName):
         if argName == 'renderColor':
             return {'editor': 'choice', 'choices': RENDER_COLOR_CHOICES}
-        if argName == 'outerLimits':
-            from ...backends.raycing.apertures import (
-                _BLADE_ORDER, _normalize_outer_limits)
-
-            return {
-                'editor': 'dict',
-                'title': 'Aperture outer limits (mm)',
-                'fixedKeys': _BLADE_ORDER,
-                'valueHint': {'type': 'float'},
-                'normalizeMapping': _normalize_outer_limits,
-                'preserveNone': True,
-            }
         model = index.model()
         if hasattr(model, 'itemFromIndex'):
             valueItem = model.itemFromIndex(index)
@@ -949,6 +937,14 @@ class DynamicArgumentDelegate(QStyledItemDelegate):
         # units - only in plots
 
         editorHint = self.argumentEditorHint(index, argName)
+        beamChoices = getattr(self.mainWidget, 'beamInputChoices', None)
+        if (argName == 'beam' and parentIndexName == 'parameters' and
+                beamChoices is not None):
+            button = QPushButton('Select beams…', parent)
+            button.clicked.connect(partial(
+                self.openBeamInputDialog, QPersistentModelIndex(index),
+                beamChoices(index), button))
+            return button
         if editorHint is not None and editorHint.get('editor') == 'dict':
             btn = QPushButton('Edit...', parent)
             btn.clicked.connect(partial(self.openDictDialog, index,
@@ -1294,6 +1290,38 @@ class DynamicArgumentDelegate(QStyledItemDelegate):
         else:
             return self._createLineEditor(parent, argName)
 
+    def openBeamInputDialog(self, index, choices, button):
+        if not index.isValid():
+            return
+        selected = list(beam_input_ids(self._indexRawValue(QModelIndex(index))))
+        dialog = QDialog(button.window())
+        dialog.setWindowTitle('Select input beams')
+        layout = QVBoxLayout(dialog)
+        beams = QListWidget(dialog)
+        for name in choices:
+            item = QListWidgetItem(name, beams)
+            item.setCheckState(Qt.Checked if name in selected else Qt.Unchecked)
+        selected = [name for name in selected if name in choices]
+
+        def change_selection(item):
+            name = item.text()
+            if item.checkState() == Qt.Checked:
+                selected.append(name)
+            elif name in selected:
+                selected.remove(name)
+
+        beams.itemChanged.connect(change_selection)
+        layout.addWidget(beams)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.Apply | QDialogButtonBox.Cancel, dialog)
+        buttons.button(QDialogButtonBox.Apply).clicked.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() == QDialog.Accepted and index.isValid():
+            value = repr(selected) if len(selected) > 1 else (
+                selected[0] if selected else 'None')
+            self._setModelValue(index.model(), QModelIndex(index), value)
+
     def _collect_sibling_output_beams(self, model, index):
         hiddenBeams = set()
         parentIndex = index.parent()
@@ -1353,7 +1381,8 @@ class DynamicArgumentDelegate(QStyledItemDelegate):
         elif isinstance(editor, QLineEdit):
             editor.setText(str(self._indexRawValue(index)))
         elif isinstance(editor, QPushButton):
-            editor.setText('Edit...')
+            if editor.text() != 'Select beams…':
+                editor.setText('Edit...')
 #        elif isinstance(editor, QWidget):  # TODO: need better condition
         elif editor.property('fieldName') == 'kind':
             for cb in editor.cb:

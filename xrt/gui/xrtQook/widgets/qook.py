@@ -406,9 +406,11 @@ class XrtQook(QookScanMixin, XrtQookElements):
 
     def updateBeamline(self, item=None, newElement=None, newOrder=False):
         def beamToUuid(beamName):
-            for ib in range(self.beamModel.rowCount()):
-                if self.beamModel.item(ib, 0).text() == beamName:
-                    return self.beamModel.item(ib, 2).text()
+            names = raycing.beam_input_ids(beamName)
+            ids = [self.beamModel.item(ib, 2).text()
+                   for name in names for ib in range(self.beamModel.rowCount())
+                   if self.beamModel.item(ib, 0).text() == name]
+            return ids if len(ids) > 1 else (ids[0] if ids else None)
 
         def buildMethodDict(mItem):
             methKWArgs = OrderedDict()
@@ -737,19 +739,31 @@ if __name__ == '__main__':
         outBeams = ['None']
 
         activeFlow = set()
+        beamUsers = {}
         for oeid, operations in self.beamLine.flowU.items():
             for methodName, methodArgs in operations.items():
+                sources = raycing.beam_input_ids(methodArgs.get('beam'))
                 if methodName == 'shine':
                     active = True
                 else:
-                    active = methodArgs.get('beam') in activeFlow
+                    active = bool(sources) and activeFlow.issuperset(sources)
                 if active:
                     activeFlow.add(oeid)
+                    for source in sources:
+                        beamUsers[source] = beamUsers.get(source, 0) + 1
+
+        sharedBeams = {self.beamModel.item(row, 0).text()
+                       for row in range(self.beamModel.rowCount())
+                       if beamUsers.get(self.beamModel.item(row, 2).text(), 0)
+                       > 1}
 
         for tItem in self.getOrderedBeamlineItems():
             ieinit = ""
             ierun = ""
-            elementInFlow = str(tItem.data(qt.Qt.UserRole)) in activeFlow
+            oeid = str(tItem.data(qt.Qt.UserRole))
+            elementInFlow = oeid in activeFlow
+            apertureGlobal = self.beamLine.flowU.get(
+                oeid, {}).get('propagate', {}).get('needNewGlobal', False)
             for ieph in range(tItem.rowCount()):
                 if tItem.child(ieph, 0).text() == '_object':
                     elstr = str(tItem.child(ieph, 1).text())
@@ -816,13 +830,24 @@ if __name__ == '__main__':
                             for iep in range(mItem.rowCount()):
                                 paraname = str(
                                     mItem.child(iep, 0).text())
-                                if paraname in hiddenParams or (
+                                if (paraname in hiddenParams and
+                                        paraname != 'needNewGlobal') or (
                                         paraname == 'withHistogram' and
                                         paraname not in methodParams):
                                     continue
                                 arg_def = methodParams[paraname].default
                                 paravalue = self.getParamItemValue(
                                     mItem.child(iep, 1))
+                                if paraname == 'beam':
+                                    names = raycing.beam_input_ids(paravalue)
+                                    if (len(names) == 1 and
+                                            names[0] in sharedBeams and
+                                            pItem.text() == 'propagate()' and
+                                            apertureGlobal):
+                                        names = (f'rsources.Beam(copyFrom={names[0]})',)
+                                    paravalue = '[' + ', '.join(names) + ']' \
+                                        if len(names) > 1 else (
+                                            names[0] if names else 'None')
                                 if paravalue != str(arg_def):
                                     ierun += '\n{2}{0}={1},'.format(
                                         paraname, paravalue, myTab*2)
