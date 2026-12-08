@@ -486,6 +486,7 @@ class xrtGlow(GlowScanMixin, qt.QWidget):
                     viewOnly=glw.renderingMode == 'static')
                 viewer.propertiesChanged.connect(
                     partial(glw.update_beamline, oeuuid, sender='OEE'))
+                glw.oePropsUpdated.connect(viewer.update_param)
                 viewer.scanCreated.connect(self.addScanItem)
                 viewer.show()
                 return

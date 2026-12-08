@@ -33,6 +33,7 @@ from ....backends.raycing import run as rrun  # analysis:ignore
 from ....version import __version__ as xrtversion  # analysis:ignore
 from .... import plotter as xrtplot  # analysis:ignore
 from .... import runner as xrtrun  # analysis:ignore
+from ...xrtGlow.widgets.inspector import InstanceInspector
 from ...xrtGlow.widgets.scan import QookScanMixin
 try:
     from ....backends.raycing.materials import elemental as rmatsel  # analysis:ignore
@@ -175,6 +176,13 @@ class XrtQook(QookScanMixin, XrtQookElements):
         for updatedItem in updatedItems:
             self.colorizeChangedParam(updatedItem)
         tree.viewport().update()
+        if isStage:
+            for viewer in self.findChildren(InstanceInspector):
+                if viewer.elementId == oeid:
+                    viewer.beamLine = self.beamLine
+                    viewer.editorObject = oeObj
+                    viewer.comboDelegate.bl = self.beamLine
+                    viewer.update_param((oeid, None, None))
 
     def updateBeamlineMaterials(self, item=None, newElement=None):
         kwargs = {}

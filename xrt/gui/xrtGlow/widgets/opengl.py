@@ -475,7 +475,7 @@ class xrtGlWidget(qt.QOpenGLWidget):
                         oeid not in self.needMeshUpdate:
                     self.needMeshUpdate.append(oeid)
 
-    def _refresh_mount_dependents(self, affected):
+    def _refresh_mount_dependents(self, affected, *, notify_qook=True):
         if not affected:
             return
         self.beamline.sort_flow()
@@ -484,8 +484,9 @@ class xrtGlWidget(qt.QOpenGLWidget):
         for child_id, child in affected:
             if child_id in self.beamline.oesDict:
                 self.queue_mesh_update(child_id)
-                self.oePropsUpdated.emit((child_id, None, None))
-            self.updateQookTree.emit((child_id, {'mount': child.mount}))
+            self.oePropsUpdated.emit((child_id, None, None))
+            if notify_qook:
+                self.updateQookTree.emit((child_id, {'mount': child.mount}))
         self.glDraw()
 
     def is_mat_in_oe(self, oe, matuuid):
@@ -599,23 +600,22 @@ class xrtGlWidget(qt.QOpenGLWidget):
         stage = self.beamline.stagesDict.get(oeid)
         if stage is not None:
             command = 'create' if '_object' in kwargs else 'modify'
-            if command == 'modify':
-                if sender != 'Qook':
-                    update_stage(stage, kwargs)
-                affected = (list(self.beamline.iter_stage_dependents(stage))
-                            if kwargs.keys() - renderOnlyArgSet else [])
-                if affected:
-                    self.beamline.sort_flow()
-                    if self.parent is not None:
-                        self.parent.updateTargets()
-                    for oeuuid, _ in affected:
-                        self.queue_mesh_update(oeuuid)
-                        self.oePropsUpdated.emit((oeuuid, None, None))
+            update_pose = command == 'modify' and bool(
+                kwargs.keys() - renderOnlyArgSet)
+            if command == 'modify' and sender != 'Qook':
+                update_stage(stage, kwargs)
+            if update_pose:
+                affected = [(oeid, stage)]
+                affected.extend(self.beamline.iter_stage_dependents(
+                    stage, include_stages=True))
+                self._refresh_mount_dependents(
+                    affected, notify_qook=sender != 'Qook')
             if self.parent is not None and (
                     command == 'create' or
                     kwargs.keys() & {'name', *MOUNT_FIELDS}):
                 self.parent.updateStagesModel()
-            self.glDraw()
+            if not update_pose:
+                self.glDraw()
             if hasattr(self, 'input_queue'):
                 self.input_queue.put({
                     'command': command, 'object_type': 'stage',

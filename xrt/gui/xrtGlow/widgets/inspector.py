@@ -736,27 +736,8 @@ class InstanceInspector(qt.QDialog):
         self.propertiesChanged.emit(changedData)
 
         if isinstance(self.editorObject, MountingFrame):
-            stage = self.editorObject
-            values = raycing.get_init_kwargs(stage, compact=False)
-            values.update(zip(('center.x', 'center.y', 'center.z'), stage.center))
-            for row in range(self.modelRoot.rowCount()):
-                keyItem = self.modelRoot.child(row, 0)
-                key = keyItem.text()
-                if key not in values:
-                    continue
-                value = values[key]
-                kind = raycing.ref_kind_for_arg(key)
-                if kind is not None:
-                    value = raycing.normalize_ref(
-                        value, self.beamLine, kind, target='display')
-                valueItem = self.modelRoot.child(row, 1)
-                self.set_param_item_value(valueItem, key, value)
-                self.original_data[key] = str(value)
-                poseField = key.split('.')[0] in _MOUNT_POSE_FIELDS
-                readOnly = poseField and stage.mount is not None
-                if poseField:
-                    valueItem.setEditable(not self.viewOnly and not readOnly)
-                self.set_row_highlight(keyItem, False, readOnly=readOnly)
+            self.changed_data.clear()
+            self.refresh_mounted_pose()
         elif self.widgetType == 'oe':
             for row in range(self.modelRoot.rowCount()):
                 catItem = self.modelRoot.child(row, 0)
@@ -801,9 +782,32 @@ class InstanceInspector(qt.QDialog):
         return changedData
 
     def refresh_mounted_pose(self):
-        """Show the resolved optical pose or restore the detached inputs."""
+        """Refresh stage settings and mounted pose readbacks."""
         obj = self.editorObject
         if isinstance(obj, MountingFrame):
+            values = raycing.get_init_kwargs(obj, compact=False)
+            values.update(zip(('center.x', 'center.y', 'center.z'), obj.center))
+            for row in range(self.modelRoot.rowCount()):
+                keyItem = self.modelRoot.child(row, 0)
+                key = keyItem.text()
+                if key not in values:
+                    continue
+                poseField = key.split('.')[0] in _MOUNT_POSE_FIELDS
+                readOnly = poseField and obj.mount is not None
+                if key in self.changed_data and not readOnly:
+                    continue
+                value = values[key]
+                kind = raycing.ref_kind_for_arg(key)
+                if kind is not None:
+                    value = raycing.normalize_ref(
+                        value, self.beamLine, kind, target='display')
+                valueItem = self.modelRoot.child(row, 1)
+                self.set_param_item_value(valueItem, key, value)
+                self.original_data[key] = str(value)
+                self.changed_data.pop(key, None)
+                if poseField:
+                    valueItem.setEditable(not self.viewOnly and not readOnly)
+                self.set_row_highlight(keyItem, False, readOnly=readOnly)
             return
         mounted = getattr(obj, 'mount', None) is not None
         if not mounted and not self._pose_mounted:
