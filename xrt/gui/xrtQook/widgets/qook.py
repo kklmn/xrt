@@ -366,7 +366,12 @@ class XrtQook(QookScanMixin, XrtQookElements):
         oldName = stage.name if stage is not None else None
         if '_object' in kwargs:
             if stage is None:
-                stage = self.beamLine.init_stage_from_json(stageId, kwargs)
+                try:
+                    stage = self.beamLine.init_stage_from_json(stageId, kwargs)
+                except (AttributeError, ImportError, KeyError, ArithmeticError,
+                        TypeError, ValueError) as error:
+                    qt.QMessageBox.warning(self, "Could not add stage", str(error))
+                    return False
             else:
                 stage.name = kwargs['properties']['name']
             kwargs['properties'] = raycing.get_init_kwargs(
@@ -386,6 +391,7 @@ class XrtQook(QookScanMixin, XrtQookElements):
         if self.blViewer is not None:
             self.blViewer.customGlWidget.update_beamline(
                 stageId, kwargs, sender='Qook')
+        return True
 
     def updateBeamline(self, item=None, newElement=None, newOrder=False):
         def beamToUuid(beamName):

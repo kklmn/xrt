@@ -29,7 +29,7 @@ from ....backends import raycing
 from ....backends.raycing import (propagationProcess, renderOnlyArgSet,
                                   orientationArgSet, shapeArgSet)
 from ....backends.raycing._flow_utils import limited_source_rays
-from ....backends.raycing.stages import Stage, update_stage
+from ....backends.raycing.stages import MOUNT_FIELDS, Stage, update_stage
 from ....backends.raycing.epics import EpicsDevice, update_epics_readback
 from ....backends.raycing import apertures as rapts
 from ....backends.raycing import sources as rsources
@@ -597,15 +597,19 @@ class xrtGlWidget(qt.QOpenGLWidget):
                         self.queue_mesh_update(oeuuid)
                         self.oePropsUpdated.emit((oeuuid, None, None))
             if self.parent is not None and (
-                    command == 'create' or kwargs.keys() & {'name', 'mount'}):
+                    command == 'create' or
+                    kwargs.keys() & {'name', *MOUNT_FIELDS}):
                 self.parent.updateStagesModel()
             self.glDraw()
             if hasattr(self, 'input_queue'):
                 self.input_queue.put({
                     'command': command, 'object_type': 'stage',
-                    'uuid': oeid, 'kwargs': kwargs.copy()})
+                    'uuid': oeid, 'kwargs': kwargs.copy(),
+                    'sync_demand': sender != 'epics' and 'position' in kwargs})
             if command == 'modify' and sender != 'epics':
-                self.update_epics_record(oeid, kwargs, process=False)
+                updates = {key: val for key, val in kwargs.items()
+                           if key != 'position'}
+                self.update_epics_record(oeid, updates, process=False)
             return
 
         if '_object' in kwargs:  # only Qook can create new elements for now
@@ -1579,9 +1583,18 @@ class xrtGlWidget(qt.QOpenGLWidget):
                 self.beamline.delete_fe_by_id(objuuid)
                 objType = "fe"
             elif objuuid in self.beamline.stagesDict:
-                self.beamline.delete_stage_by_id(objuuid)
+                affected = self.beamline.delete_stage_by_id(objuuid)
+                if affected:
+                    self.beamline.sort_flow()
                 if self.parent is not None:
                     self.parent.updateStagesModel()
+                    if affected:
+                        self.parent.updateTargets()
+                for child_id, child in affected:
+                    if child_id in self.beamline.oesDict:
+                        self.queue_mesh_update(child_id)
+                        self.oePropsUpdated.emit((child_id, None, None))
+                    self.updateQookTree.emit((child_id, {'mount': child.mount}))
                 self.glDraw()
                 objType = "stage"
 

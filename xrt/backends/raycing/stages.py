@@ -346,18 +346,18 @@ def update_stage(stage, kwargs):
             value = raycing.parametrize(value)
 
         arg, separator, field = key.partition('.')
-        if not hasattr(stage, arg) or (separator and (
-                arg != 'center' or field not in components)):
-            logger.warning('%s: unknown mounting parameter %s',
-                           stage.name, key)
-            continue
-        if separator:
-            center = list(stage.center)
-            center[components.index(field)] = value
-            value = center
         try:
+            if not hasattr(stage, arg) or (separator and (
+                    arg != 'center' or field not in components)):
+                logger.warning('%s: unknown mounting parameter %s',
+                               stage.name, key)
+                continue
+            if separator:
+                center = list(stage.center)
+                center[components.index(field)] = value
+                value = center
             setattr(stage, arg, value)
-        except (AttributeError, TypeError, ValueError, OverflowError) as error:
+        except (AttributeError, ArithmeticError, TypeError, ValueError) as error:
             logger.warning('%s: invalid %s: %s', stage.name, key, error)
 
 
@@ -406,12 +406,14 @@ class MountingFrame:
         *mount*: :class:`MountingFrame`, str or None
             Parent frame or stage, or the first support of a bipod or tripod.
             Accepts an object, its name or its UUID. While mounted, the
-            center and angles are readouts. Detaching restores the original
-            unmounted placement.
+            center and angles are readouts. Clearing the last mount restores
+            the configured unmounted placement. Deleting a support preserves
+            the frame's world pose.
 
         *mount2*, *mount3*: :class:`LinearStage`, str or None
             Additional supports. Use distinct linear stages, with axis 'z'
-            for all three on a tripod. Set the mounts in order.
+            for all three on a tripod. Clearing a support shifts the
+            remaining supports forward in order.
 
         *yReference*: :class:`LinearStage`, str or None
             Support toward which the local +Y axis points from the average
@@ -447,6 +449,7 @@ class MountingFrame:
             'style': renderStyle, 'color': renderColor,
             **(renderSize or {}), **(renderOptions or {})}
         self._mount = self._mount2 = self._mount3 = self._yReference = None
+        self._last_valid_state = self._pose_error = None
         self._rotationSequence = DEFAULT_ROTATION_SEQUENCE
         self._pitch = self._roll = self._yaw = self._positionRoll = 0.
         self._center = [0., 0., 0.]
@@ -708,8 +711,6 @@ class MountingFrame:
                 resolve_mount(changes[key], self.bl) if key in changes
                 else getattr(self, key) for key in MOUNT_FIELDS)
             supports = tuple(mount for mount in mounts if mount is not None)
-            if any(m is None for m in mounts[:len(supports)]):
-                raise ValueError('Set mount, mount2 and mount3 in order')
             if len(supports) > 1:
                 if isinstance(self, Stage):
                     raise ValueError('Multiple supports require a mounting frame')
@@ -750,14 +751,16 @@ class MountingFrame:
             if (supports and bl is not None and
                     bl.stagesDict.get(self.uuid) is self):
                 bl.register_stage(*supports)
-        except (TypeError, ValueError) as error:
+        except (ArithmeticError, TypeError, ValueError) as error:
             if strict:
                 raise
             logger.warning('%s: %s', self.name, error)
-            return
+            return False
 
-        self._mount, self._mount2, self._mount3 = mounts
+        self._mount, self._mount2, self._mount3 = (
+            supports + (None,) * (len(MOUNT_FIELDS) - len(supports)))
         self._yReference = reference
+        return True
 
     def _support_pose(self, supports, reference, states):
         if len(supports) == 3 and any(stage.axis != 'z' for stage in supports):
@@ -792,19 +795,22 @@ class MountingFrame:
     def mountOffset(self, value):
         set_mount_offset(self, value)
 
+    def _unmounted_pose(self):
+        orientation = Orientation(
+            pitch=self._pitch, roll=self._roll, yaw=self._yaw,
+            positionRoll=self.positionRoll, rotationSequence=self.rotationSequence)
+        return Pose._from_orientation(self._center, orientation)
+
+    def _parent_pose(self, states=None):
+        if self.mount2 is None:
+            return self.mount.evaluate(states).mountPose
+        return self._support_pose(
+            self._mount_parents, self.yReference or self.mount, states)
+
     def _global_pose(self, states=None):
         if self.mount is None:
-            orientation = Orientation(
-                pitch=self._pitch, roll=self._roll, yaw=self._yaw,
-                positionRoll=self.positionRoll,
-                rotationSequence=self.rotationSequence)
-            return Pose._from_orientation(self._center, orientation)
-        if self.mount2 is None:
-            parent_pose = self.mount.evaluate(states).mountPose
-        else:
-            parent_pose = self._support_pose(
-                self._mount_parents, self.yReference or self.mount, states)
-        pose = parent_pose @ self.mountOffset
+            return self._unmounted_pose()
+        pose = self._parent_pose(states) @ self.mountOffset
         orientation = Orientation._from_rotation(
             pose.orientation._rotation, self.rotationSequence,
             self.positionRoll)
@@ -813,7 +819,8 @@ class MountingFrame:
     @property
     def globalPose(self):
         """World pose of the base."""
-        return self._global_pose()
+        return (self._unmounted_pose() if self.mount is None
+                else self.evaluate().globalPose)
 
     @property
     def mountPose(self):
@@ -824,13 +831,27 @@ class MountingFrame:
         return base
 
     def evaluate(self, states=None):
-        """Resolve both poses, optionally sharing a cache for this snapshot."""
+        """Resolve both poses, retaining the last valid state during live edits."""
         if states is None:
             states = {}
         if self not in states:
-            base = self._global_pose(states)
-            attachment = self._attachment_pose(base)
-            states[self] = StageState(base, attachment)
+            try:
+                base = self._global_pose(states)
+                state = StageState(base, self._attachment_pose(base))
+            except (ArithmeticError, TypeError, ValueError) as error:
+                message = str(error)
+                if self._pose_error != message:
+                    logger.warning('%s: cannot update pose (%s)',
+                                   self.name, message)
+                self._pose_error = message
+                state = self._last_valid_state
+                if state is None:
+                    base = self._unmounted_pose()
+                    state = StageState(base, base)
+            else:
+                self._last_valid_state = state
+                self._pose_error = None
+            states[self] = state
         return states[self]
 
 

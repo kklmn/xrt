@@ -277,7 +277,7 @@ class MessageHandler:
                 self.needUpdate = True
                 self.startEl = objuuid
 
-    def _epics_readback_message(self, elements):
+    def _epics_readback_message(self, elements, demand_uuid=None):
         from .epics.records import MOTOR_FIELDS, POSE_FIELDS
         from .stages import Stage
 
@@ -285,8 +285,10 @@ class MessageHandler:
         motor_attrs = tuple(dict.fromkeys(attr for _, attr, _, _ in MOTOR_FIELDS))
         for uuid, element in elements:
             if isinstance(element, Stage):
-                readbacks.extend((uuid, attr, getattr(element, attr))
-                                 for attr in motor_attrs)
+                values = {attr: getattr(element, attr) for attr in motor_attrs}
+                readbacks.append((
+                    uuid, 'stage_motor',
+                    (element.positionUnit, values, uuid == demand_uuid)))
             if getattr(element, 'mount', None) is not None:
                 for attr in POSE_FIELDS:
                     value = getattr(element, attr, None)
@@ -359,12 +361,14 @@ class MessageHandler:
             update_stage(stage, kwargs)
 
             if kwargs.keys() - renderOnlyArgSet - {'uuid', 'bl'}:
-                self._restart_from_stage(stage)
+                affected = self.bl.iter_stage_dependents(stage)
+                self._restart_from_dependents(affected)
                 if self.output_policy.get('epics_readbacks'):
                     elements = [(objuuid, stage)]
                     elements.extend(self.bl.iter_stage_dependents(
                         stage, include_stages=True))
-                    return self._epics_readback_message(elements)
+                    demand_uuid = objuuid if message.get('sync_demand') else None
+                    return self._epics_readback_message(elements, demand_uuid)
         elif object_type == 'mat':
             # element = self.bl.materialsDict.get(objuuid)
             # We reinstantiate the material object instead of updating. Single-
@@ -495,7 +499,8 @@ class MessageHandler:
                 self.needUpdate = True
 
         elif object_type == 'stage':
-            self.bl.delete_stage_by_id(objuuid)
+            affected = self.bl.delete_stage_by_id(objuuid)
+            self._restart_from_dependents(affected)
 
     def handle_start(self, message):
         print("Starting processing loop.")
@@ -541,8 +546,8 @@ class MessageHandler:
         print("Stopping processing loop.")
         self.stop = True
 
-    def _restart_from_stage(self, stage):
-        affected = list(self.bl.iter_stage_dependents(stage))
+    def _restart_from_dependents(self, affected):
+        affected = list(affected)
         if not affected:
             return
         self.bl.sort_flow()

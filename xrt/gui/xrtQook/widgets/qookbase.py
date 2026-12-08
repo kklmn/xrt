@@ -3168,7 +3168,9 @@ class XrtQookBase(qt.QMainWindow):
             selectedItem = self.stagesModel.itemFromIndex(index)
             while index.parent().isValid():
                 index = index.parent()
-            stageId = index.siblingAtColumn(0).data(qt.Qt.UserRole)
+            stageIndex = index.siblingAtColumn(0)
+            stageItem = self.stagesModel.itemFromIndex(stageIndex)
+            stageId = stageItem.data(qt.Qt.UserRole)
             stage = self.beamLine.stagesDict.get(stageId)
             if stage is not None:
                 menu.addSeparator()
@@ -3176,6 +3178,9 @@ class XrtQookBase(qt.QMainWindow):
                     menu.addAction('Center xrtGlow at ' + stage.name,
                                    partial(self.blViewer.centerEl, stageId))
                 menu.addAction("Inspect", partial(self.runStageViewer, stageId))
+                if selectedItem.parent() is None:
+                    menu.addAction("Remove " + stage.name, partial(
+                        self.deleteElement, self.stageTree, stageItem))
                 scanContext = self.scanContextFromBeamlineProperty(selectedItem)
                 if scanContext is not None:
                     menu.addSeparator()

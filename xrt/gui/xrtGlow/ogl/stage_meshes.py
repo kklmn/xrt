@@ -249,7 +249,7 @@ def stage_motion(stage, pose, scene, arrow_size):
             try:
                 with np.errstate(invalid='ignore', divide='ignore'):
                     value = stage.position_to_base_units(value)
-            except (TypeError, ValueError, OverflowError):
+            except (ArithmeticError, TypeError, ValueError):
                 value = None
             else:
                 if not np.isfinite(value):

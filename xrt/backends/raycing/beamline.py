@@ -1839,10 +1839,41 @@ class BeamLine(object):
             del self.materialsDict[matid]
 
     def delete_stage_by_id(self, stage_id):
-        stage = self.stagesDict.pop(stage_id, None)
-        if stage is not None:
-            self.stagenamesToUUIDs.pop(stage.name, None)
-            stage.bl = None
+        """Detach children, remove the stage and return its former dependents."""
+        from .stages import (
+            MOUNT_FIELDS, MOUNT_REFERENCE_FIELDS, MountingFrame, Pose)
+
+        stage = self.stagesDict.get(stage_id)
+        if stage is None:
+            return []
+
+        affected = list(self.iter_stage_dependents(stage, include_stages=True))
+        for _, child in affected:
+            if isinstance(child, MountingFrame):
+                removed = {key: None for key in MOUNT_FIELDS
+                           if self._ref_contains(getattr(child, key),
+                                                 'stage', stage_id)}
+                if not removed:
+                    continue
+                pose = child.globalPose
+                if not child._set_mounts(removed):
+                    child._set_mounts(dict.fromkeys(MOUNT_REFERENCE_FIELDS))
+                if child.mount is None:
+                    child.center = pose.center
+                    child.orientation = pose.orientation
+                else:
+                    parent = child._parent_pose()
+                    child.mountOffset = Pose.from_matrix(
+                        np.linalg.solve(parent.matrix, pose.matrix))
+            else:
+                mount = self._clear_ref_value(child.mount, 'stage', stage_id)
+                if mount is not child.mount:
+                    child.mount = mount
+
+        del self.stagesDict[stage_id]
+        self.stagenamesToUUIDs.pop(stage.name, None)
+        stage.bl = None
+        return affected
 
     def delete_fe_by_id(self, feid):
         if feid not in self.fesDict:

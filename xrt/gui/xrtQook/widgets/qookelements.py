@@ -157,8 +157,10 @@ class XrtQookElements(XrtQookBase):
         elif tree is self.feTree:
             self.updateBeamlineFEs(elementItem, newElement=obj)
         elif tree is self.stageTree:
-            self.updateBeamlineStages(
-                propsDict['uuid'], self.treeToDict(elementItem))
+            if not self.updateBeamlineStages(
+                    propsDict['uuid'], self.treeToDict(elementItem)):
+                self.stagesModel.removeRow(elementItem.row())
+                return
             self.paintStatus(elementClassItem, 0)
         else:
             self.updateBeamlineMaterials(elementItem, newElement=obj)
@@ -185,6 +187,19 @@ class XrtQookElements(XrtQookBase):
 
         """
         objuuid = item.data(qt.Qt.UserRole)
+        if view is self.stageTree:
+            if self.blViewer is None:
+                affected = self.beamLine.delete_stage_by_id(objuuid)
+                if affected:
+                    self.beamLine.sort_flow()
+                for child_id, child in affected:
+                    self.updateBeamlineModel((child_id, {'mount': child.mount}))
+            else:
+                self.blViewer.customGlWidget.delete_object(objuuid)
+            self.stagesModel.removeRow(item.row())
+            self.refreshFlowPanel()
+            return
+
         if self.blViewer is not None:
             if view is self.tree:
                 self.blViewer.customGlWidget.deletionQueue.append(objuuid)

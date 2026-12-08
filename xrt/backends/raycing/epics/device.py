@@ -100,6 +100,9 @@ def update_epics_readback(epics, oeid, key, value):
     if epics is None or oeid is None or key is None:
         return False
 
+    if key == 'stage_motor':
+        return epics.update_stage_motor(oeid, *value)
+
     rbv_map = getattr(epics, 'rbv_map', {})
     elementReadbacks = rbv_map.get(oeid, {})
     updated = False
@@ -376,6 +379,7 @@ class EpicsDevice:
         self.image_lengths = {}
         self.pv_map = {}
         self.rbv_map = {}
+        self.motor_units = {}
         self.dbl = set()
 
         try:
@@ -384,6 +388,7 @@ class EpicsDevice:
             print("Missing softioc dependencies")
             return
         from .records import POSE_FIELDS, element_records, pose_records
+        from ..stages import Stage
 
         # Create an asyncio dispatcher, the event loop is now running
         self.dispatcher = asyncio_dispatcher.AsyncioDispatcher()
@@ -444,6 +449,8 @@ class EpicsDevice:
             self.pv_map[stage_id] = {}
             self.rbv_map[stage_id] = {}
             stage = bl.stagesDict[stage_id]
+            if isinstance(stage, Stage):
+                self.motor_units[stage_id] = stage.positionUnit
             add_stage_or_pose_records(
                 stage_id, element_records(stage, self.epicsMap))
 
@@ -633,6 +640,36 @@ class EpicsDevice:
         self.pv_records = pv_records
         for key in self.pv_records.keys():
             self.dbl.add(f'{epicsPrefix}{key}')
+
+    def update_stage_motor(self, oeid, unit, values, sync_demand):
+        """Publish the worker's motor state in the accepted positionUnit."""
+        previous_unit = self.motor_units.get(oeid)
+        if previous_unit is None:
+            return False
+
+        unit_changed = previous_unit != unit
+        demand = self.pv_map[oeid].get('position')
+        readbacks = self.rbv_map[oeid]
+        if unit_changed:
+            from ctypes import addressof, create_string_buffer
+            from softioc import fields
+            from softioc.imports import db_put_field_process
+
+            unit_text = create_string_buffer(unit.encode(), 40)
+            records = [readbacks[attr] for attr in values if attr in readbacks]
+            if demand is not None:
+                records.append(demand)
+            # SoftIOC's set_field processes the record and can dispatch a move.
+            for record in records:
+                db_put_field_process(f'{record}.EGU', fields.DBF_STRING,
+                                     addressof(unit_text), 1, False)
+
+        if demand is not None and (unit_changed or sync_demand):
+            demand.set(values['position'], process=False)
+        for attr, value in values.items():
+            update_epics_readback(self, oeid, attr, value)
+        self.motor_units[oeid] = unit
+        return True
 
 
 class DynamicBeamline:
