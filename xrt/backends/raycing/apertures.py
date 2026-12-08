@@ -63,6 +63,7 @@ import numpy as np
 import inspect
 from matplotlib.path import Path as mplPath
 import copy
+import logging
 from .. import raycing
 from . import sources as rs
 from .physconsts import CHBAR
@@ -101,6 +102,24 @@ _RENDER_SIZE_EDITOR_HINT = {
     },
 }
 
+
+def _normalize_outer_limits(value):
+    limits = {} if value is None else dict(value)
+    for axis, low, high in (('x', 'left', 'right'), ('z', 'bottom', 'top')):
+        if axis in limits:
+            lower, upper = limits[axis]
+            limits.setdefault(low, lower)
+            limits.setdefault(high, upper)
+    edges = {edge: float(limits[edge]) for edge in _BLADE_ORDER
+             if limits.get(edge) is not None}
+    if any(np.isnan(value) for value in edges.values()):
+        raise ValueError('Aperture outer limits must not be NaN.')
+    for low, high in (('left', 'right'), ('bottom', 'top')):
+        if low in edges and high in edges and edges[low] > edges[high]:
+            raise ValueError(f'Aperture outer limits require {low} <= {high}.')
+    return edges or None
+
+
 allArguments = ('bl', 'name', 'center', 'blades', 'vertices',
                 'outerLimits', 'x', 'z',
                 'alarmLevel', 'r', 'shadeFraction',
@@ -111,9 +130,7 @@ allArguments = ('bl', 'name', 'center', 'blades', 'vertices',
                 'zActuator', 'mount', 'mountOffset')
 
 
-class RectangularAperture(object):
-    """Aperture as a combination of straight edges."""
-
+class _ApertureBase:
     _renderOptionDefaults = _RENDER_OPTION_DEFAULTS
 
     @staticmethod
@@ -121,6 +138,31 @@ class RectangularAperture(object):
         if argName == 'renderSize':
             return _RENDER_SIZE_EDITOR_HINT
         return None
+
+    @property
+    def outerLimits(self):
+        return self._outerLimits
+
+    @outerLimits.setter
+    def outerLimits(self, value):
+        try:
+            self._outerLimits = _normalize_outer_limits(value)
+        except (ArithmeticError, TypeError, ValueError) as error:
+            if not hasattr(self, '_outerLimits'):
+                raise
+            logging.getLogger(__name__).warning(
+                '%s: invalid outerLimits: %s', self.name, error)
+
+    def _inside_outer_limits(self, x, z):
+        limits = self.outerLimits
+        return ((x >= limits.get('left', -np.inf)) &
+                (x <= limits.get('right', np.inf)) &
+                (z >= limits.get('bottom', -np.inf)) &
+                (z <= limits.get('top', np.inf)))
+
+
+class RectangularAperture(_ApertureBase):
+    """Aperture as a combination of straight edges."""
 
     def __init__(self, bl=None, name='', center=[0, 0, 0],
                  kind=None, opening=None, x='auto', z='auto',
@@ -155,10 +197,10 @@ class RectangularAperture(object):
             Missing keys mean that the corresponding blade is absent.
 
         *outerLimits*: dict or None
-            Rectangular outer bounds in local millimetres from *center*, as
-            ``{'x': [xmin, xmax], 'z': [zmin, zmax]}``. Rays outside the bounds
-            bypass the aperture. Beamstops invert the complete aperture mask.
-            None leaves the aperture bounds unlimited.
+            Rectangular outer bounds in local millimetres from *center*, with
+            the same keys as *blades*. Omitted or None edges are unbounded.
+            Rays outside the bounds bypass the aperture. Beamstops invert the
+            complete aperture mask. Legacy ``x`` and ``z`` pairs are accepted.
 
         *kind* and *opening*: sequence
             Compatibility API for existing scripts. *kind* defines any
@@ -230,7 +272,7 @@ class RectangularAperture(object):
             _DEFAULT_RENDER_SIZE if renderSize is None else renderSize)
         self.renderColor = renderColor
         self.renderOptions = dict(renderOptions or {})
-        self.outerLimits = copy.deepcopy(outerLimits)
+        self.outerLimits = outerLimits
 
         self._blades = {}
         self._kind = []
@@ -541,11 +583,7 @@ class RectangularAperture(object):
             elif akind.startswith('t'):
                 badIndices[good] = badIndices[good] | (lo.z[good] > d)
         if self.outerLimits is not None:
-            xmin, xmax = self.outerLimits['x']
-            zmin, zmax = self.outerLimits['z']
-            x, z = lo.x[good], lo.z[good]
-            insideOuter = (
-                (x >= xmin) & (x <= xmax) & (z >= zmin) & (z <= zmax))
+            insideOuter = self._inside_outer_limits(lo.x[good], lo.z[good])
             badIndices[good] &= insideOuter
             if not self.isBeamStop:
                 lo.state[good] = np.where(insideOuter, lo.state[good], 3)
@@ -834,7 +872,7 @@ class SetOfRectangularAperturesOnZActuator(RectangularAperture):
             _DEFAULT_RENDER_SIZE if renderSize is None else renderSize)
         self.renderColor = renderColor
         self.renderOptions = dict(renderOptions or {})
-        self.outerLimits = copy.deepcopy(outerLimits)
+        self.outerLimits = outerLimits
         self.isBeamStop = False
         self._blades = {}
         self._kind = []
@@ -880,16 +918,8 @@ class SetOfRectangularAperturesOnZActuator(RectangularAperture):
         self.limOptY[1].append(200)
 
 
-class RoundAperture(object):
+class RoundAperture(_ApertureBase):
     """Round aperture meant to represent a pipe or a flange."""
-
-    _renderOptionDefaults = _RENDER_OPTION_DEFAULTS
-
-    @staticmethod
-    def get_argument_editor_hint(argName):
-        if argName == 'renderSize':
-            return _RENDER_SIZE_EDITOR_HINT
-        return None
 
     def __init__(self, bl=None, name='',
                  center=[0, 0, 0], r=1, x='auto', z='auto', alarmLevel=None,
@@ -955,7 +985,7 @@ class RoundAperture(object):
             _DEFAULT_RENDER_SIZE if renderSize is None else renderSize)
         self.renderColor = renderColor
         self.renderOptions = dict(renderOptions or {})
-        self.outerLimits = copy.deepcopy(outerLimits)
+        self.outerLimits = outerLimits
 # For plotting footprint images with the envelope aperture:
         self.surface = name,
         self.limOptX = [-r, r]
@@ -1129,11 +1159,7 @@ class RoundAperture(object):
         badIndices = np.zeros(len(beam.x), dtype=bool)
         badIndices[good] = lo.r > self.r
         if self.outerLimits is not None:
-            xmin, xmax = self.outerLimits['x']
-            zmin, zmax = self.outerLimits['z']
-            x, z = lo.x[good], lo.z[good]
-            insideOuter = (
-                (x >= xmin) & (x <= xmax) & (z >= zmin) & (z <= zmax))
+            insideOuter = self._inside_outer_limits(lo.x[good], lo.z[good])
             badIndices[good] &= insideOuter
             if not self.isBeamStop:
                 lo.state[good] = np.where(insideOuter, lo.state[good], 3)
@@ -1334,11 +1360,7 @@ class DoubleSlit(RectangularAperture):
         badIndices[good] = \
             badIndices[good] | ((lo.z[good] > sb) & (lo.z[good] < st))
         if self.outerLimits is not None:
-            xmin, xmax = self.outerLimits['x']
-            zmin, zmax = self.outerLimits['z']
-            x, z = lo.x[good], lo.z[good]
-            insideOuter = (
-                (x >= xmin) & (x <= xmax) & (z >= zmin) & (z <= zmax))
+            insideOuter = self._inside_outer_limits(lo.x[good], lo.z[good])
             badIndices[good] &= insideOuter
             if not self.isBeamStop:
                 lo.state[good] = np.where(insideOuter, lo.state[good], 3)
@@ -1393,16 +1415,8 @@ class DoubleBeamStop(DoubleSlit):
         self.isBeamStop = True
 
 
-class PolygonalAperture(object):
+class PolygonalAperture(_ApertureBase):
     """Aperture or obstacle defined as a set of polygon vertices."""
-
-    _renderOptionDefaults = _RENDER_OPTION_DEFAULTS
-
-    @staticmethod
-    def get_argument_editor_hint(argName):
-        if argName == 'renderSize':
-            return _RENDER_SIZE_EDITOR_HINT
-        return None
 
     def __init__(self, bl=None, name='', center=[0, 0, 0],
                  opening=None, x='auto', z='auto', alarmLevel=None,
@@ -1488,7 +1502,7 @@ class PolygonalAperture(object):
             _DEFAULT_RENDER_SIZE if renderSize is None else renderSize)
         self.renderColor = renderColor
         self.renderOptions = dict(renderOptions or {})
-        self.outerLimits = copy.deepcopy(outerLimits)
+        self.outerLimits = outerLimits
         self.isBeamStop = False
 # For plotting footprint images with the envelope aperture:
         self.surface = name,
@@ -1696,11 +1710,7 @@ class PolygonalAperture(object):
         badIndices[good] = ~footprint.contains_points(
             np.column_stack((lo.x[good], lo.z[good])))
         if self.outerLimits is not None:
-            xmin, xmax = self.outerLimits['x']
-            zmin, zmax = self.outerLimits['z']
-            x, z = lo.x[good], lo.z[good]
-            insideOuter = (
-                (x >= xmin) & (x <= xmax) & (z >= zmin) & (z <= zmax))
+            insideOuter = self._inside_outer_limits(lo.x[good], lo.z[good])
             badIndices[good] &= insideOuter
             if not self.isBeamStop:
                 lo.state[good] = np.where(insideOuter, lo.state[good], 3)

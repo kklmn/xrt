@@ -180,7 +180,7 @@ class DictEditorDialog(QDialog):
         self.buttonBox.rejected.connect(self.reject)
         layout.addWidget(self.buttonBox)
 
-        values = self._parse_value(value)
+        values = self._parse_value(value) or {}
         if self.fixedKeys:
             defaults = self.hint.get('fieldDefaults', {})
             for key in self.fixedKeys:
@@ -193,7 +193,9 @@ class DictEditorDialog(QDialog):
 
     def _parse_value(self, value):
         from ...backends import raycing
-        return raycing.parse_editor_mapping(value)
+        mapping = raycing.parse_editor_mapping(value)
+        normalize = self.hint.get('normalizeMapping')
+        return normalize(mapping) if normalize is not None else mapping
 
     def add_empty_row(self):
         row = self.table.rowCount()
@@ -326,7 +328,8 @@ class DictEditorDialog(QDialog):
         validator = self.hint.get('validator')
         if validator is not None:
             validator(**out)
-        return out
+        normalize = self.hint.get('normalizeMapping')
+        return normalize(out) if normalize is not None else out
 
     def serialized_value(self):
         if self.resultValue is None:
@@ -796,6 +799,18 @@ class DynamicArgumentDelegate(QStyledItemDelegate):
     def argumentEditorHint(self, index, argName):
         if argName == 'renderColor':
             return {'editor': 'choice', 'choices': RENDER_COLOR_CHOICES}
+        if argName == 'outerLimits':
+            from ...backends.raycing.apertures import (
+                _BLADE_ORDER, _normalize_outer_limits)
+
+            return {
+                'editor': 'dict',
+                'title': 'Aperture outer limits (mm)',
+                'fixedKeys': _BLADE_ORDER,
+                'valueHint': {'type': 'float'},
+                'normalizeMapping': _normalize_outer_limits,
+                'preserveNone': True,
+            }
         model = index.model()
         if hasattr(model, 'itemFromIndex'):
             valueItem = model.itemFromIndex(index)
@@ -1458,10 +1473,14 @@ class DynamicArgumentDelegate(QStyledItemDelegate):
                 config.write_configs()
 
     def openDictDialog(self, index, hint):
-        dialog = DictEditorDialog(
-            self._indexRawValue(index), hint, bl=self._beamLine(),
-            excludeRefs=self._excludedReferenceValues(index, hint),
-            parent=self.parent(), formatDisplay=self.formatDisplay)
+        try:
+            dialog = DictEditorDialog(
+                self._indexRawValue(index), hint, bl=self._beamLine(),
+                excludeRefs=self._excludedReferenceValues(index, hint),
+                parent=self.parent(), formatDisplay=self.formatDisplay)
+        except (ArithmeticError, TypeError, ValueError) as error:
+            QMessageBox.warning(self.parent(), 'Invalid values', str(error))
+            return
         if dialog.exec_():
             valueText = dialog.serialized_value()
             self._setModelValue(index.model(), index, valueText)

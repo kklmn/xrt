@@ -34,6 +34,7 @@ filenameArgSet = {'fileName', 'efficiencyFile', 'saveName',
                   'persistentName', 'customField'}
 
 compoundArgs = {'center': ['x', 'y', 'z'],
+                'pivotPoint': ['x', 'y', 'z'],
                 'x': ['x', 'y', 'z'],
                 'z': ['x', 'y', 'z'],
                 'lim': ['lmin', 'lmax'],
@@ -234,7 +235,8 @@ argumentInputGroups = {
     ('float', 'None'): {
         'alarmLevel', 'compressX', 'compressZ', 'eSigmaX', 'eSigmaZ',
         'fixedOffset', 'limOptX', 'limOptX2', 'limOptY', 'limOptY2',
-        'limPhysX', 'limPhysX2', 'limPhysY', 'limPhysY2', 'p', 'q', 'R0',
+        'limPhysX', 'limPhysX2', 'limPhysY', 'limPhysY2', 'p',
+        'positionMin', 'positionMax', 'q', 'R0',
         'RmBragg', 'rho', 'RsBragg', 't', 'thinnestZone',
         'totalFlux', 'zmax',
         'factor', 'a', 'V', 'fixedEnergy'},
@@ -242,6 +244,7 @@ argumentInputGroups = {
     ('float', 'inf'): {'substThickness'},
     ('integer', 'half', 'all'): {'processes', 'threads'},
     ('float', 'auto'): {'center'},
+    'sequence:float': {'pivotPoint'},
     ('sequence:float', 'auto'): {'x', 'z'},
     ('float', 'sequence:float'): {'dx', 'dy', 'dz', 'focus', 'nCRL', 'rms',
                                   'w0'},
