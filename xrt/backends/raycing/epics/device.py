@@ -837,8 +837,11 @@ class DynamicBeamline:
                 "command": "modify",
                 "object_type": object_type,
                 "uuid": oeid,
-                "kwargs": {argName: argValue}
+                "kwargs": (kwargs.copy() if object_type == 'stage'
+                           else {argName: argValue})
             })
+            if object_type == 'stage':
+                break
 
     def request_propagation_once(self):
         self.set_acquire_status(1)

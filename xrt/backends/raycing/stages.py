@@ -336,9 +336,42 @@ def update_stage(stage, kwargs):
         kwargs['positionUnit'] = unit
         if clear_crystal:
             kwargs['crystal'] = None
+    travel = kwargs.keys() & {'positionMin', 'positionMax', 'position'}
+    first_travel = None
+    if isinstance(stage, Stage) and len(travel) > 1:
+        first_travel = next(key for key in kwargs if key in travel)
+
     components = raycing.compoundArgs['center']
     for key, value in kwargs.items():
         if key in ('uuid', 'bl') or key in mounts:
+            continue
+        if first_travel is not None and key in travel:
+            if key != first_travel:
+                continue
+            bounds = []
+            for field in ('positionMin', 'positionMax'):
+                bound = (raycing.parametrize(kwargs[field]) if field in travel
+                         else getattr(stage, field))
+                if bound is not None:
+                    bound = stage._travel_value(bound, field)
+                    if bound is None:
+                        break
+                bounds.append(bound)
+            if len(bounds) != 2:
+                continue
+            minimum, maximum = bounds
+            if (minimum is not None and maximum is not None and
+                    minimum > maximum):
+                logger.warning('%s: positionMin must not exceed positionMax',
+                               stage.name)
+                continue
+            demand = (raycing.parametrize(kwargs['position'])
+                      if 'position' in travel else stage.position)
+            position = stage._travel_value(demand, 'position', limits=bounds)
+            if position is not None:
+                stage._positionMin, stage._positionMax, stage._position = (
+                    minimum, maximum,
+                    stage._clamp_position(position, limits=bounds))
             continue
         if key == 'crystal' and isinstance(value, str):
             value = None if value == 'None' else value
@@ -1067,7 +1100,7 @@ class Stage(MountingFrame):
         self._positionMax = value
         self._position = self._clamp_position(self._position)
 
-    def _travel_value(self, value, field):
+    def _travel_value(self, value, field, *, limits=None):
         try:
             value = float(value)
         except (TypeError, ValueError, OverflowError):
@@ -1078,11 +1111,13 @@ class Stage(MountingFrame):
         logger.warning('%s: %s must be a finite number', self.name, field)
         return None
 
-    def _clamp_position(self, value):
-        if self.positionMin is not None:
-            value = max(value, self.positionMin)
-        if self.positionMax is not None:
-            value = min(value, self.positionMax)
+    def _clamp_position(self, value, *, limits=None):
+        minimum, maximum = ((self.positionMin, self.positionMax)
+                            if limits is None else limits)
+        if minimum is not None:
+            value = max(value, minimum)
+        if maximum is not None:
+            value = min(value, maximum)
         return value
 
     def position_to_base_units(self, position):
@@ -1257,7 +1292,7 @@ class RotationStage(Stage):
                                self.name, self._position)
         self.crystal = None
 
-    def _travel_value(self, value, field):
+    def _travel_value(self, value, field, *, limits=None):
         value = super()._travel_value(value, field)
         if self.positionUnit == 'eV' and value is not None:
             if field == 'positionOffset':
@@ -1269,7 +1304,7 @@ class RotationStage(Stage):
                 logger.warning('%s: %s in eV must be positive', self.name, field)
                 return None
             else:
-                energy = (self._clamp_position(value)
+                energy = (self._clamp_position(value, limits=limits)
                           if field == 'position' else value)
                 try:
                     self._bragg_pitch(self.crystal, energy)
