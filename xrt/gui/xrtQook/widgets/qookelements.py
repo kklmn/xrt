@@ -180,6 +180,12 @@ class XrtQookElements(XrtQookBase):
                 self.callWizard:
             self.newElementCreated.emit(propsDict['uuid'])
 
+    def refreshMountDependents(self, affected):
+        if affected:
+            self.beamLine.sort_flow()
+            for child_id, child in affected:
+                self.updateBeamlineModel((child_id, {'mount': child.mount}))
+
     def deleteElement(self, view, item):
         """
         call beamline.delete_element_by_id(item.uuid)
@@ -190,10 +196,7 @@ class XrtQookElements(XrtQookBase):
         if view is self.stageTree:
             if self.blViewer is None:
                 affected = self.beamLine.delete_stage_by_id(objuuid)
-                if affected:
-                    self.beamLine.sort_flow()
-                for child_id, child in affected:
-                    self.updateBeamlineModel((child_id, {'mount': child.mount}))
+                self.refreshMountDependents(affected)
             else:
                 self.blViewer.customGlWidget.delete_object(objuuid)
             self.stagesModel.removeRow(item.row())
@@ -207,6 +210,9 @@ class XrtQookElements(XrtQookBase):
             self.blViewer.customGlWidget.delete_object(objuuid)
         elif view is self.tree and objuuid is not None:
             self.beamLine.delete_oe_by_id(objuuid)
+        elif view is self.matTree and objuuid is not None:
+            affected = self.beamLine.delete_mat_by_id(objuuid)
+            self.refreshMountDependents(affected.items())
 
         oldname = str(item.text())
 

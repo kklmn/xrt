@@ -475,6 +475,19 @@ class xrtGlWidget(qt.QOpenGLWidget):
                         oeid not in self.needMeshUpdate:
                     self.needMeshUpdate.append(oeid)
 
+    def _refresh_mount_dependents(self, affected):
+        if not affected:
+            return
+        self.beamline.sort_flow()
+        if self.parent is not None:
+            self.parent.updateTargets()
+        for child_id, child in affected:
+            if child_id in self.beamline.oesDict:
+                self.queue_mesh_update(child_id)
+                self.oePropsUpdated.emit((child_id, None, None))
+            self.updateQookTree.emit((child_id, {'mount': child.mount}))
+        self.glDraw()
+
     def is_mat_in_oe(self, oe, matuuid):
         def mat_found(material):
             if material is None:
@@ -579,7 +592,9 @@ class xrtGlWidget(qt.QOpenGLWidget):
                             record.set(val, process=process)
 
     def update_beamline(self, oeid, kwargs, sender="gui"):  # one OE at a time
-        if oeid is not None or '_object' in kwargs:
+        materialRenameOnly = (oeid in self.beamline.materialsDict and
+                              kwargs.keys() == {'name'})
+        if (oeid is not None or '_object' in kwargs) and not materialRenameOnly:
             self.accumulationStopped.emit()
         stage = self.beamline.stagesDict.get(oeid)
         if stage is not None:
@@ -868,8 +883,13 @@ class xrtGlWidget(qt.QOpenGLWidget):
                     self.oePropsUpdated.emit((oeid, None, None))
 
                 # updating the beamline model in the runner
-            if self.epicsPrefix is not None:
+            if self.epicsPrefix is not None and not materialRenameOnly:
                 self.epicsInterface.pv_records['AcquireStatus'].set(1)
+
+        if obj_type == 'mat' and set(changedArgs) - {'name'}:
+            affected = dict(self.beamline.iter_crystal_dependents(
+                oeid, include_mounted=True))
+            self._refresh_mount_dependents(affected.items())
 
         dependentValues = raycing.get_dependent_arg_values(
             updObj, changedArgs) if updObj is not None else OrderedDict()
@@ -1577,25 +1597,19 @@ class xrtGlWidget(qt.QOpenGLWidget):
                     self.parent.updateTargets()
                 objType = "oe"
             elif objuuid in self.beamline.materialsDict:
-                self.beamline.delete_mat_by_id(objuuid)
+                affected = self.beamline.delete_mat_by_id(objuuid)
+                self._refresh_mount_dependents(affected.items())
                 objType = "mat"
             elif objuuid in self.beamline.fesDict:
                 self.beamline.delete_fe_by_id(objuuid)
                 objType = "fe"
             elif objuuid in self.beamline.stagesDict:
                 affected = self.beamline.delete_stage_by_id(objuuid)
-                if affected:
-                    self.beamline.sort_flow()
                 if self.parent is not None:
                     self.parent.updateStagesModel()
-                    if affected:
-                        self.parent.updateTargets()
-                for child_id, child in affected:
-                    if child_id in self.beamline.oesDict:
-                        self.queue_mesh_update(child_id)
-                        self.oePropsUpdated.emit((child_id, None, None))
-                    self.updateQookTree.emit((child_id, {'mount': child.mount}))
-                self.glDraw()
+                self._refresh_mount_dependents(affected)
+                if not affected:
+                    self.glDraw()
                 objType = "stage"
 
             if objType is not None:

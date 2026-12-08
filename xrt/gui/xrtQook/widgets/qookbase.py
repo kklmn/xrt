@@ -2120,6 +2120,8 @@ class XrtQookBase(qt.QMainWindow):
                                  'materialsIndex'])
                         self.iterateRename(self.rootBLItem, oldname, pyname,
                                            ['material'])
+                        self.iterateRename(self.rootStageItem, oldname, pyname,
+                                           ['crystal'])
                     elif item.model() is self.fesModel:
                         fe = self.beamLine.fesDict.get(buuid)
                         oldname = fe.name

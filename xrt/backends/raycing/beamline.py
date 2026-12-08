@@ -1139,6 +1139,16 @@ class BeamLine(object):
             if getattr(element, 'mount', None) in affected:
                 yield oeid, element
 
+    def iter_crystal_dependents(self, matid, *, include_mounted=False):
+        """Yield stages using a crystal and optionally the assemblies it moves."""
+        for stage in self.stagesDict.values():
+            crystal = getattr(stage, 'crystal', None)
+            if self._ref_contains(crystal, 'material', matid):
+                yield stage.uuid, stage
+                if include_mounted and stage.positionUnit == 'eV':
+                    yield from self.iter_stage_dependents(
+                        stage, include_stages=True)
+
     def index_materials(self):  # materials and figure error objects
         def register_material(mat):
             if mat is None:
@@ -1805,12 +1815,18 @@ class BeamLine(object):
             del self.oesDict[elid]
 
     def delete_mat_by_id(self, matid):
+        """Clear material references and return the affected stage assemblies."""
         if matid not in self.materialsDict:
             for matname, tmpid in list(self.matnamesToUUIDs.items()):
                 if tmpid == matid:
                     del self.matnamesToUUIDs[matname]
                     break
-            return
+            return {}
+
+        affected = dict(self.iter_crystal_dependents(
+            matid, include_mounted=True))
+        for _, stage in self.iter_crystal_dependents(matid):
+            stage._drop_crystal()
 
         for elid, elLine in self.oesDict.items():
             elObj = elLine[0]
@@ -1837,6 +1853,7 @@ class BeamLine(object):
 
         if matid in self.materialsDict:
             del self.materialsDict[matid]
+        return affected
 
     def delete_stage_by_id(self, stage_id):
         """Detach children, remove the stage and return its former dependents."""

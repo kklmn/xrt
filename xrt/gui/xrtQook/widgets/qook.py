@@ -269,11 +269,14 @@ class XrtQook(QookScanMixin, XrtQookElements):
             self.paintStatus(paintItem, initStatus)
 
         self.updateBeamlineModel((matId, {}))
-        if self.blViewer is None or not outDict:
+        if self.blViewer is None:
+            if '_object' not in outDict and outDict.keys() - {'name'}:
+                affected = dict(self.beamLine.iter_crystal_dependents(
+                    matId, include_mounted=True))
+                self.refreshMountDependents(affected.items())
             self.refreshFlowPanel()
-            return
-
-        self.blViewer.customGlWidget.update_beamline(
+        elif outDict:
+            self.blViewer.customGlWidget.update_beamline(
                 matId, outDict, sender='Qook')
 
     def updateBeamlineFEs(self, item=None, newElement=None):

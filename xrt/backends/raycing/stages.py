@@ -1239,6 +1239,24 @@ class RotationStage(Stage):
                 return
         self._crystal = value
 
+    def _drop_crystal(self):
+        """Clear a deleted crystal, keeping the current actuator angle."""
+        if self.positionUnit == 'eV':
+            self.positionUnit = 'rad'
+            if self.positionUnit == 'eV':
+                # Invalid calibration may leave only the last valid pose.
+                state = self.evaluate()
+                rotation = (state.globalPose.orientation._rotation.inv()
+                            * state.mountPose.orientation._rotation)
+                angle = np.dot(rotation.as_rotvec(), self._axes[self.axis])
+                self._position = self.direction * float(angle)
+                self._positionMin = self._positionMax = self._position
+                self._positionOffset = 0.
+                self._positionUnit = 'rad'
+                logger.warning('%s: travel held at %g rad after crystal removal',
+                               self.name, self._position)
+        self.crystal = None
+
     def _travel_value(self, value, field):
         value = super()._travel_value(value, field)
         if self.positionUnit == 'eV' and value is not None:

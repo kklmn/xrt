@@ -390,21 +390,15 @@ class MessageHandler:
                                 del self.bl.matnamesToUUIDs[matName]
                         self.bl.matnamesToUUIDs[str(matObj.name)] = objuuid
 
-            self.startEl = None
-            for oeid, oeLine in self.bl.oesDict.items():
-                oeObj = oeLine[0]
-                for prop in ["_material", "_material2"]:
-                    try:
-                        if self.bl._ref_contains(
-                                getattr(oeObj, prop, None),
-                                'material', objuuid):
-                            self.startEl = oeid
-                            break
-                    except AttributeError:
-                        pass
+            if not kwargs.keys() - {'name'}:
+                return
 
-            if self.autoUpdate and self.startEl is not None:
-                self.needUpdate = True
+            direct = dict(self._iter_material_oes(objuuid))
+            affected = dict(self.bl.iter_crystal_dependents(
+                objuuid, include_mounted=True))
+            self._restart_from_dependents({**direct, **affected}.items())
+            if affected and self.output_policy.get('epics_readbacks'):
+                return self._epics_readback_message(affected.items())
         elif object_type == 'fe':
             self.startEl = None
             feObj = self.bl.fesDict.get(objuuid)
@@ -464,22 +458,11 @@ class MessageHandler:
                 self.needUpdate = True
                 self.startEl = nextEl
         elif object_type == "mat":
-            self.startEl = None
-            for oeid, oeLine in self.bl.oesDict.items():
-                oeObj = oeLine[0]
-                for prop in ["_material", "_material2"]:
-                    try:
-                        if self.bl._ref_contains(
-                                getattr(oeObj, prop, None),
-                                'material', objuuid):
-                            self.startEl = oeid
-                            break
-                    except AttributeError:
-                        pass
-            self.bl.delete_mat_by_id(objuuid)
-
-            if self.autoUpdate and self.startEl is not None:
-                self.needUpdate = True
+            direct = dict(self._iter_material_oes(objuuid))
+            affected = self.bl.delete_mat_by_id(objuuid)
+            self._restart_from_dependents({**direct, **affected}.items())
+            if affected and self.output_policy.get('epics_readbacks'):
+                return self._epics_readback_message(affected.items())
         elif object_type == "fe":
             self.startEl = None
             for oeid, oeLine in self.bl.oesDict.items():
@@ -545,6 +528,17 @@ class MessageHandler:
     def handle_stop(self, message):
         print("Stopping processing loop.")
         self.stop = True
+
+    def _iter_material_oes(self, matid):
+        for oeid, (element, *_) in self.bl.oesDict.items():
+            for prop in ('_material', '_material2'):
+                try:
+                    if self.bl._ref_contains(
+                            getattr(element, prop, None), 'material', matid):
+                        yield oeid, element
+                        break
+                except AttributeError:
+                    pass
 
     def _restart_from_dependents(self, affected):
         affected = list(affected)
