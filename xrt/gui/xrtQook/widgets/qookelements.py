@@ -60,12 +60,15 @@ class XrtQookElements(XrtQookBase):
         elif 'figure' in obj:
             tree = self.feTree
             rootItem = self.rootFEItem
+        elif obj.startswith('xrt.backends.raycing.stages.'):
+            tree = self.stageTree
+            rootItem = self.rootStageItem
         else:
             tree = self.tree
             rootItem = self.rootBLItem
 
-        nameScope = ('global' if isRoot or tree in (self.matTree,
-                                                    self.feTree) else 'oe')
+        nameScope = ('global' if isRoot or tree in (
+            self.matTree, self.feTree, self.stageTree) else 'oe')
         if isinstance(copyFrom, dict):
             elementName = self.validObjectName(elementName, nameScope)
             copyFrom['properties']['name'] = elementName
@@ -130,7 +133,8 @@ class XrtQookElements(XrtQookBase):
             if arg == 'uuid':
                 elementItem.setData(argVal, qt.Qt.UserRole)
                 continue
-            if arg in hiddenParams:
+            if arg in hiddenParams or (
+                    tree is self.stageTree and arg in ('bl', 'pose')):
                 continue
             refKind = raycing.ref_kind_for_arg(arg)
             if refKind is not None:
@@ -152,6 +156,12 @@ class XrtQookElements(XrtQookBase):
             self.updateBeamline(elementItem, newElement=obj)
         elif tree is self.feTree:
             self.updateBeamlineFEs(elementItem, newElement=obj)
+        elif tree is self.stageTree:
+            if not self.updateBeamlineStages(
+                    propsDict['uuid'], self.treeToDict(elementItem)):
+                self.stagesModel.removeRow(elementItem.row())
+                return
+            self.paintStatus(elementClassItem, 0)
         else:
             self.updateBeamlineMaterials(elementItem, newElement=obj)
 
@@ -170,6 +180,12 @@ class XrtQookElements(XrtQookBase):
                 self.callWizard:
             self.newElementCreated.emit(propsDict['uuid'])
 
+    def refreshMountDependents(self, affected):
+        if affected:
+            self.beamLine.sort_flow()
+            for child_id, child in affected:
+                self.updateBeamlineModel((child_id, {'mount': child.mount}))
+
     def deleteElement(self, view, item):
         """
         call beamline.delete_element_by_id(item.uuid)
@@ -177,11 +193,26 @@ class XrtQookElements(XrtQookBase):
 
         """
         objuuid = item.data(qt.Qt.UserRole)
+        if view is self.stageTree:
+            if self.blViewer is None:
+                affected = self.beamLine.delete_stage_by_id(objuuid)
+                self.refreshMountDependents(affected)
+            else:
+                self.blViewer.customGlWidget.delete_object(objuuid)
+            self.stagesModel.removeRow(item.row())
+            self.refreshFlowPanel()
+            return
+
         if self.blViewer is not None:
             if view is self.tree:
                 self.blViewer.customGlWidget.deletionQueue.append(objuuid)
                 # only delete oe when it is safe
             self.blViewer.customGlWidget.delete_object(objuuid)
+        elif view is self.tree and objuuid is not None:
+            self.beamLine.delete_oe_by_id(objuuid)
+        elif view is self.matTree and objuuid is not None:
+            affected = self.beamLine.delete_mat_by_id(objuuid)
+            self.refreshMountDependents(affected.items())
 
         oldname = str(item.text())
 

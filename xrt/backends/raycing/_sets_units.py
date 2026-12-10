@@ -26,13 +26,15 @@ shapeArgSet = {'limPhysX', 'limPhysY', 'limPhysX2', 'limPhysY2',
 calculatedArgSet = {'R', 'r', 'Rm', 'Rs', 'focus', 'nCRL'}
 derivedArgSet = {'center', 'pitch', 'bragg'} | calculatedArgSet
 
-renderOnlyArgSet = {'renderStyle', 'renderSize', 'name'}
+renderOnlyArgSet = {'renderStyle', 'renderSize', 'renderColor',
+                    'renderOptions', 'name'}
 
 # String-valued arguments interpreted as filenames during code generation.
 filenameArgSet = {'fileName', 'efficiencyFile', 'saveName',
                   'persistentName', 'customField'}
 
 compoundArgs = {'center': ['x', 'y', 'z'],
+                'pivotPoint': ['x', 'y', 'z'],
                 'x': ['x', 'y', 'z'],
                 'z': ['x', 'y', 'z'],
                 'lim': ['lmin', 'lmax'],
@@ -233,7 +235,8 @@ argumentInputGroups = {
     ('float', 'None'): {
         'alarmLevel', 'compressX', 'compressZ', 'eSigmaX', 'eSigmaZ',
         'fixedOffset', 'limOptX', 'limOptX2', 'limOptY', 'limOptY2',
-        'limPhysX', 'limPhysX2', 'limPhysY', 'limPhysY2', 'p', 'q', 'R0',
+        'limPhysX', 'limPhysX2', 'limPhysY', 'limPhysY2', 'p',
+        'positionMin', 'positionMax', 'q', 'R0',
         'RmBragg', 'rho', 'RsBragg', 't', 'thinnestZone',
         'totalFlux', 'zmax',
         'factor', 'a', 'V', 'fixedEnergy'},
@@ -241,6 +244,7 @@ argumentInputGroups = {
     ('float', 'inf'): {'substThickness'},
     ('integer', 'half', 'all'): {'processes', 'threads'},
     ('float', 'auto'): {'center'},
+    'sequence:float': {'pivotPoint'},
     ('sequence:float', 'auto'): {'x', 'z'},
     ('float', 'sequence:float'): {'dx', 'dy', 'dz', 'focus', 'nCRL', 'rms',
                                   'w0'},
@@ -266,11 +270,11 @@ argumentInputGroups = {
         'distE', 'distx', 'distxprime', 'disty', 'distz', 'distzprime',
         'figureError', 'fluxKind', 'fluxUnit', 'generator', 'geom', 'kind',
         'material', 'material2', 'polarization', 'precisionOpenCL',
-        'propagationMode', 'renderStyle', 'rmsKind', 'shape', 'substrate',
-        'surfaceHintX', 'surfaceHintY', 'tLayer', 'table', 'wave', 'waveFar',
-        'E from Source', 'θ from OE'},
+        'propagationMode', 'renderColor', 'renderStyle', 'rmsKind', 'shape',
+        'substrate', 'surfaceHintX', 'surfaceHintY', 'tLayer', 'table', 'wave',
+        'waveFar', 'E from Source', 'θ from OE'},
     ('string', 'editableCombo'): {'label', 'targetOpenCL', 'unit'},
-    ('integer', 'combo'): {'ePos', 'xPos', 'yPos'},
+    ('integer', 'combo'): {'direction', 'ePos', 'xPos', 'yPos'},
     'string': {
         'afterScript', 'crossSection', 'extraRotationSequence',
         'name', 'orientation', 'rotationSequence', 'title',
@@ -289,7 +293,8 @@ argumentInputGroups = {
     ('sequence', 'auto', 'None'): {'pAxis', 'parabolaAxis'},
     ('string', 'sequence:string'): {'elements'},
     ('string', 'sequence', 'None'): {'refractiveIndex'},
-    'dict': {'afterScriptKWargs', 'blades', 'generatorKWargs', 'renderSize'},
+    'dict': {'afterScriptKWargs', 'blades', 'generatorKWargs',
+             'renderSize', 'renderOptions'},
     ('sequence', 'inf', 'None'): {'f1', 'f2'},
     'integer': {
         'eN', 'gIntervals', 'N', 'nPairs', 'nRK', 'nSpokes', 'nx', 'nz',
@@ -305,8 +310,8 @@ argumentInputGroups = {
         'Ky', 'L0', 'materialsIndex', 'n', 'period', 'phaseShift', 'phi0',
         'contourFactor', 'offset', 'phiOffset', 'px', 'pz',
         'r0', 'raycingParam', 'rx', 'rz',
-        'nu', 'power', 'rotations', 'scaleVec', 'shadeFraction', 'sigmaX',
-        'sigmaY', 'substRoughness',
+        'nu', 'position', 'positionOffset', 'power', 'rotations', 'scaleVec',
+        'shadeFraction', 'sigmaX', 'sigmaY', 'substRoughness',
         'tK', 'tThickness', 'tThicknessLow', 'thetaOffset', 'vortex',
         'vorticity', 'workingDistance',
         'xWaveLength', 'yWaveLength', 'tVec', 'outline', 'beta',

@@ -63,9 +63,11 @@ import numpy as np
 import inspect
 from matplotlib.path import Path as mplPath
 import copy
+import logging
 from .. import raycing
 from . import sources as rs
 from .physconsts import CHBAR
+from .stages import Pose, set_mount, set_mount_offset
 # from itertools import product
 
 __author__ = "Konstantin Klementiev, Roman Chernikov"
@@ -85,6 +87,10 @@ _DEFAULT_RENDER_SIZE = {
     'apertureDefaultSpan': None,
     'apertureThickness': None,
 }
+_RENDER_OPTION_DEFAULTS = dict(style=None, color=None, thickness=None,
+                               slitThicknessFraction=None,
+                               apertureBladeWidth=None,
+                               apertureDefaultSpan=None)
 _RENDER_SIZE_EDITOR_HINT = {
     'editor': 'dict',
     'title': 'Aperture rendering size',
@@ -96,17 +102,36 @@ _RENDER_SIZE_EDITOR_HINT = {
     },
 }
 
-allArguments = ('bl', 'name', 'center', 'blades', 'vertices', 'x', 'z',
+
+def _normalize_outer_limits(value):
+    limits = {} if value is None else dict(value)
+    for axis, low, high in (('x', 'left', 'right'), ('z', 'bottom', 'top')):
+        if axis in limits:
+            lower, upper = limits[axis]
+            limits.setdefault(low, lower)
+            limits.setdefault(high, upper)
+    edges = {edge: float(limits[edge]) for edge in _BLADE_ORDER
+             if limits.get(edge) is not None}
+    if any(np.isnan(value) for value in edges.values()):
+        raise ValueError('Aperture outer limits must not be NaN.')
+    for low, high in (('left', 'right'), ('bottom', 'top')):
+        if low in edges and high in edges and edges[low] > edges[high]:
+            raise ValueError(f'Aperture outer limits require {low} <= {high}.')
+    return edges or None
+
+
+allArguments = ('bl', 'name', 'center', 'blades', 'vertices',
+                'outerLimits', 'x', 'z',
                 'alarmLevel', 'r', 'shadeFraction',
                 'dx', 'dz', 'px', 'pz', 'nx', 'nz',
                 'nSpokes', 'rx', 'rz', 'phi0', 'vortex', 'vortexNradial',
-                'renderStyle', 'renderSize',
+                'renderStyle', 'renderSize', 'renderColor', 'renderOptions',
                 'apertures', 'centerZs', 'dXs', 'dZs',
-                'zActuator')
+                'zActuator', 'mount', 'mountOffset')
 
 
-class RectangularAperture(object):
-    """Aperture as a combination of straight edges."""
+class _ApertureBase:
+    _renderOptionDefaults = _RENDER_OPTION_DEFAULTS
 
     @staticmethod
     def get_argument_editor_hint(argName):
@@ -114,12 +139,38 @@ class RectangularAperture(object):
             return _RENDER_SIZE_EDITOR_HINT
         return None
 
+    @property
+    def outerLimits(self):
+        return self._outerLimits
+
+    @outerLimits.setter
+    def outerLimits(self, value):
+        try:
+            self._outerLimits = _normalize_outer_limits(value)
+        except (ArithmeticError, TypeError, ValueError) as error:
+            if not hasattr(self, '_outerLimits'):
+                raise
+            logging.getLogger(__name__).warning(
+                '%s: invalid outerLimits: %s', self.name, error)
+
+    def _inside_outer_limits(self, x, z):
+        limits = self.outerLimits
+        return ((x >= limits.get('left', -np.inf)) &
+                (x <= limits.get('right', np.inf)) &
+                (z >= limits.get('bottom', -np.inf)) &
+                (z <= limits.get('top', np.inf)))
+
+
+class RectangularAperture(_ApertureBase):
+    """Aperture as a combination of straight edges."""
+
     def __init__(self, bl=None, name='', center=[0, 0, 0],
                  kind=None, opening=None, x='auto', z='auto',
                  alarmLevel=None, renderStyle='mask',
                  blades=_DEFAULT_RECTANGULAR_BLADES,
                  renderSize=_DEFAULT_RENDER_SIZE,
-                 **kwargs):
+                 mount=None, mountOffset=None, renderColor='auto',
+                 outerLimits=None, renderOptions=None, **kwargs):
         """
         *bl*: instance of :class:`~xrt.backends.raycing.BeamLine`
             Container for beamline elements. Optical elements are added to its
@@ -131,10 +182,25 @@ class RectangularAperture(object):
         *center*: 3-sequence of floats
             3D point in global system.
 
+        *mount*: :class:`~xrt.backends.raycing.stages.MountingFrame`, str or None
+            Frame or stage carrying the whole aperture. While mounted,
+            the center and axes are readouts of the composed world pose.
+
+        *mountOffset*: :class:`~xrt.backends.raycing.stages.Pose` or None
+            Aperture origin and orientation in the parent attachment frame.
+            Defaults to identity on attachment. Blade coordinates stay local
+            to the aperture.
+
         *blades*: dict or None
             Mapping of blade names to their positions relative to the aperture
             center. Supported keys are 'left', 'right', 'bottom' and 'top'.
             Missing keys mean that the corresponding blade is absent.
+
+        *outerLimits*: dict or None
+            Rectangular outer bounds in local millimetres from *center*, with
+            the same keys as *blades*. Omitted or None edges are unbounded.
+            Rays outside the bounds bypass the aperture. Beamstops invert the
+            complete aperture mask. Legacy ``x`` and ``z`` pairs are accepted.
 
         *kind* and *opening*: sequence
             Compatibility API for existing scripts. *kind* defines any
@@ -153,6 +219,12 @@ class RectangularAperture(object):
             relative to the number of incident rays. If exceeded, an alarm
             output is printed in the console.
 
+        *renderOptions*: dict or None
+            Glow settings for 'color', 'style', 'thickness' (mm) and the
+            frame and blade dimensions from *renderSize*. The default color
+            is copper. *renderStyle* and *renderSize* supply defaults for
+            omitted style and size options.
+
         *renderStyle*: str
             Controls rendering style in xrtGlow. Can be either single-piece
             'mask' or a set of individual 'blades'.
@@ -160,7 +232,6 @@ class RectangularAperture(object):
         *renderSize*: dict
             Per-aperture xrtGlow size overrides. Missing keys and values set
             to None use the corresponding global scene setting.
-
 
         """
         self.bl = bl
@@ -184,10 +255,11 @@ class RectangularAperture(object):
                 bl.oesDict[self.uuid] = [self, 1]
                 bl.oenamesToUUIDs[self.name] = self.uuid
 
+        self._mount = None
         self.center = center
-#        if any([xc == 'auto' for xc in self.center]):
-#            self._center = copy.copy(self.center)
         self.set_orientation(x, z)
+        set_mount_offset(self, mountOffset, strict=True)
+        set_mount(self, mount, strict=True)
 
         self.limOptX = kwargs.get('limOptX', [-500, 500])
         self.limOptY = kwargs.get('limOptY', [-500, 500])
@@ -198,6 +270,9 @@ class RectangularAperture(object):
         self.renderStyle = renderStyle
         self.renderSize = dict(
             _DEFAULT_RENDER_SIZE if renderSize is None else renderSize)
+        self.renderColor = renderColor
+        self.renderOptions = dict(renderOptions or {})
+        self.outerLimits = outerLimits
 
         self._blades = {}
         self._kind = []
@@ -228,10 +303,12 @@ class RectangularAperture(object):
 
     @property
     def x(self):
-        return self._x
+        return self.xyz[0] if self.mount is not None else self._x
 
     @x.setter
     def x(self, x):
+        if self.mount is not None:
+            return
         self._xInit = copy.copy(x)
         self._x = copy.copy(x)
         self._set_orientation()
@@ -299,15 +376,73 @@ class RectangularAperture(object):
 
     @property
     def z(self):
-        return self._z
+        return self.xyz[2] if self.mount is not None else self._z
 
     @z.setter
     def z(self, z):
+        if self.mount is not None:
+            return
         self._zInit = copy.copy(z)
         self._z = copy.copy(z)
         self._set_orientation()
 
-    center = raycing.center_property()
+    _unmounted_center = raycing.center_property()
+
+    @property
+    def center(self):
+        if self.mount is not None:
+            return tuple(self.globalPose.center)
+        return self._unmounted_center
+
+    @center.setter
+    def center(self, value):
+        if self.mount is None:
+            self._unmounted_center = value
+
+    @property
+    def mount(self):
+        """Stage carrying this aperture, or None for independent placement."""
+        return getattr(self, '_mount', None)
+
+    @mount.setter
+    def mount(self, value):
+        set_mount(self, value)
+
+    @property
+    def mountOffset(self):
+        """Fixed aperture pose relative to the stage's moving attachment."""
+        return getattr(self, '_mountOffset', None)
+
+    @mountOffset.setter
+    def mountOffset(self, value):
+        set_mount_offset(self, value)
+
+    @property
+    def globalPose(self):
+        """World pose of the aperture origin and its local axes."""
+        if self.mount is not None:
+            return self.mount.mountPose @ self.mountOffset
+        return Pose.from_xz(self.center, x=self.x, z=self.z)
+
+    @property
+    def y(self):
+        return self.xyz[1] if self.mount is not None else self._y
+
+    @y.setter
+    def y(self, value):
+        if self.mount is None:
+            self._y = value
+
+    @property
+    def xyz(self):
+        if self.mount is not None:
+            return self.globalPose.orientation.matrix.T.tolist()
+        return self._xyz
+
+    @xyz.setter
+    def xyz(self, value):
+        if self.mount is None:
+            self._xyz = value
 
     def _set_orientation(self):
         """Determines the local x, y and z as vectors in the global system."""
@@ -320,6 +455,8 @@ class RectangularAperture(object):
 
     def set_orientation(self, x=None, z=None):
         """Set both input axes before resolving the aperture orientation."""
+        if self.mount is not None:
+            return
         self._xInit = copy.copy(x)
         self._zInit = copy.copy(z)
         self._x = copy.copy(x)
@@ -377,6 +514,28 @@ class RectangularAperture(object):
                 div*sourceToAperture + sgn*raycing.accuracyInPosition)
         self.blades = dict(zip(self.blades.keys(), opening))
 
+    def _ray_frame(self):
+        if self.mount is not None:
+            pose = self.globalPose
+            return pose.center, pose.orientation.matrix.T.tolist()
+        axes = self.xyz
+        return self.center, self.bl if axes == 'auto' else axes
+
+    @staticmethod
+    def _apply_mounted_frame(beam, center, axes, part):
+        rotation = np.asarray(axes).T
+        points = np.array([beam.x[part], beam.y[part], beam.z[part]])
+        directions = np.array([beam.a[part], beam.b[part], beam.c[part]])
+        beam.x[part], beam.y[part], beam.z[part] = (
+            rotation @ points + np.asarray(center)[:, None])
+        beam.a[part], beam.b[part], beam.c[part] = rotation @ directions
+
+    def _restore_global_frame(self, beam, center, axes, part):
+        if self.mount is not None:
+            self._apply_mounted_frame(beam, center, axes, part)
+        else:
+            raycing.virgin_local_to_global(self.bl, beam, center, part)
+
     @raycing.append_to_flow_decorator
     def propagate(self, beam=None, needNewGlobal=False):
         """Assigns the "lost" value to *beam.state* array for the rays
@@ -406,8 +565,8 @@ class RectangularAperture(object):
         good = beam.state > 0
 # beam in local coordinates
         lo = rs.Beam(copyFrom=beam)
-        bl = self.bl if self.xyz == 'auto' else self.xyz
-        raycing.global_to_virgin_local(bl, beam, lo, self.center, good)
+        center, axes = self._ray_frame()
+        raycing.global_to_virgin_local(axes, beam, lo, center, good)
         path = -lo.y[good] / lo.b[good]
         lo.x[good] += lo.a[good] * path
         lo.z[good] += lo.c[good] * path
@@ -423,11 +582,15 @@ class RectangularAperture(object):
                 badIndices[good] = badIndices[good] | (lo.z[good] < d)
             elif akind.startswith('t'):
                 badIndices[good] = badIndices[good] | (lo.z[good] > d)
+        if self.outerLimits is not None:
+            insideOuter = self._inside_outer_limits(lo.x[good], lo.z[good])
+            badIndices[good] &= insideOuter
+            if not self.isBeamStop:
+                lo.state[good] = np.where(insideOuter, lo.state[good], 3)
         if self.isBeamStop:
             badIndices[good] = np.invert(badIndices[good])
         beam.state[badIndices] = self.lostNum
-
-        lo.state[:] = beam.state
+        lo.state[badIndices] = self.lostNum
         lo.y[good] = 0.
 
         if hasattr(lo, 'Es'):
@@ -436,6 +599,8 @@ class RectangularAperture(object):
             lo.Ep[good] *= propPhase
 
         goodN = lo.state > 0
+        if self.outerLimits is not None and not self.isBeamStop:
+            goodN[good] &= insideOuter
         try:
             self.spotLimits = [min(self.spotLimits[0], lo.x[goodN].min()),
                                max(self.spotLimits[1], lo.x[goodN].max()),
@@ -452,7 +617,9 @@ class RectangularAperture(object):
 
         if needNewGlobal:
             glo = rs.Beam(copyFrom=lo)
-            raycing.virgin_local_to_global(self.bl, glo, self.center, good)
+            if self.outerLimits is not None:
+                glo.state[:] = beam.state
+            self._restore_global_frame(glo, center, axes, good)
             raycing.append_to_flow(self.propagate, [glo, lo],
                                    inspect.currentframe())
 
@@ -477,8 +644,8 @@ class RectangularAperture(object):
 #        good = beam.state > 0
 # beam in local coordinates
         lo = rs.Beam(copyFrom=beam)
-        bl = self.bl if self.xyz == 'auto' else self.xyz
-        raycing.global_to_virgin_local(bl, beam, lo, self.center, good)
+        center, axes = self._ray_frame()
+        raycing.global_to_virgin_local(axes, beam, lo, center, good)
         lo.y[good] /= lo.b[good]
         if ('left' in self.blades) or ('right' in self.blades):
             lo.x[good] -= lo.a[good] * lo.y[good]
@@ -501,6 +668,11 @@ class RectangularAperture(object):
         self.set_optical_limits()
 
     def local_to_global(self, glo, returnBeam=False, **kwargs):
+        if self.mount is not None:
+            center, axes = self._ray_frame()
+            self._apply_mounted_frame(glo, center, axes, slice(None))
+            return rs.Beam(copyFrom=glo) if returnBeam else None
+
         x, y, z = glo.x, glo.y, glo.z
         xglo = self.center[0] + x*self.x[0] + y*self.y[0] + z*self.z[0]
         yglo = self.center[1] + x*self.x[1] + y*self.y[1] + z*self.z[1]
@@ -601,8 +773,8 @@ class RectangularAperture(object):
 class RectangularBeamStop(RectangularAperture):
     """Convenience class for RectangularAperture in beam-stop mode.
 
-    In beam-stop mode the nominal aperture opening is the stopped (solid)
-    region, while rays outside it pass through.
+    In beam-stop mode the aperture mask is inverted. With finite
+    *outerLimits*, rays beyond those bounds are also stopped.
     """
 
     def __init__(self, *args, **kwargs):
@@ -617,8 +789,16 @@ class SetOfRectangularAperturesOnZActuator(RectangularAperture):
                  centerZs=[0,], dXs=[0,], dZs=[0,],
                  x='auto', z='auto', alarmLevel=None, blades=None,
                  zActuator=None, renderStyle='mask',
-                 renderSize=_DEFAULT_RENDER_SIZE, **kwargs):
+                 renderSize=_DEFAULT_RENDER_SIZE, renderColor='auto',
+                 outerLimits=None, renderOptions=None, mount=None,
+                 mountOffset=None, **kwargs):
         """
+        *outerLimits*: dict or None
+            Local rectangular bounds as in :class:`RectangularAperture`.
+
+        *renderOptions*: dict or None
+            Glow surface options as in :class:`RectangularAperture`.
+
         *apertures*: sequence of str
             Names of apertures. The last one must be one of 'bottom-edge' or
             'top-edge'.
@@ -661,10 +841,11 @@ class SetOfRectangularAperturesOnZActuator(RectangularAperture):
             if self.bl.flowSource != 'Qook0':
                 bl.oesDict[self.uuid] = [self, 1]
 
+        self._mount = None
         self.center = center
-#        if any([xc == 'auto' for xc in self.center]):
-#            self._center = copy.copy(self.center)
         self.set_orientation(x, z)
+        set_mount_offset(self, mountOffset, strict=True)
+        set_mount(self, mount, strict=True)
 
         self.zActuator = center[2] if zActuator is None else zActuator
         self.z0 = center[2]
@@ -689,6 +870,9 @@ class SetOfRectangularAperturesOnZActuator(RectangularAperture):
         self.renderStyle = renderStyle
         self.renderSize = dict(
             _DEFAULT_RENDER_SIZE if renderSize is None else renderSize)
+        self.renderColor = renderColor
+        self.renderOptions = dict(renderOptions or {})
+        self.outerLimits = outerLimits
         self.isBeamStop = False
         self._blades = {}
         self._kind = []
@@ -734,22 +918,30 @@ class SetOfRectangularAperturesOnZActuator(RectangularAperture):
         self.limOptY[1].append(200)
 
 
-class RoundAperture(object):
+class RoundAperture(_ApertureBase):
     """Round aperture meant to represent a pipe or a flange."""
-
-    @staticmethod
-    def get_argument_editor_hint(argName):
-        if argName == 'renderSize':
-            return _RENDER_SIZE_EDITOR_HINT
-        return None
 
     def __init__(self, bl=None, name='',
                  center=[0, 0, 0], r=1, x='auto', z='auto', alarmLevel=None,
-                 renderSize=_DEFAULT_RENDER_SIZE,
-                 **kwargs):
+                 renderSize=_DEFAULT_RENDER_SIZE, renderColor='auto',
+                 outerLimits=None, renderOptions=None, mount=None,
+                 mountOffset=None, **kwargs):
         """ A round aperture aperture.
 
-        *r* is the radius.
+        *r* is the radius of the opening.
+
+        *mount*: :class:`~xrt.backends.raycing.stages.MountingFrame`, str or None
+            Frame or stage carrying the aperture.
+
+        *mountOffset*: :class:`~xrt.backends.raycing.stages.Pose`, dict or None
+            Center and orientation of the aperture relative to the parent's
+            attachment.
+
+        *outerLimits*: dict or None
+            Local rectangular bounds as in :class:`RectangularAperture`.
+
+        *renderOptions*: dict or None
+            Glow surface options as in :class:`RectangularAperture`.
 
         *x, z*: 3-tuples or 'auto'.
             Normalized 3D vectors in the global system which determine the
@@ -781,15 +973,19 @@ class RoundAperture(object):
                 bl.oesDict[self.uuid] = [self, 1]
                 bl.oenamesToUUIDs[self.name] = self.uuid
 
+        self._mount = None
         self.center = center
-#        if any([xc == 'auto' for xc in self.center]):
-#            self._center = copy.copy(self.center)
         self.set_orientation(x, z)
+        set_mount_offset(self, mountOffset, strict=True)
+        set_mount(self, mount, strict=True)
 
         self.r = r
         self.alarmLevel = alarmLevel
         self.renderSize = dict(
             _DEFAULT_RENDER_SIZE if renderSize is None else renderSize)
+        self.renderColor = renderColor
+        self.renderOptions = dict(renderOptions or {})
+        self.outerLimits = outerLimits
 # For plotting footprint images with the envelope aperture:
         self.surface = name,
         self.limOptX = [-r, r]
@@ -802,10 +998,12 @@ class RoundAperture(object):
 
     @property
     def x(self):
-        return self._x
+        return self.xyz[0] if self.mount is not None else self._x
 
     @x.setter
     def x(self, x):
+        if self.mount is not None:
+            return
         self._xInit = copy.copy(x)
         self._x = copy.copy(x)
         self._set_orientation()
@@ -813,16 +1011,74 @@ class RoundAperture(object):
 
     @property
     def z(self):
-        return self._z
+        return self.xyz[2] if self.mount is not None else self._z
 
     @z.setter
     def z(self, z):
+        if self.mount is not None:
+            return
         self._zInit = copy.copy(z)
         self._z = copy.copy(z)
         self._set_orientation()
 #        self.update_orientation_quaternion()
 
-    center = raycing.center_property()
+    _unmounted_center = raycing.center_property()
+
+    @property
+    def center(self):
+        if self.mount is not None:
+            return tuple(self.globalPose.center)
+        return self._unmounted_center
+
+    @center.setter
+    def center(self, value):
+        if self.mount is None:
+            self._unmounted_center = value
+
+    @property
+    def mount(self):
+        """Stage carrying this aperture, or None for independent placement."""
+        return getattr(self, '_mount', None)
+
+    @mount.setter
+    def mount(self, value):
+        set_mount(self, value)
+
+    @property
+    def mountOffset(self):
+        """Fixed aperture pose relative to the stage's moving attachment."""
+        return getattr(self, '_mountOffset', None)
+
+    @mountOffset.setter
+    def mountOffset(self, value):
+        set_mount_offset(self, value)
+
+    @property
+    def globalPose(self):
+        """World pose of the aperture origin and its local axes."""
+        if self.mount is not None:
+            return self.mount.mountPose @ self.mountOffset
+        return Pose.from_xz(self.center, x=self.x, z=self.z)
+
+    @property
+    def y(self):
+        return self.xyz[1] if self.mount is not None else self._y
+
+    @y.setter
+    def y(self, value):
+        if self.mount is None:
+            self._y = value
+
+    @property
+    def xyz(self):
+        if self.mount is not None:
+            return self.globalPose.orientation.matrix.T.tolist()
+        return self._xyz
+
+    @xyz.setter
+    def xyz(self, value):
+        if self.mount is None:
+            self._xyz = value
 
     def _set_orientation(self):
         """Determines the local x, y and z as vectors in the global system."""
@@ -835,6 +1091,8 @@ class RoundAperture(object):
 
     def set_orientation(self, x=None, z=None):
         """Set both input axes before resolving the aperture orientation."""
+        if self.mount is not None:
+            return
         self._xInit = copy.copy(x)
         self._zInit = copy.copy(z)
         self._x = copy.copy(x)
@@ -845,6 +1103,28 @@ class RoundAperture(object):
         """Gets the full divergence given the aperture radius."""
         ss = [a - b for a, b in zip(self.center - source.center)]
         return self.r * 2 * (np.dot(ss, ss) ** -0.5)
+
+    def _ray_frame(self):
+        if self.mount is not None:
+            pose = self.globalPose
+            return pose.center, pose.orientation.matrix.T.tolist()
+        axes = self.xyz
+        return self.center, self.bl if axes == 'auto' else axes
+
+    @staticmethod
+    def _apply_mounted_frame(beam, center, axes, part):
+        rotation = np.asarray(axes).T
+        points = np.array([beam.x[part], beam.y[part], beam.z[part]])
+        directions = np.array([beam.a[part], beam.b[part], beam.c[part]])
+        beam.x[part], beam.y[part], beam.z[part] = (
+            rotation @ points + np.asarray(center)[:, None])
+        beam.a[part], beam.b[part], beam.c[part] = rotation @ directions
+
+    def _restore_global_frame(self, beam, center, axes, part):
+        if self.mount is not None:
+            self._apply_mounted_frame(beam, center, axes, part)
+        else:
+            raycing.virgin_local_to_global(self.bl, beam, center, part)
 
     @raycing.append_to_flow_decorator
     def propagate(self, beam=None, needNewGlobal=False):
@@ -868,8 +1148,8 @@ class RoundAperture(object):
         good = beam.state > 0
 # beam in local coordinates
         lo = rs.Beam(copyFrom=beam)
-        bl = self.bl if self.xyz == 'auto' else self.xyz
-        raycing.global_to_virgin_local(bl, beam, lo, self.center, good)
+        center, axes = self._ray_frame()
+        raycing.global_to_virgin_local(axes, beam, lo, center, good)
         path = -lo.y[good] / lo.b[good]
         lo.x[good] += lo.a[good] * path
         lo.z[good] += lo.c[good] * path
@@ -878,10 +1158,15 @@ class RoundAperture(object):
 
         badIndices = np.zeros(len(beam.x), dtype=bool)
         badIndices[good] = lo.r > self.r
+        if self.outerLimits is not None:
+            insideOuter = self._inside_outer_limits(lo.x[good], lo.z[good])
+            badIndices[good] &= insideOuter
+            if not self.isBeamStop:
+                lo.state[good] = np.where(insideOuter, lo.state[good], 3)
         if self.isBeamStop:
             badIndices[good] = np.invert(badIndices[good])
         beam.state[badIndices] = self.lostNum
-        lo.state[good] = beam.state[good]
+        lo.state[badIndices] = self.lostNum
         lo.y[good] = 0.
 
         if hasattr(lo, 'Es'):
@@ -894,7 +1179,9 @@ class RoundAperture(object):
 
         if needNewGlobal:
             glo = rs.Beam(copyFrom=lo)
-            raycing.virgin_local_to_global(self.bl, glo, self.center, good)
+            if self.outerLimits is not None:
+                glo.state[:] = beam.state
+            self._restore_global_frame(glo, center, axes, good)
 
             return glo, lo
         else:
@@ -906,6 +1193,11 @@ class RoundAperture(object):
     propagate.hiddenParams = {'needNewGlobal'}
 
     def local_to_global(self, glo, returnBeam=False, **kwargs):
+        if self.mount is not None:
+            center, axes = self._ray_frame()
+            self._apply_mounted_frame(glo, center, axes, slice(None))
+            return rs.Beam(copyFrom=glo) if returnBeam else None
+
         x, y, z = glo.x, glo.y, glo.z
         xglo = self.center[0] + x*self.x[0] + y*self.y[0] + z*self.z[0]
         yglo = self.center[1] + x*self.x[1] + y*self.y[1] + z*self.z[1]
@@ -992,8 +1284,8 @@ class RoundAperture(object):
 class RoundBeamStop(RoundAperture):
     """Round beamstop. Descends from RoundAperture and has the same parameters.
 
-    In beam-stop mode the nominal aperture opening is the stopped (solid)
-    region, while rays outside it pass through.
+    In beam-stop mode the aperture mask is inverted. With finite
+    *outerLimits*, rays beyond those bounds are also stopped.
     """
 
     def __init__(self, *args, **kwargs):
@@ -1044,8 +1336,8 @@ class DoubleSlit(RectangularAperture):
         good = beam.state > 0
 # beam in local coordinates
         lo = rs.Beam(copyFrom=beam)
-        bl = self.bl if self.xyz == 'auto' else self.xyz
-        raycing.global_to_virgin_local(bl, beam, lo, self.center, good)
+        center, axes = self._ray_frame()
+        raycing.global_to_virgin_local(axes, beam, lo, center, good)
         path = -lo.y[good] / lo.b[good]
         lo.x[good] += lo.a[good] * path
         lo.z[good] += lo.c[good] * path
@@ -1067,11 +1359,15 @@ class DoubleSlit(RectangularAperture):
         st = dsb + (dst - dsb) * shadeMax
         badIndices[good] = \
             badIndices[good] | ((lo.z[good] > sb) & (lo.z[good] < st))
+        if self.outerLimits is not None:
+            insideOuter = self._inside_outer_limits(lo.x[good], lo.z[good])
+            badIndices[good] &= insideOuter
+            if not self.isBeamStop:
+                lo.state[good] = np.where(insideOuter, lo.state[good], 3)
         if self.isBeamStop:
             badIndices[good] = np.invert(badIndices[good])
         beam.state[badIndices] = self.lostNum
-
-        lo.state[good] = beam.state[good]
+        lo.state[badIndices] = self.lostNum
         lo.y[good] = 0.
 
         if hasattr(lo, 'Es'):
@@ -1087,7 +1383,9 @@ class DoubleSlit(RectangularAperture):
 
         if needNewGlobal:
             glo = rs.Beam(copyFrom=lo)
-            raycing.virgin_local_to_global(self.bl, glo, self.center, good)
+            if self.outerLimits is not None:
+                glo.state[:] = beam.state
+            self._restore_global_frame(glo, center, axes, good)
             glo.path[good] += beam.path[good]
 
 #            self.bl.beamsDictU[self.uuid] = {'beamGlobal': glo,
@@ -1108,8 +1406,8 @@ class DoubleSlit(RectangularAperture):
 class DoubleBeamStop(DoubleSlit):
     """Convenience class for DoubleSlit in beam-stop mode.
 
-    In beam-stop mode the nominal slit openings are the stopped (solid)
-    regions, while rays outside them pass through.
+    In beam-stop mode the slit mask is inverted. With finite
+    *outerLimits*, rays beyond those bounds are also stopped.
     """
 
     def __init__(self, *args, **kwargs):
@@ -1117,20 +1415,15 @@ class DoubleBeamStop(DoubleSlit):
         self.isBeamStop = True
 
 
-class PolygonalAperture(object):
+class PolygonalAperture(_ApertureBase):
     """Aperture or obstacle defined as a set of polygon vertices."""
-
-    @staticmethod
-    def get_argument_editor_hint(argName):
-        if argName == 'renderSize':
-            return _RENDER_SIZE_EDITOR_HINT
-        return None
 
     def __init__(self, bl=None, name='', center=[0, 0, 0],
                  opening=None, x='auto', z='auto', alarmLevel=None,
                  vertices=_DEFAULT_POLYGON_VERTICES,
-                 renderSize=_DEFAULT_RENDER_SIZE,
-                 **kwargs):
+                 renderSize=_DEFAULT_RENDER_SIZE, renderColor='auto',
+                 outerLimits=None, renderOptions=None, mount=None,
+                 mountOffset=None, **kwargs):
         """
         *bl*: instance of :class:`~xrt.backends.raycing.BeamLine`
             Container for beamline elements. Optical elements are added to its
@@ -1147,6 +1440,19 @@ class PolygonalAperture(object):
 
         *vertices*: sequence
             Coordinates [(x0, y0), ...(xN, yN)] of the polygon vertices.
+
+        *mount*: :class:`~xrt.backends.raycing.stages.MountingFrame`, str or None
+            Frame or stage carrying the aperture.
+
+        *mountOffset*: :class:`~xrt.backends.raycing.stages.Pose`, dict or None
+            Center and orientation of the aperture relative to the parent's
+            attachment.
+
+        *outerLimits*: dict or None
+            Local rectangular bounds as in :class:`RectangularAperture`.
+
+        *renderOptions*: dict or None
+            Glow surface options as in :class:`RectangularAperture`.
 
         *x, z*: 3-tuples or 'auto'.
             Normalized 3D vectors in the global system which determine the
@@ -1183,16 +1489,20 @@ class PolygonalAperture(object):
                 bl.oesDict[self.uuid] = [self, 1]
                 bl.oenamesToUUIDs[self.name] = self.uuid
 
+        self._mount = None
         self.center = center
-#        if any([xc == 'auto' for xc in self.center]):
-#            self._center = self.center
         self.set_orientation(x, z)
+        set_mount_offset(self, mountOffset, strict=True)
+        set_mount(self, mount, strict=True)
 
         self._vertices = None
         self.vertices = opening if opening is not None else vertices
         self.alarmLevel = alarmLevel
         self.renderSize = dict(
             _DEFAULT_RENDER_SIZE if renderSize is None else renderSize)
+        self.renderColor = renderColor
+        self.renderOptions = dict(renderOptions or {})
+        self.outerLimits = outerLimits
         self.isBeamStop = False
 # For plotting footprint images with the envelope aperture:
         self.surface = name,
@@ -1207,10 +1517,12 @@ class PolygonalAperture(object):
 
     @property
     def x(self):
-        return self._x
+        return self.xyz[0] if self.mount is not None else self._x
 
     @x.setter
     def x(self, x):
+        if self.mount is not None:
+            return
         self._xInit = copy.copy(x)
         self._x = copy.copy(x)
         self._set_orientation()
@@ -1218,10 +1530,12 @@ class PolygonalAperture(object):
 
     @property
     def z(self):
-        return self._z
+        return self.xyz[2] if self.mount is not None else self._z
 
     @z.setter
     def z(self, z):
+        if self.mount is not None:
+            return
         self._zInit = copy.copy(z)
         self._z = copy.copy(z)
         self._set_orientation()
@@ -1247,7 +1561,63 @@ class PolygonalAperture(object):
     def opening(self, opening):
         self.vertices = opening
 
-    center = raycing.center_property()
+    _unmounted_center = raycing.center_property()
+
+    @property
+    def center(self):
+        if self.mount is not None:
+            return tuple(self.globalPose.center)
+        return self._unmounted_center
+
+    @center.setter
+    def center(self, value):
+        if self.mount is None:
+            self._unmounted_center = value
+
+    @property
+    def mount(self):
+        """Stage carrying this aperture, or None for independent placement."""
+        return getattr(self, '_mount', None)
+
+    @mount.setter
+    def mount(self, value):
+        set_mount(self, value)
+
+    @property
+    def mountOffset(self):
+        """Fixed aperture pose relative to the stage's moving attachment."""
+        return getattr(self, '_mountOffset', None)
+
+    @mountOffset.setter
+    def mountOffset(self, value):
+        set_mount_offset(self, value)
+
+    @property
+    def globalPose(self):
+        """World pose of the aperture origin and its local axes."""
+        if self.mount is not None:
+            return self.mount.mountPose @ self.mountOffset
+        return Pose.from_xz(self.center, x=self.x, z=self.z)
+
+    @property
+    def y(self):
+        return self.xyz[1] if self.mount is not None else self._y
+
+    @y.setter
+    def y(self, value):
+        if self.mount is None:
+            self._y = value
+
+    @property
+    def xyz(self):
+        if self.mount is not None:
+            return self.globalPose.orientation.matrix.T.tolist()
+        return self._xyz
+
+    @xyz.setter
+    def xyz(self, value):
+        if self.mount is None:
+            self._xyz = value
 
     def _set_orientation(self):
         """Determines the local x, y and z as vectors in the global system."""
@@ -1260,6 +1630,8 @@ class PolygonalAperture(object):
 
     def set_orientation(self, x=None, z=None):
         """Set both input axes before resolving the aperture orientation."""
+        if self.mount is not None:
+            return
         self._xInit = copy.copy(x)
         self._zInit = copy.copy(z)
         self._x = copy.copy(x)
@@ -1274,6 +1646,28 @@ class PolygonalAperture(object):
                         np.nanmax(self.vertices[:, 0])]
         self.limOptY = [np.nanmin(self.vertices[:, 1]),
                         np.nanmax(self.vertices[:, 1])]
+
+    def _ray_frame(self):
+        if self.mount is not None:
+            pose = self.globalPose
+            return pose.center, pose.orientation.matrix.T.tolist()
+        axes = self.xyz
+        return self.center, self.bl if axes == 'auto' else axes
+
+    @staticmethod
+    def _apply_mounted_frame(beam, center, axes, part):
+        rotation = np.asarray(axes).T
+        points = np.array([beam.x[part], beam.y[part], beam.z[part]])
+        directions = np.array([beam.a[part], beam.b[part], beam.c[part]])
+        beam.x[part], beam.y[part], beam.z[part] = (
+            rotation @ points + np.asarray(center)[:, None])
+        beam.a[part], beam.b[part], beam.c[part] = rotation @ directions
+
+    def _restore_global_frame(self, beam, center, axes, part):
+        if self.mount is not None:
+            self._apply_mounted_frame(beam, center, axes, part)
+        else:
+            raycing.virgin_local_to_global(self.bl, beam, center, part)
 
     @raycing.append_to_flow_decorator
     def propagate(self, beam=None, needNewGlobal=False):
@@ -1304,21 +1698,26 @@ class PolygonalAperture(object):
         good = beam.state > 0
 # beam in local coordinates
         lo = rs.Beam(copyFrom=beam)
-        bl = self.bl if self.xyz == 'auto' else self.xyz
-        raycing.global_to_virgin_local(bl, beam, lo, self.center, good)
+        center, axes = self._ray_frame()
+        raycing.global_to_virgin_local(axes, beam, lo, center, good)
         path = -lo.y[good] / lo.b[good]
         lo.x[good] += lo.a[good] * path
         lo.z[good] += lo.c[good] * path
         lo.path[good] += path
 
         footprint = mplPath(self.vertices)
-        badIndices = np.invert(footprint.contains_points(np.array(
-                list(zip(lo.x, lo.z)))))
+        badIndices = np.zeros(len(beam.x), dtype=bool)
+        badIndices[good] = ~footprint.contains_points(
+            np.column_stack((lo.x[good], lo.z[good])))
+        if self.outerLimits is not None:
+            insideOuter = self._inside_outer_limits(lo.x[good], lo.z[good])
+            badIndices[good] &= insideOuter
+            if not self.isBeamStop:
+                lo.state[good] = np.where(insideOuter, lo.state[good], 3)
         if self.isBeamStop:
             badIndices[good] = np.invert(badIndices[good])
         beam.state[badIndices] = self.lostNum
-
-        lo.state[good] = beam.state[good]
+        lo.state[badIndices] = self.lostNum
         lo.y[good] = 0.
 
         if hasattr(lo, 'Es'):
@@ -1334,7 +1733,9 @@ class PolygonalAperture(object):
 
         if needNewGlobal:
             glo = rs.Beam(copyFrom=lo)
-            raycing.virgin_local_to_global(self.bl, glo, self.center, good)
+            if self.outerLimits is not None:
+                glo.state[:] = beam.state
+            self._restore_global_frame(glo, center, axes, good)
 
 #            self.bl.beamsDictU[self.uuid] = {'beamGlobal': glo,
 #                                             'beamLocal': lo}
@@ -1354,6 +1755,11 @@ class PolygonalAperture(object):
     #     raycing.virgin_local_to_global(self.bl, glo, self.center, **kwargs)
 
     def local_to_global(self, glo, returnBeam=False, **kwargs):
+        if self.mount is not None:
+            center, axes = self._ray_frame()
+            self._apply_mounted_frame(glo, center, axes, slice(None))
+            return rs.Beam(copyFrom=glo) if returnBeam else None
+
         x, y, z = glo.x, glo.y, glo.z
         xglo = self.center[0] + x*self.x[0] + y*self.y[0] + z*self.z[0]
         yglo = self.center[1] + x*self.x[1] + y*self.y[1] + z*self.z[1]
@@ -1419,8 +1825,8 @@ class PolygonalAperture(object):
 class PolygonalBeamStop(PolygonalAperture):
     """Convenience class for PolygonalAperture in beam-stop mode.
 
-    In beam-stop mode the nominal polygonal opening is the stopped (solid)
-    region, while rays outside it pass through.
+    In beam-stop mode the aperture mask is inverted. With finite
+    *outerLimits*, rays beyond those bounds are also stopped.
     """
 
     def __init__(self, *args, **kwargs):
@@ -1557,8 +1963,8 @@ class GridAperture(PolygonalAperture):
 class GridBeamStop(GridAperture):
     """Convenience class for GridAperture in beam-stop mode.
 
-    In beam-stop mode the nominal grid openings are the stopped (solid)
-    regions, while rays outside them pass through.
+    In beam-stop mode the aperture mask is inverted. With finite
+    *outerLimits*, rays beyond those bounds are also stopped.
     """
 
     def __init__(self, *args, **kwargs):

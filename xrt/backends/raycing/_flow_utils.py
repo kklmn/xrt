@@ -51,9 +51,42 @@ def _class_from_string(objStr):
 def get_argument_editor_hint(objRef, argName):
     if objRef is None:
         return None
+    if argName == 'mountOffset':
+        from .stages import Pose
+        defaults = Pose().as_dict()
+        return {
+            'editor': 'dict',
+            'title': 'Mount offset',
+            'fixedKeys': tuple(defaults),
+            'fieldDefaults': defaults,
+            'fieldInputTypes': {
+                'center': 'sequence:float',
+                'pitch': 'angle',
+                'roll': 'angle',
+                'yaw': 'angle',
+                },
+            'valueHint': {'type': 'parameter'},
+            'validator': Pose,
+            'preserveNone': True,
+            }
     try:
         if isinstance(objRef, str):
             objRef = _class_from_string(objRef)
+        defaults = getattr(objRef, '_renderOptionDefaults', None)
+        if argName == 'renderOptions' and defaults is not None:
+            return {
+                'editor': 'dict',
+                'title': 'Rendering options',
+                'fixedKeys': tuple(defaults),
+                'fieldDefaults': defaults,
+                'fieldInputTypes': {key: ('float', 'None') for key in defaults
+                                    if key not in ('color', 'style')},
+                'fieldChoices': ({'style': ('None', 'mask', 'blades')}
+                                 if 'style' in defaults else {}),
+                'valueHint': {'type': 'parameter'},
+                'renderOptions': True,
+                'default': {},
+                }
         hintFunc = getattr(objRef, 'get_argument_editor_hint', None)
         if hintFunc is None:
             return None
@@ -401,6 +434,10 @@ def get_init_val(value):
     try:
         tree = ast.parse(text, mode="eval")
         tree = NameAsString(safe_globals.keys()).visit(tree)
+        # A label such as Si(111) becomes a call on a string after rewriting.
+        if (isinstance(tree.body, ast.Call) and
+                isinstance(tree.body.func, ast.Constant)):
+            return text
         ast.fix_missing_locations(tree)
 
         v = eval(compile(tree, "<init>", "eval"), safe_globals)
@@ -530,7 +567,7 @@ REFERENCE_KINDS = {
         'names': 'matnamesToUUIDs',
         'fields': {
             'material', 'material2', 'tlayer', 'blayer', 'coating',
-            'substrate', 'materialsindex'},
+            'substrate', 'materialsindex', 'crystal'},
         'prefixes': ('material', 'tlay', 'blay', 'coat', 'substrate'),
     },
     'figureError': {
@@ -538,6 +575,12 @@ REFERENCE_KINDS = {
         'names': 'fenamesToUUIDs',
         'fields': {'figureerror', 'basefe'},
         'prefixes': ('figureerr', 'basefe'),
+    },
+    'stage': {
+        'dict': 'stagesDict',
+        'names': 'stagenamesToUUIDs',
+        'fields': {'mount', 'mount2', 'mount3', 'yreference'},
+        'prefixes': tuple(),
     },
     'oe': {
         'dict': 'oesDict',
@@ -663,6 +706,9 @@ def parse_editor_mapping(value):
         return {}
     if isinstance(value, dict):
         return dict(value)
+    as_dict = getattr(value, 'as_dict', None)
+    if callable(as_dict):
+        return dict(as_dict())
     if isinstance(value, (list, tuple)):
         return {i: item for i, item in enumerate(value)}
     try:
@@ -699,6 +745,9 @@ def format_editor_scalar(value, valueHint=None, bl=None,
 def serialize_editor_value(value, hint=None, bl=None):
     if not isinstance(hint, dict) or hint.get('editor') != 'dict':
         return str(value)
+    if hint.get('preserveNone') and (value is None or (
+            isinstance(value, str) and value.strip() == 'None')):
+        return 'None'
     valueHint = dict(hint.get('valueHint') or {})
     mapping = parse_editor_mapping(value)
     items = []
@@ -709,6 +758,9 @@ def serialize_editor_value(value, hint=None, bl=None):
 
 
 def _parametrize_reference(value, bl=None, refKind='material'):
+    if refKind == 'stage' and isinstance(value, str):
+        value = None if value == 'None' else value
+        return normalize_ref(value, bl, refKind, target='uuid')
     if not (isinstance(value, basestring) and is_valid_uuid(value)):
         value = parametrize(value)
     return normalize_ref(value, bl, refKind, target='uuid')
@@ -722,7 +774,8 @@ def create_paramdict_oe(paramDictStr, defArgs, beamLine=None):
         if not isinstance(paravalue, str):
             paravalue = str(paravalue)  # TODO: temporary workaround
         if (paraname in defArgs and paravalue != str(defArgs[paraname])) or\
-                paraname in ['bl', 'uuid']:
+                paraname in ['bl', 'uuid'] or (
+                    paraname == 'renderColor' and 'renderOptions' in defArgs):
 
             if paraname == 'center':
                 paravalue = paravalue.strip('[]() ')
@@ -823,6 +876,10 @@ def get_init_kwargs(oeObj, compact=True, needRevG=False, blname=None,
                 elif hasattr(oeObj, f'_{arg}Init') and not resolveAuto:
                     realval = getattr(oeObj, f'_{arg}Init')
 #                    print(oeObj.name, f'_{arg}Init', realval)
+                elif (not resolveAuto and rawValue is not None and
+                      arg in ('center', 'pitch', 'roll', 'yaw') and
+                      getattr(oeObj, 'mount', None) is not None):
+                    realval = rawValue
                 else:
                     realval = getattr(oeObj, arg)
 
@@ -830,6 +887,8 @@ def get_init_kwargs(oeObj, compact=True, needRevG=False, blname=None,
                     realval = blname
                 if arg == 'elements':
                     realval = [x.name for x in realval]
+                if arg == 'mountOffset' and realval is not None:
+                    realval = realval.as_dict()
 
                 refKind = ref_kind_for_arg(arg)
                 if refKind is not None:

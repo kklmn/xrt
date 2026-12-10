@@ -211,7 +211,7 @@ _DEBUG_ = True  # If False, exceptions inside the module are ignored
 LAYOUT_GLOW_KEY = 'xrtGlow'
 LAYOUT_SCAN_KEY = 'scanDescription'
 LAYOUT_METADATA_KEYS = {
-    'Beams', 'Materials', 'FigureErrors', 'flow', 'plots',
+    'Beams', 'Materials', 'FigureErrors', 'Stages', 'flow', 'plots',
     'run_ray_tracing', 'description', LAYOUT_GLOW_KEY}
 
 
@@ -319,7 +319,8 @@ def xyz_from_xz(obj, x=None, z=None):
 
 
 def is_auto_align_required(oe):
-    if (getattr(oe, '_pitch', None) == 'auto' and
+    is_mounted = getattr(oe, 'mount', None) is not None
+    if (not is_mounted and getattr(oe, '_pitch', None) == 'auto' and
             len(getattr(oe, 'targetE', ()) or ()) == 3 and
             hasattr(oe, 'get_diagnostics')):
         return True
@@ -333,7 +334,8 @@ def is_auto_align_required(oe):
             return True
 
     needAutoAlign = False
-    for autoParam in ["_center", "_pitch", "_bragg"]:
+    autoParams = ("_bragg",) if is_mounted else ("_center", "_pitch", "_bragg")
+    for autoParam in autoParams:
         naParam = autoParam.strip("_")
         if hasattr(oe, autoParam) and hasattr(oe, naParam):
             if str(getattr(oe, autoParam)) == str(getattr(oe, naParam)):
@@ -479,6 +481,8 @@ class BeamLine(object):
         self.oenamesToUUIDs = {}  # Reverse lookup for oe names
         self.matnamesToUUIDs = {}  # Reverse lookup for mat names
         self.fenamesToUUIDs = {}
+        self.stagenamesToUUIDs = {}
+        self.stagesDict = OrderedDict()
         self.flow = []
         self.materialsDict = OrderedDict()
         self.beamsDict = OrderedDict()
@@ -603,11 +607,12 @@ class BeamLine(object):
         autoPitch = autoBragg = False
         alignE = self._alignE if hasattr(self, '_alignE') else self.alignE
 
-        if hasattr(oe, '_center') and isinstance(oe._center, list):
+        is_mounted = getattr(oe, 'mount', None) is not None
+        if not is_mounted and isinstance(getattr(oe, '_center', None), list):
             autoCenter = [isinstance(x, str) for x in oe._center]
 #            autoCenter = ['auto' in str(x) for x in oe._center]
 
-        if hasattr(oe, '_pitch'):
+        if not is_mounted and hasattr(oe, '_pitch'):
             try:
                 if is_auto_align_value(oe._pitch):
                     pitchAlignE = get_auto_align_energy(oe._pitch)
@@ -1075,6 +1080,75 @@ class BeamLine(object):
 
         return sortedFEList
 
+    def register_stage(self, stage, *other_stages):
+        """Register a frame or stage and its ancestors by UUID and name."""
+        from .stages import MountingFrame
+
+        pending = {}
+        visiting = set()
+
+        def visit(ancestor):
+            if not isinstance(ancestor, MountingFrame):
+                raise TypeError('expected a mounting frame or stage')
+            stage_id = ancestor.uuid
+            if stage_id in visiting:
+                raise ValueError('A mount stack cannot contain a cycle')
+            existing = self.stagesDict.get(stage_id, pending.get(stage_id))
+            if existing is ancestor:
+                return
+            if existing is not None:
+                raise ValueError(f'Duplicate stage UUID {stage_id!r}')
+            visiting.add(stage_id)
+            for parent in ancestor._mount_parents:
+                visit(parent)
+            visiting.remove(stage_id)
+            pending[stage_id] = ancestor
+
+        for mount in (stage,) + other_stages:
+            visit(mount)
+        for stage_id, item in pending.items():
+            item.bl = self
+            self.stagesDict[stage_id] = item
+            item.name = item.name
+        return stage
+
+    def sort_stages(self):
+        """Return mount UUIDs with supports before the frames they carry."""
+        ordered = {}
+
+        def visit(stage):
+            if stage.uuid not in ordered:
+                for parent in stage._mount_parents:
+                    visit(parent)
+                ordered[stage.uuid] = stage
+
+        for stage in self.stagesDict.values():
+            visit(stage)
+        return list(ordered)
+
+    def iter_stage_dependents(self, stage, *, include_stages=False):
+        """Yield carried elements and, optionally, the intervening mounts."""
+        affected = {stage}
+        for stage_id in self.sort_stages():
+            mount = self.stagesDict.get(stage_id)
+            if mount is not None and affected.intersection(mount._mount_parents):
+                affected.add(mount)
+                if include_stages:
+                    yield stage_id, mount
+        for oeid, (element, *_) in self.oesDict.items():
+            if getattr(element, 'mount', None) in affected:
+                yield oeid, element
+
+    def iter_crystal_dependents(self, matid, *, include_mounted=False):
+        """Yield stages using a crystal and optionally the assemblies it moves."""
+        for stage in self.stagesDict.values():
+            crystal = getattr(stage, 'crystal', None)
+            if self._ref_contains(crystal, 'material', matid):
+                yield stage.uuid, stage
+                if include_mounted and stage.positionUnit == 'eV':
+                    yield from self.iter_stage_dependents(
+                        stage, include_stages=True)
+
     def index_materials(self):  # materials and figure error objects
         def register_material(mat):
             if mat is None:
@@ -1173,6 +1247,9 @@ class BeamLine(object):
                     newFE = register_fe(getattr(oe, attr, None))
                     setattr(oe, attr, newFE)
 
+        for stage in self.stagesDict.values():
+            register_material(getattr(stage, 'crystal', None))
+
         self.materialsDict.update(materialsDict)
         usedNames = {mat.name for mat in self.materialsDict.values() if mat.name}
         for mat in self.materialsDict.values():
@@ -1218,8 +1295,8 @@ class BeamLine(object):
             z.
 
         *centerAt*: str
-            Name of the optical element to center the initial view on. The
-            view waits for its center to resolve if needed.
+            Name of the optical element or stage to center the initial view on.
+            The view waits for its center to resolve if needed.
 
         *alignYlocal*, *alignYglobal*: str or None
             Name of the optical element whose outgoing beam should align with
@@ -1330,6 +1407,10 @@ class BeamLine(object):
             raise ValueError("Unknown glow mode {!r}. Use 'static' or "
                              "'dynamic'.".format(mode))
 
+        center_id = None
+        if centerAt:
+            center_id = (self.oenamesToUUIDs.get(centerAt) or
+                         self.stagenamesToUUIDs.get(centerAt))
         if self.blViewer is None:
             app = xrtglow.qt.QApplication.instance()
             if app is None:
@@ -1368,6 +1449,10 @@ class BeamLine(object):
                 rayPath = self.export_to_glow()
                 self.blViewer = xrtglow.xrtGlow(
                     rayPath, scanDescription=scanDescription)
+                snapshot = self.blViewer.customGlWidget.beamline
+                snapshot.stagesDict.update(self.stagesDict)
+                snapshot.stagenamesToUUIDs.update(self.stagenamesToUUIDs)
+                self.blViewer.updateStagesModel()
             self.blViewer.generator = generator
             self.blViewer.generatorArgs = generatorArgs
             self.blViewer.customGlWidget.generator = generator
@@ -1396,11 +1481,8 @@ class BeamLine(object):
 
             if initialAlignment is not None:
                 self.blViewer.queuePostPropagationAction(*initialAlignment)
-            if centerAt:
-                eluuid = self.oenamesToUUIDs.get(centerAt)
-                if eluuid is not None:
-                    self.blViewer.queuePostPropagationAction('centerEl',
-                                                             eluuid)
+            if center_id is not None:
+                self.blViewer.queuePostPropagationAction('centerEl', center_id)
             self.blViewer.show()
             sys.exit(app.exec_())
         else:
@@ -1409,11 +1491,8 @@ class BeamLine(object):
                 self.blViewer.setScanDescription(scanDescription)
             if initialAlignment is not None:
                 self.blViewer.queuePostPropagationAction(*initialAlignment)
-            if centerAt:
-                eluuid = self.oenamesToUUIDs.get(centerAt)
-                if eluuid is not None:
-                    self.blViewer.queuePostPropagationAction('centerEl',
-                                                             eluuid)
+            if center_id is not None:
+                self.blViewer.queuePostPropagationAction('centerEl', center_id)
             self.blViewer.show()
 
     def explore(self, plots=None, block=True, closePlots=True, *,
@@ -1705,6 +1784,8 @@ class BeamLine(object):
             else:
                 initKWArgs = oeParams
 
+            if 'mount' in initKWArgs and 'bl' not in initKWArgs:
+                initKWArgs = dict(initKWArgs, bl=self)
             try:
                 _ = getattr(oeModule, oeClass)(**initKWArgs)
                 initStatus = 0
@@ -1734,12 +1815,18 @@ class BeamLine(object):
             del self.oesDict[elid]
 
     def delete_mat_by_id(self, matid):
+        """Clear material references and return the affected stage assemblies."""
         if matid not in self.materialsDict:
             for matname, tmpid in list(self.matnamesToUUIDs.items()):
                 if tmpid == matid:
                     del self.matnamesToUUIDs[matname]
                     break
-            return
+            return {}
+
+        affected = dict(self.iter_crystal_dependents(
+            matid, include_mounted=True))
+        for _, stage in self.iter_crystal_dependents(matid):
+            stage._drop_crystal()
 
         for elid, elLine in self.oesDict.items():
             elObj = elLine[0]
@@ -1766,6 +1853,44 @@ class BeamLine(object):
 
         if matid in self.materialsDict:
             del self.materialsDict[matid]
+        return affected
+
+    def delete_stage_by_id(self, stage_id):
+        """Detach children, remove the stage and return its former dependents."""
+        from .stages import (
+            MOUNT_FIELDS, MOUNT_REFERENCE_FIELDS, MountingFrame, Pose)
+
+        stage = self.stagesDict.get(stage_id)
+        if stage is None:
+            return []
+
+        affected = list(self.iter_stage_dependents(stage, include_stages=True))
+        for _, child in affected:
+            if isinstance(child, MountingFrame):
+                removed = {key: None for key in MOUNT_FIELDS
+                           if self._ref_contains(getattr(child, key),
+                                                 'stage', stage_id)}
+                if not removed:
+                    continue
+                pose = child.globalPose
+                if not child._set_mounts(removed):
+                    child._set_mounts(dict.fromkeys(MOUNT_REFERENCE_FIELDS))
+                if child.mount is None:
+                    child.center = pose.center
+                    child.orientation = pose.orientation
+                else:
+                    parent = child._parent_pose()
+                    child.mountOffset = Pose.from_matrix(
+                        np.linalg.solve(parent.matrix, pose.matrix))
+            else:
+                mount = self._clear_ref_value(child.mount, 'stage', stage_id)
+                if mount is not child.mount:
+                    child.mount = mount
+
+        del self.stagesDict[stage_id]
+        self.stagenamesToUUIDs.pop(stage.name, None)
+        stage.bl = None
+        return affected
 
     def delete_fe_by_id(self, feid):
         if feid not in self.fesDict:
@@ -1946,6 +2071,52 @@ class BeamLine(object):
             if feProps is not None:
                 _ = self.init_fe_from_json(feName, feProps)
 
+    def init_stage_from_json(self, stage_id, record):
+        """Create a frame or stage from a layout or worker message."""
+        from .stages import MountingFrame, MOUNT_REFERENCE_FIELDS
+
+        module, name = record['_object'].rsplit('.', 1)
+        cls = getattr(importlib.import_module(module), name)
+        if not issubclass(cls, MountingFrame):
+            raise TypeError('Expected a mount class, got {!r}'.format(name))
+        params = {}
+        for key, value in record['properties'].items():
+            if key == 'bl':
+                continue
+            if (key in MOUNT_REFERENCE_FIELDS or key == 'crystal') and \
+                    isinstance(value, str):
+                params[key] = None if value == 'None' else value
+            else:
+                params[key] = (value if key in ('name', 'uuid')
+                               else parametrize(value))
+        params['bl'] = self
+        if is_valid_uuid(stage_id):
+            params['uuid'] = stage_id
+        elif stage_id is not None:
+            params['name'] = stage_id
+        return cls(**params)
+
+    def populate_stages_dict_from_json(self, records):
+        if not isinstance(records, dict):
+            return
+        from .stages import MOUNT_REFERENCE_FIELDS
+
+        # Resolve parents after every mount has a UUID and name.
+        mounts = []
+        for stage_id, record in records.items():
+            properties = record['properties'].copy()
+            parents = {key: properties.pop(key) for key in MOUNT_REFERENCE_FIELDS
+                       if key in properties}
+            stage = self.init_stage_from_json(stage_id,
+                                              dict(record, properties=properties))
+            mounts.append((stage, parents))
+        for stage, parents in mounts:
+            stage._set_mounts(parents, strict=True, validate_pose=False)
+        states = {}
+        for stage, _ in mounts:
+            if stage.mount2 is not None:
+                stage.evaluate(states)
+
     def load_from_xml(self, openFileName):
         def xml_to_dict(element):
             # Recursively convert XML elements into a dictionary
@@ -2003,12 +2174,15 @@ class BeamLine(object):
         if feDict is not None:
             self.populate_figerrors_dict_from_json(feDict)
 
+        self.populate_stages_dict_from_json(data['Project'].get('Stages'))
         self.populate_oes_dict_from_json(data['Project'][beamlineName])
         if 'flow' in data['Project'].keys():
             self.flowU = data['Project']['flow']
         self._layoutLoaded = True
 
     def export_to_json(self):
+        if self.stagesDict:
+            self.index_materials()
 
         matDict = OrderedDict()
         feDict = OrderedDict()
@@ -2102,6 +2276,12 @@ class BeamLine(object):
         projectDict['Materials'] = matDict
         projectDict[self.name] = beamlineDict
         projectDict['FigureErrors'] = feDict
+        if self.stagesDict:
+            projectDict['Stages'] = OrderedDict(
+                (stage_id, dict(_object=get_obj_str(stage),
+                                properties=get_init_kwargs(
+                                    stage, compact=False, resolveAuto=False)))
+                for stage_id, stage in self.stagesDict.items())
         projectDict['flow'] = normalize_string_input(self.flowU)
 
         if plotsDict is not None:

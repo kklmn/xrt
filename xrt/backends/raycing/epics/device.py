@@ -27,6 +27,8 @@ HEADLESS_OUTPUT_POLICY = {
 
 COMPOUND_RECORD_FIELDS = {
     'center': ('x', 'y', 'z'),
+    'x': ('x', 'y', 'z'),
+    'z': ('x', 'y', 'z'),
     'limPhysX': ('lmin', 'lmax'),
     'limPhysY': ('lmin', 'lmax'),
     'limPhysX2': ('lmin', 'lmax'),
@@ -98,6 +100,9 @@ def update_epics_readback(epics, oeid, key, value):
     if epics is None or oeid is None or key is None:
         return False
 
+    if key == 'stage_motor':
+        return epics.update_stage_motor(oeid, *value)
+
     rbv_map = getattr(epics, 'rbv_map', {})
     elementReadbacks = rbv_map.get(oeid, {})
     updated = False
@@ -125,7 +130,11 @@ def update_epics_readback(epics, oeid, key, value):
 
     record = elementReadbacks.get(key)
     if record is not None:
-        record.set(_record_value(value))
+        if value is None:
+            from softioc import alarm
+            record.set_alarm(alarm.INVALID_ALARM, alarm.UDF_ALARM)
+        else:
+            record.set(_record_value(value))
         updated = True
     return updated
 
@@ -322,7 +331,7 @@ class EpicsDevice:
                 {
                     "Mono:ENERGY": "MONO:E",
                     "Slit1:blades:left": "SLIT1:L",
-                    "Screen1:image": "CAM1:ArrayData"
+                    "Detector1:image": "CAM1:ArrayData"
                 }
 
             Note that ``epicsMap`` values replace only the per-record suffix.
@@ -361,6 +370,7 @@ class EpicsDevice:
         """
 
         from ..detectors import DetectorScreen
+        from ..screens import Screen
 
         self.bl = bl
         self.epicsPrefix = epicsPrefix + ":" if epicsPrefix else ""
@@ -369,6 +379,7 @@ class EpicsDevice:
         self.image_lengths = {}
         self.pv_map = {}
         self.rbv_map = {}
+        self.motor_units = {}
         self.dbl = set()
 
         try:
@@ -376,6 +387,9 @@ class EpicsDevice:
         except ImportError:
             print("Missing softioc dependencies")
             return
+        from .records import POSE_FIELDS, element_records, pose_records
+        from ..stages import Stage
+
         # Create an asyncio dispatcher, the event loop is now running
         self.dispatcher = asyncio_dispatcher.AsyncioDispatcher()
 
@@ -396,6 +410,26 @@ class EpicsDevice:
                 initial_value=_initial_numeric_value(initial_value))
             self.rbv_map[oeid][key] = pv_records[rbvname]
 
+        def add_stage_or_pose_records(oeid, specs):
+            for pv in specs:
+                options = dict(
+                    initial_value=_initial_numeric_value(pv.initial_value),
+                    EGU=pv.metadata.get("EGU"), PREC=pv.metadata.get("PREC"))
+                if pv.access == "rw":
+                    record = builder.aOut(
+                        pv.record, always_update=True,
+                        on_update=partial(callback, oeid, pv.property_path),
+                        **options)
+                    self.pv_map[oeid][pv.property_path] = record
+                else:
+                    record = builder.aIn(pv.record, **options)
+                    self.rbv_map[oeid][pv.property_path] = record
+                    if "alias" in pv.metadata:
+                        alias = pv.metadata["alias"]
+                        record.add_alias(self.epicsPrefix + alias)
+                        pv_records[alias] = record
+                pv_records[pv.record] = record
+
         pv_records['Acquire'] = builder.boolOut(
             'Acquire', ZNAM=0, ONAM=1,
             initial_value=0, always_update=True,
@@ -410,6 +444,16 @@ class EpicsDevice:
             initial_value=1, always_update=True,
             on_update=partial(callback, None, 'AutoUpdate'))
 
+        stage_ids = bl.sort_stages() if getattr(bl, 'stagesDict', None) else ()
+        for stage_id in stage_ids:
+            self.pv_map[stage_id] = {}
+            self.rbv_map[stage_id] = {}
+            stage = bl.stagesDict[stage_id]
+            if isinstance(stage, Stage):
+                self.motor_units[stage_id] = stage.positionUnit
+            add_stage_or_pose_records(
+                stage_id, element_records(stage, self.epicsMap))
+
         for oeid, oeline in bl.oesDict.items():
             oeObj = oeline[0]
             oename = to_valid_var_name(oeObj.name)
@@ -419,6 +463,11 @@ class EpicsDevice:
 
             self.pv_map[oeid] = {}
             self.rbv_map[oeid] = {}
+            mounted = getattr(oeObj, 'mount', None) is not None
+            if mounted:
+                oePvFields.difference_update(POSE_FIELDS)
+                add_stage_or_pose_records(
+                    oeid, pose_records(oeObj, self.epicsMap))
 
             if hasattr(oeObj, 'material') and oeObj.material is not None:
                 if hasattr(oeObj.material, 'get_Bragg_angle'):
@@ -477,6 +526,8 @@ class EpicsDevice:
                                                   oeid, f'histShape.{field}'))
                             self.pv_map[oeid][f'histShape.{field}'] =\
                                 pv_records[pvname]
+            elif isinstance(oeObj, Screen):
+                oePvFields.difference_update(('limPhysX', 'limPhysY'))
 
             for argName in oePvFields:
                 if argName in ['shape', 'renderStyle', 'renderSize']:
@@ -567,7 +618,8 @@ class EpicsDevice:
                                 self.pv_map[oeid][argName] = pv_records[pvname]
 
             for argName in derivedArgSet:
-                if argName == 'center' or not hasattr(oeObj, argName):
+                if (argName == 'center' or not hasattr(oeObj, argName) or
+                        (mounted and argName in POSE_FIELDS)):
                     continue
                 default_pvname = f'{oename}:{argName}'
                 add_numeric_rbv(
@@ -588,6 +640,36 @@ class EpicsDevice:
         self.pv_records = pv_records
         for key in self.pv_records.keys():
             self.dbl.add(f'{epicsPrefix}{key}')
+
+    def update_stage_motor(self, oeid, unit, values, sync_demand):
+        """Publish the worker's motor state in the accepted positionUnit."""
+        previous_unit = self.motor_units.get(oeid)
+        if previous_unit is None:
+            return False
+
+        unit_changed = previous_unit != unit
+        demand = self.pv_map[oeid].get('position')
+        readbacks = self.rbv_map[oeid]
+        if unit_changed:
+            from ctypes import addressof, create_string_buffer
+            from softioc import fields
+            from softioc.imports import db_put_field_process
+
+            unit_text = create_string_buffer(unit.encode(), 40)
+            records = [readbacks[attr] for attr in values if attr in readbacks]
+            if demand is not None:
+                records.append(demand)
+            # SoftIOC's set_field processes the record and can dispatch a move.
+            for record in records:
+                db_put_field_process(f'{record}.EGU', fields.DBF_STRING,
+                                     addressof(unit_text), 1, False)
+
+        if demand is not None and (unit_changed or sync_demand):
+            demand.set(values['position'], process=False)
+        for attr, value in values.items():
+            update_epics_readback(self, oeid, attr, value)
+        self.motor_units[oeid] = unit
+        return True
 
 
 class DynamicBeamline:
@@ -620,6 +702,7 @@ class DynamicBeamline:
         self.with_epics_histograms = with_epics_histograms
         self.startOutputThread = startOutputThread
         self.output_policy = HEADLESS_OUTPUT_POLICY.copy()
+        self.output_policy['epics_readbacks'] = epicsPrefix is not None
         if output_policy is not None:
             self.output_policy.update(output_policy)
 
@@ -676,6 +759,8 @@ class DynamicBeamline:
             object_types[objuuid] = 'mat'
         for objuuid in getattr(beamline, 'fesDict', {}):
             object_types[objuuid] = 'fe'
+        for objuuid in getattr(beamline, 'stagesDict', {}):
+            object_types[objuuid] = 'stage'
         return object_types
 
     @staticmethod
@@ -746,14 +831,17 @@ class DynamicBeamline:
                 continue
 
             object_type = self.object_types.get(oeid, 'oe')
-            if self.autoUpdate:
+            if self.autoUpdate and object_type != 'stage':
                 self.set_acquire_status(1)
             self.input_queue.put({
                 "command": "modify",
                 "object_type": object_type,
                 "uuid": oeid,
-                "kwargs": {argName: argValue}
+                "kwargs": (kwargs.copy() if object_type == 'stage'
+                           else {argName: argValue})
             })
+            if object_type == 'stage':
+                break
 
     def request_propagation_once(self):
         self.set_acquire_status(1)
@@ -792,7 +880,12 @@ class DynamicBeamline:
         return msg
 
     def handle_output_message(self, msg):
-        if 'histogram' in msg:
+        if 'epics_readbacks' in msg:
+            for oeid, key, value in msg['epics_readbacks']:
+                self.update_epics_record(oeid, key, value)
+            if msg.get('will_propagate'):
+                self.set_acquire_status(1)
+        elif 'histogram' in msg:
             self.update_epics_image(msg)
         elif 'pos_attr' in msg:
             self.update_epics_record(
