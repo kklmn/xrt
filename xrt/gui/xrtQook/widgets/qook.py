@@ -739,7 +739,6 @@ if __name__ == '__main__':
         outBeams = ['None']
 
         activeFlow = set()
-        beamUsers = {}
         for oeid, operations in self.beamLine.flowU.items():
             for methodName, methodArgs in operations.items():
                 sources = raycing.beam_input_ids(methodArgs.get('beam'))
@@ -749,21 +748,11 @@ if __name__ == '__main__':
                     active = bool(sources) and activeFlow.issuperset(sources)
                 if active:
                     activeFlow.add(oeid)
-                    for source in sources:
-                        beamUsers[source] = beamUsers.get(source, 0) + 1
-
-        sharedBeams = {self.beamModel.item(row, 0).text()
-                       for row in range(self.beamModel.rowCount())
-                       if beamUsers.get(self.beamModel.item(row, 2).text(), 0)
-                       > 1}
 
         for tItem in self.getOrderedBeamlineItems():
             ieinit = ""
             ierun = ""
-            oeid = str(tItem.data(qt.Qt.UserRole))
-            elementInFlow = oeid in activeFlow
-            apertureGlobal = self.beamLine.flowU.get(
-                oeid, {}).get('propagate', {}).get('needNewGlobal', False)
+            elementInFlow = str(tItem.data(qt.Qt.UserRole)) in activeFlow
             for ieph in range(tItem.rowCount()):
                 if tItem.child(ieph, 0).text() == '_object':
                     elstr = str(tItem.child(ieph, 1).text())
@@ -830,8 +819,7 @@ if __name__ == '__main__':
                             for iep in range(mItem.rowCount()):
                                 paraname = str(
                                     mItem.child(iep, 0).text())
-                                if (paraname in hiddenParams and
-                                        paraname != 'needNewGlobal') or (
+                                if paraname in hiddenParams or (
                                         paraname == 'withHistogram' and
                                         paraname not in methodParams):
                                     continue
@@ -840,11 +828,6 @@ if __name__ == '__main__':
                                     mItem.child(iep, 1))
                                 if paraname == 'beam':
                                     names = raycing.beam_input_ids(paravalue)
-                                    if (len(names) == 1 and
-                                            names[0] in sharedBeams and
-                                            pItem.text() == 'propagate()' and
-                                            apertureGlobal):
-                                        names = (f'rsources.Beam(copyFrom={names[0]})',)
                                     paravalue = '[' + ', '.join(names) + ']' \
                                         if len(names) > 1 else (
                                             names[0] if names else 'None')

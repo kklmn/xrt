@@ -112,7 +112,8 @@ class Beam(object):
                  xyzOnly=False, bl=None):
         # Copies share their sampling identity. Filtering records the indices
         # in that original layout.
-        self._rayLayoutId = getattr(copyFrom, '_rayLayoutId', None) or uuid4().hex
+        self._rayLayoutId = (
+            getattr(copyFrom, '_rayLayoutId', None) or str(uuid4()))
         self._rayIndices = getattr(copyFrom, '_rayIndices', None)
         # if type(copyFrom) == type(self):
         if hasattr(copyFrom, 'a') and hasattr(copyFrom, 'x'):
@@ -241,10 +242,11 @@ class Beam(object):
         nself = len(self.x)
         if nself == 0:
             self.parentId = beam.parentId
-            self._rayLayoutId = getattr(beam, '_rayLayoutId', None) or uuid4().hex
+            self._rayLayoutId = (
+                getattr(beam, '_rayLayoutId', None) or str(uuid4()))
             self._rayIndices = getattr(beam, '_rayIndices', None)
         elif len(beam.x):
-            self._rayLayoutId = uuid4().hex
+            self._rayLayoutId = str(uuid4())
             self._rayIndices = None
             if self.parentId != beam.parentId:
                 # A merged beam has no unique producer for alignment.
@@ -451,7 +453,7 @@ def merge_beams(beams):
     concatenate = not aligned or np.any(np.count_nonzero(good, axis=0) > 1)
     result = Beam(copyFrom=first)
     if concatenate:
-        result._rayLayoutId = uuid4().hex
+        result._rayLayoutId = str(uuid4())
         result._rayIndices = None
         offsets = np.cumsum([0] + counts)
         mapping = [(slice(None), slice(start, stop))
