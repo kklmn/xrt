@@ -554,11 +554,15 @@ class RectangularAperture(_ApertureBase):
         intercepted by the aperture. The "lost" value is
         ``-self.ordinalNum - 1000.``
 
+        .. note::
+            ``needNewGlobal`` is script-only and unavailable in the GUI.
+
         *needNewGlobal*: bool
-            True returns ``(beamGlobal, beamLocal)``. False returns
-            ``beamLocal``.
+            Script-only option. If True, returns
+            ``(beamGlobal, beamLocal)`` instead of ``beamLocal``.
             The global beam is positioned at the aperture plane.
-            xrtQook uses the default False and honors explicit layout values.
+            xrtQook does not expose this option and ignores its value
+            when importing layouts, using the default False.
 
         .. Returned values: beamLocal
         """
@@ -1140,11 +1144,15 @@ class RoundAperture(_ApertureBase):
         intercepted by the aperture. The "lost" value is
         ``-self.ordinalNum - 1000.``
 
+        .. note::
+            ``needNewGlobal`` is script-only and unavailable in the GUI.
+
         *needNewGlobal*: bool
-            True returns ``(beamGlobal, beamLocal)``. False returns
-            ``beamLocal``.
+            Script-only option. If True, returns
+            ``(beamGlobal, beamLocal)`` instead of ``beamLocal``.
             The global beam is positioned at the aperture plane.
-            xrtQook uses the default False and honors explicit layout values.
+            xrtQook does not expose this option and ignores its value
+            when importing layouts, using the default False.
 
         .. Returned values: beamLocal
         """
@@ -1315,11 +1323,15 @@ class DoubleSlit(RectangularAperture):
         intercepted by the aperture. The "lost" value is
         ``-self.ordinalNum - 1000.``
 
+        .. note::
+            ``needNewGlobal`` is script-only and unavailable in the GUI.
+
         *needNewGlobal*: bool
-            True returns ``(beamGlobal, beamLocal)``. False returns
-            ``beamLocal``.
+            Script-only option. If True, returns
+            ``(beamGlobal, beamLocal)`` instead of ``beamLocal``.
             The global beam is positioned at the aperture plane.
-            xrtQook uses the default False and honors explicit layout values.
+            xrtQook does not expose this option and ignores its value
+            when importing layouts, using the default False.
 
         .. Returned values: beamLocal
         """
@@ -1675,11 +1687,15 @@ class PolygonalAperture(_ApertureBase):
         intercepted by the aperture. The "lost" value is
         ``-self.ordinalNum - 1000.``
 
+        .. note::
+            ``needNewGlobal`` is script-only and unavailable in the GUI.
+
         *needNewGlobal*: bool
-            True returns ``(beamGlobal, beamLocal)``. False returns
-            ``beamLocal``.
+            Script-only option. If True, returns
+            ``(beamGlobal, beamLocal)`` instead of ``beamLocal``.
             The global beam is positioned at the aperture plane.
-            xrtQook uses the default False and honors explicit layout values.
+            xrtQook does not expose this option and ignores its value
+            when importing layouts, using the default False.
 
         .. Returned values: beamLocal
         """
