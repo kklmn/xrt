@@ -528,9 +528,10 @@
 		<afterScriptKWargs type="param">{}</afterScriptKWargs>
 		<_object type="param">xrt.runner.run_ray_tracing</_object>
 	</run_ray_tracing>
-<description>Select one of six metal foils with a rotation stage.
+<description>Select one of six metal foils with a rotation stage. The exit
+screen merges the transmitted beams from all six foil branches.
 
-Run the script to compare transmission at the six indexed positions. Use
-``--glow --angle 120`` to view the nickel position in xrtGlow. The disk is a
-schematic of the support. The six plates model the optics in the beam path.</description>
+In xrtQook, change ``Foil_carousel.position`` on the Stages tab in 60-degree
+steps to compare transmission through the foils. For example, set it to 120
+degrees to select nickel. The disk represents the support.</description>
 </Project>

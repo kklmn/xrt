@@ -431,10 +431,66 @@ class Beam(object):
 
 
 def merge_beams(beams):
-    """Merge the beams and return corresponding input and output indices.
+    """Merge a nonempty sequence of beams in a common coordinate frame.
 
-    Disjoint good rays in the same layout share one output slot per index.
-    Independent layouts and overlapping good rays receive separate slots.
+    Return the new :class:`~xrt.backends.raycing.sources.Beam` and a list of
+    index pairs that map each input to its contribution to the output.
+
+    **Choosing the merge mode**
+
+    The function creates one output ray per index when all four conditions
+    hold.
+
+    1. Every beam has the same ray layout ID. The ID identifies the original
+       ray sampling and is inherited by beam copies.
+    2. Every beam has the same number of rays.
+    3. Every beam has the same original ray indices in the same order.
+       ``Beam.filter_by_index`` records the original indices. An
+       unfiltered beam uses the index sequence ``0, 1, ...``.
+    4. At each index, at most one input is ``good`` (state 1) or ``out``
+       (state 2). Both states count toward the same overlap check.
+
+    If any condition fails, the function concatenates every ray from every
+    beam in input order, including dead rays and any rays at overlapping
+    indices. A single overlap switches the whole merge to concatenation.
+    The concatenated beam has a new ray layout ID.
+
+    **Selecting a ray at each index**
+
+    When the inputs can be merged by index, the following criteria apply in
+    order. See :ref:`raycing-beam-categories` for the ray state definitions.
+
+    1. Take the ``good`` or ``out`` ray, if present.
+    2. Otherwise, take the ``over`` ray (state 3) with the longest ``path``,
+       if present.
+    3. Otherwise, take the dead ray (negative state) with the shortest
+       ``path``, if present.
+    4. For all other states, including ``undefined`` (state 0), take the ray
+       from the earliest input.
+
+    Equal paths within the same priority keep the earliest input. Path
+    comparisons are strict, so a comparison involving NaN also keeps the
+    current candidate. The output keeps the selected ray's exact state and
+    copies its per-ray fields together. For example, aligned inputs with
+    states ``[1, -2, 3]`` and ``[-4, 2, 3]`` produce ``[1, 2, 3]`` with
+    the longer path at index 2. If the second input also had state 2 at
+    index 0, all six rays would be concatenated.
+
+    **Output fields and ray correspondence**
+
+    Per-ray fields come from :attr:`~xrt.backends.raycing.sources.Beam.listOfAttrs`.
+    If at least one input has a field with one value per ray, missing or
+    mis-sized values in other inputs are filled with zeros. If any input
+    provides ``sourceWeight``, scalar weights are broadcast and missing
+    weights are filled with 1. Beam-wide values copied by the constructor
+    come from the first input. The output has a ``parentId`` of ``None`` when
+    input parent IDs differ.
+
+    Each returned ``(input_index, output_index)`` pair corresponds to one
+    input beam, in input order. For a merge by index, both arrays contain
+    the indices selected from that input. For concatenation, the pair maps
+    the entire input to its contiguous output slice. Glow uses these pairs
+    to connect the corresponding rays through the merge.
     """
     first = beams[0]
     counts = [len(beam.state) for beam in beams]

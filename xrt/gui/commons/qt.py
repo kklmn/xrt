@@ -1310,17 +1310,29 @@ class DynamicArgumentDelegate(QStyledItemDelegate):
             elif name in selected:
                 selected.remove(name)
 
+        def apply_selection():
+            if not index.isValid():
+                return
+            modelIndex = QModelIndex(index)
+            current = beam_input_ids(self._indexRawValue(modelIndex))
+            if current == tuple(selected):
+                return
+            value = repr(selected) if len(selected) > 1 else (
+                selected[0] if selected else 'None')
+            self._setModelValue(index.model(), modelIndex, value)
+
         beams.itemChanged.connect(change_selection)
         layout.addWidget(beams)
         buttons = QDialogButtonBox(
-            QDialogButtonBox.Apply | QDialogButtonBox.Cancel, dialog)
-        buttons.button(QDialogButtonBox.Apply).clicked.connect(dialog.accept)
+            QDialogButtonBox.Ok | QDialogButtonBox.Apply |
+            QDialogButtonBox.Cancel, dialog)
+        buttons.button(QDialogButtonBox.Apply).clicked.connect(apply_selection)
+        buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
+        dialog.accepted.connect(apply_selection)
         layout.addWidget(buttons)
-        if dialog.exec() == QDialog.Accepted and index.isValid():
-            value = repr(selected) if len(selected) > 1 else (
-                selected[0] if selected else 'None')
-            self._setModelValue(index.model(), QModelIndex(index), value)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _collect_sibling_output_beams(self, model, index):
         hiddenBeams = set()

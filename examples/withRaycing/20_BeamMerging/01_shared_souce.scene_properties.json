@@ -1,0 +1,196 @@
+{
+  "aspect": 1.320919156074524,
+  "viewPortGL": [
+    0,
+    0,
+    1667,
+    1262
+  ],
+  "cameraAngle": 60.0,
+  "cameraDistance": 3.5,
+  "sceneColors": {
+    "normalColors": {
+      "bgColor": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "lineColor": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "textColor": [
+        1.0,
+        1.0,
+        0.0
+      ]
+    },
+    "invertedColors": {
+      "bgColor": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "lineColor": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "textColor": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  },
+  "scaleVec": [
+    2.1768739223480225,
+    0.9692614674568176,
+    5.64259672164917
+  ],
+  "rotations": [
+    -104.21578979492188,
+    36.370845794677734
+  ],
+  "coordOffset": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "tmpOffset": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "tVec": [
+    -135.74305725097656,
+    -493.75152587890625,
+    0.003887037979438901
+  ],
+  "mModLocal": [
+    [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "colorAxis": "energy",
+  "colorMin": 8045.600002311453,
+  "colorMax": 8046.399986269476,
+  "selColorMin": 8045.600002311453,
+  "selColorMax": 8046.399986269476,
+  "cutoffI": 0.01,
+  "globalNorm": true,
+  "iHSV": false,
+  "lineOpacity": 0.10000000149011612,
+  "lineWidth": 1,
+  "pointOpacity": 0.1,
+  "pointSize": 1,
+  "drawGrid": true,
+  "perspectiveEnabled": true,
+  "fineGridEnabled": false,
+  "aPos": [
+    0.8999999761581421,
+    0.8999999761581421,
+    0.8999999761581421
+  ],
+  "projectionsVisibility": [
+    0,
+    0,
+    0
+  ],
+  "lineProjectionOpacity": 0.1,
+  "lineProjectionWidth": 1,
+  "pointProjectionOpacity": 0.1,
+  "pointProjectionSize": 1,
+  "enableAA": false,
+  "globalColors": true,
+  "linesDepthTest": false,
+  "pointsDepthTest": false,
+  "invertColors": false,
+  "autoSizeOe": true,
+  "rayFlag": [
+    1,
+    2,
+    3
+  ],
+  "showLostRays": false,
+  "showLocalAxes": false,
+  "showContours": false,
+  "showInternalBeam": true,
+  "renderPlateSides": true,
+  "showElectronTrajectory": false,
+  "trajectoryWithEmittance": false,
+  "oeThickness": 5.0,
+  "oeThicknessForce": null,
+  "slitThicknessFraction": 50.0,
+  "apertureBladeWidth": 5.0,
+  "apertureDefaultSpan": 10.0,
+  "apertureThickness": 1.0,
+  "electronEnvelopeStep": 10.0,
+  "electronEnvelopeSize": 3.0,
+  "maxLen": 987.5030622789096,
+  "fontSize": 5,
+  "labelCoordPrec": 1,
+  "tiles": [
+    25,
+    25
+  ],
+  "geomSrcParam": {
+    "shape": "sphere",
+    "minSize": 1.0,
+    "radius": 2,
+    "stacks": 8,
+    "slices": 12,
+    "spikeScale": 5,
+    "faceColor": [
+      0.1,
+      0.9,
+      0.9,
+      1
+    ],
+    "edgeColor": [
+      1,
+      0,
+      1,
+      1
+    ]
+  },
+  "magnetShape": {
+    "gap": 10,
+    "period": 40,
+    "dx": 40,
+    "dy": 40,
+    "dz": 10
+  },
+  "size": [
+    0,
+    31,
+    1763,
+    1262
+  ],
+  "sizeGL": [
+    1667,
+    0
+  ]
+}

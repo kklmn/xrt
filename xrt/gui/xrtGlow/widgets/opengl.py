@@ -1745,9 +1745,10 @@ class xrtGlWidget(qt.QOpenGLWidget):
         if inputIndices is not None:
             indexOwner = self._input_segment_buffers(
                 beamTag, target, targetvbo, inputIndices)
-            if indexOwner['offset']:
+            firstVertex = int(indexOwner['offset'])
+            if firstVertex:
                 offset = c_void_p(
-                    indexOwner['offset'] * 3 * np.dtype(np.float32).itemsize)
+                    firstVertex * 3 * np.dtype(np.float32).itemsize)
         if target is not None:
             targetvbo['position'].bind()
             gl.glVertexAttribPointer(3, 3, gl.GL_FLOAT, gl.GL_FALSE, 0, offset)
