@@ -6,7 +6,7 @@ import queue
 
 from ._sets_units import (
     derivedArgSet, renderOnlyArgSet, compoundArgs, diagnosticArgs)
-from ._flow_utils import parametrize, format_energy_input
+from ._flow_utils import parametrize, format_energy_input, beam_input_ids
 from .singletons import is_sequence
 
 from .beamline import BeamLine, _DEBUG_
@@ -341,7 +341,9 @@ class MessageHandler:
                 if hasattr(element, 'propagate') and \
                         objuuid in self.bl.flowU:
                     kwargs = list(self.bl.flowU[objuuid].values())[0]
-                    modifiedEl = kwargs['beam']
+                    sources = beam_input_ids(kwargs.get('beam'))
+                    modifiedEl = next((eid for eid in self.bl.flowU
+                                       if eid in sources), objuuid)
                 else:
                     modifiedEl = objuuid
 
@@ -437,12 +439,19 @@ class MessageHandler:
     def handle_flow(self, message):
         oeuuid = message.get('uuid')
         kwargs = message.get('kwargs')
-#        print("handle_flow", message)
+        previous = {
+            source for params in self.bl.flowU.get(oeuuid, {}).values()
+            for source in beam_input_ids(params.get('beam'))}
         self.bl.update_flow_from_json(oeuuid, kwargs)
         if self.autoUpdate:
             self.bl.sort_flow()
             self.needUpdate = True
-            self.startEl = oeuuid
+            current = {
+                source for params in self.bl.flowU.get(oeuuid, {}).values()
+                for source in beam_input_ids(params.get('beam'))}
+            affected = previous.symmetric_difference(current) | {oeuuid}
+            self.startEl = next((eid for eid in self.bl.flowU
+                                 if eid in affected), oeuuid)
 
     def handle_delete(self, message):
         objuuid = message.get("uuid")

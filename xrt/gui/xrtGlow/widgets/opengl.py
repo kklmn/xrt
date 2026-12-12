@@ -7,6 +7,7 @@ Created on Tue Jan 27 13:21:08 2026
 import os
 import copy
 import queue
+from ctypes import c_void_p
 import numpy as np
 from functools import partial
 from multiprocessing import Process, Queue
@@ -1496,7 +1497,7 @@ class xrtGlWidget(qt.QOpenGLWidget):
         vao.release()
 
         vboStore = {}
-        vboStore['beamLen'] = min(MAXRAYS, len(beam.x))
+        vboStore['beamLen'] = len(beam.x)
 
         vboStore['vbo'] = vbo
         vboStore['vao'] = vao
@@ -1516,6 +1517,7 @@ class xrtGlWidget(qt.QOpenGLWidget):
 
         vbo = beamBuffer.get('vbo')
         if vbo is not None:
+            self._clear_input_segment_buffers(vbo)
             for buffKey in ['position', 'color',
                             'intensity']:
                 buff = vbo.get(buffKey)
@@ -1641,6 +1643,7 @@ class xrtGlWidget(qt.QOpenGLWidget):
             return
 
         beamvbo = self.beamBufferDict[beamTag]['vbo']
+        self._clear_input_segment_buffers(beamvbo)
         data = np.dstack((beam.x, beam.y, beam.z)).copy()
         dataColor = self.getColorData(beam, beamTag)
         intensity = np.float32(beam.Jss+beam.Jpp).copy()
@@ -1668,8 +1671,39 @@ class xrtGlWidget(qt.QOpenGLWidget):
             len(goodRays) > 0 else 0
 
         self.beamBufferDict[beamTag]['iMax'] = beam.iMax
+        self.beamBufferDict[beamTag]['beamLen'] = len(beam.x)
 
-    def render_beam(self, beamTag, model, view, projection, target=None):
+    @staticmethod
+    def _clear_input_segment_buffers(vbo):
+        for branch in vbo.pop('input_segments', {}).values():
+            for buffer in branch['indices_by_flag'].values():
+                buffer.destroy()
+
+    def _input_segment_buffers(self, beamTag, target, targetVbo, indices):
+        branches = targetVbo.setdefault('input_segments', {})
+        if beamTag not in branches:
+            sourceIndex, targetIndex = indices
+            beam = self.beamline.beamsDictU[target[0]][target[1]]
+            states = beam.state[targetIndex]
+            offset = targetIndex.start if isinstance(targetIndex, slice) else 0
+            if isinstance(sourceIndex, slice):
+                sourceIndex = np.arange(len(states), dtype=np.uint32)
+            element = self.beamline.oesDict[target[0]][0]
+            buffers = {}
+            lengths = {}
+            for flag in (1, 2, 3, 4):
+                state = getattr(element, 'lostNum', None) if flag == 4 else flag
+                if state is not None:
+                    selected = sourceIndex[states == state]
+                    if len(selected):
+                        buffers[flag] = create_qt_buffer(selected, isIndex=True)
+                        lengths[flag] = len(selected)
+            branches[beamTag] = {'indices_by_flag': buffers,
+                                 'rayLen_by_flag': lengths, 'offset': offset}
+        return branches[beamTag]
+
+    def render_beam(self, beamTag, model, view, projection, target=None,
+                    inputIndices=None):
         """beam: ('oeuuid', 'beamKey') """
         shader =\
             self.shaderBeam if target is not None else self.shaderFootprint
@@ -1693,13 +1727,31 @@ class xrtGlWidget(qt.QOpenGLWidget):
         if target is not None and targetvbo is None:
             return
 
+        if inputIndices is not None:
+            sourceIndex, targetIndex = inputIndices
+            sourceLength = beamBuffers['beamLen']
+            if isinstance(sourceIndex, slice):
+                if sourceLength != targetIndex.stop - targetIndex.start:
+                    return
+            elif len(sourceIndex) and sourceIndex[-1] >= sourceLength:
+                return
+
         shader.bind()
 
         beamvao.bind()
 
+        indexOwner = targetvbo if target is not None else beamvbo
+        offset = None
+        if inputIndices is not None:
+            indexOwner = self._input_segment_buffers(
+                beamTag, target, targetvbo, inputIndices)
+            firstVertex = int(indexOwner['offset'])
+            if firstVertex:
+                offset = c_void_p(
+                    firstVertex * 3 * np.dtype(np.float32).itemsize)
         if target is not None:
             targetvbo['position'].bind()
-            gl.glVertexAttribPointer(3, 3, gl.GL_FLOAT, gl.GL_FALSE, 0, None)
+            gl.glVertexAttribPointer(3, 3, gl.GL_FLOAT, gl.GL_FALSE, 0, offset)
             gl.glEnableVertexAttribArray(3)
 
         modelStart = copy.deepcopy(model)
@@ -1717,7 +1769,8 @@ class xrtGlWidget(qt.QOpenGLWidget):
                 modelEnd = copy.deepcopy(model)
                 oeIndex = int(target[1] == 'beamLocal2')
                 oeOrientation = self.meshDict[enduuid].transMatrix[oeIndex]
-                modelEnd *= oeOrientation
+                if 'Global' not in target[1]:
+                    modelEnd *= oeOrientation
 
         shader.setUniformValue("modelStart", modelStart)
         if target is not None:
@@ -1788,8 +1841,6 @@ class xrtGlWidget(qt.QOpenGLWidget):
         if self.showLostRays:
             activeFlags.add(4)
         activeFlags = sorted(activeFlags & {1, 2, 3, 4})
-        indexOwner = targetvbo if target is not None else beamvbo
-
         for rayFlag in activeFlags:
             arrLen = indexOwner['rayLen_by_flag'].get(rayFlag, 0)
             if arrLen <= 0:
@@ -2708,8 +2759,8 @@ class xrtGlWidget(qt.QOpenGLWidget):
             if self.renderingMode == 'dynamic':
                 for eluuid, operations in self.beamline.flowU.items():
                     for kwargset in operations.values():
-                        if 'beam' in kwargset:
-                            sourceuuid = kwargset['beam']
+                        sources = raycing.beam_input_ids(kwargset.get('beam'))
+                        for sourceuuid in sources:
                             item = self.parent.getItem(sourceuuid, 'beam',
                                                        eluuid)
                             if item is None or item.checkState() != 2:
@@ -2738,12 +2789,20 @@ class xrtGlWidget(qt.QOpenGLWidget):
                             elif 'beamGlobal' in beamEndDict:
                                 endField = 'beamGlobal'
 
+                            endBeam = beamEndDict.get(endField)
+                            if endBeam is None:
+                                continue
+                            indices = getattr(
+                                endBeam, '_inputRayIndices', {}).get(sourceuuid)
+                            if len(sources) > 1 and indices is None:
+                                continue
                             beamStart = (sourceuuid, startField)
                             beamEnd = (eluuid, endField)
                             try:
                                 self.render_beam(beamStart, mMMLoc,
                                                  self.mView, self.mProj,
-                                                 target=beamEnd)
+                                                 target=beamEnd,
+                                                 inputIndices=indices)
                             except Exception as e:
                                 print(e)
 
@@ -3226,17 +3285,17 @@ class xrtGlWidget(qt.QOpenGLWidget):
                 return None, None
             return tmpDist, cProjTmp
 
-        def beamCM(beam, tmatr=None):
+        def beamCM(beam, tmatr=None, indices=slice(None)):
             if beam is None:
                 return None
             try:
-                state = np.asarray(beam.state)
+                state = beam.state[indices]
                 good = (state == 1) | (state == 2)
                 if not np.any(good):
                     return None
-                cm = np.array([np.mean(beam.x[good]),
-                               np.mean(beam.y[good]),
-                               np.mean(beam.z[good])], dtype=float)
+                cm = np.array([np.mean(beam.x[indices][good]),
+                               np.mean(beam.y[indices][good]),
+                               np.mean(beam.z[indices][good])], dtype=float)
                 if not np.all(np.isfinite(cm)):
                     return None
                 if tmatr is not None:
@@ -3312,7 +3371,7 @@ class xrtGlWidget(qt.QOpenGLWidget):
                             'beam' not in kwargset:
                         continue
 
-                    tmpSource = kwargset['beam']
+                    sources = raycing.beam_input_ids(kwargset['beam'])
                     p1 = None
 
                     if 'beamLocal1' in beamDict:
@@ -3341,23 +3400,25 @@ class xrtGlWidget(qt.QOpenGLWidget):
                                 bEndCenter = p2
                                 cProj = cProjTmp
 
-                    try:
-                        sourceDict = beamsDictU.get(tmpSource)
-                    except TypeError:
-                        sourceDict = None
-                    if sourceDict is None:
-                        continue
-
-                    beamStart = sourceDict.get('beamGlobal')
-                    bStart0 = beamCM(beamStart)
                     beamEnd = beamDict.get(
                             'beamLocal1', beamDict.get('beamLocal', None))
-                    bEnd0 = p1 if p1 is not None else beamCM(beamEnd, tm)
-                    if bStart0 is not None and bEnd0 is not None:
+                    mapping = getattr(beamEnd, '_inputRayIndices', {})
+                    for source in sources:
+                        beamStart = beamsDictU.get(source, {}).get('beamGlobal')
+                        pair = mapping.get(source)
+                        if len(sources) > 1 and pair is None:
+                            continue
+                        startIndex, endIndex = pair or (slice(None), slice(None))
+                        bStart0 = beamCM(beamStart, indices=startIndex)
+                        bEnd0 = beamCM(beamEnd, tm, endIndex)
+                        if bStart0 is None or bEnd0 is None:
+                            continue
                         tmpDist, cProjTmp = find_nearest_line(bStart0, bEnd0)
                         if tmpDist is not None and tmpDist < dist:
                             dist = tmpDist
-                            beamToExpose = beamStart
+                            beamToExpose = (rsources.Beam(copyFrom=beamStart)
+                                            .filter_by_index(startIndex)
+                                            if pair is not None else beamStart)
                             bStartCenter = bStart0
                             bEndCenter = bEnd0
                             cProj = cProjTmp

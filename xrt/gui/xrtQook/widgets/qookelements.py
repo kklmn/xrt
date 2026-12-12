@@ -273,11 +273,12 @@ class XrtQookElements(XrtQookBase):
                     (arg, value) for arg, value in methodInputDict.items()
                     if arg not in hiddenParams)
             if 'beam' in methodInputDict:
-                fModel0 = qt.MultiColumnFilterProxy(
-                        {1: 'Global', 2: methodInputDict['beam']})
-                fModel0.setSourceModel(self.beamModel)
-                beamName = fModel0.data(fModel0.index(0, 0))
-                methodInputDict['beam'] = beamName
+                refs = raycing.beam_input_ids(methodInputDict['beam'])
+                names = [_getBeamName(self.beamModel, ref, 'beamGlobal')
+                         for ref in refs]
+                names = [name for name in names if name is not None]
+                methodInputDict['beam'] = names if len(names) > 1 else (
+                    names[0] if names else 'None')
         else:
             methodInputDict = OrderedDict()
             for pName, pVal in self.getParams(name):

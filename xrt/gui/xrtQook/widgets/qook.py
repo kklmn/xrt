@@ -406,9 +406,11 @@ class XrtQook(QookScanMixin, XrtQookElements):
 
     def updateBeamline(self, item=None, newElement=None, newOrder=False):
         def beamToUuid(beamName):
-            for ib in range(self.beamModel.rowCount()):
-                if self.beamModel.item(ib, 0).text() == beamName:
-                    return self.beamModel.item(ib, 2).text()
+            names = raycing.beam_input_ids(beamName)
+            ids = [self.beamModel.item(ib, 2).text()
+                   for name in names for ib in range(self.beamModel.rowCount())
+                   if self.beamModel.item(ib, 0).text() == name]
+            return ids if len(ids) > 1 else (ids[0] if ids else None)
 
         def buildMethodDict(mItem):
             methKWArgs = OrderedDict()
@@ -739,10 +741,11 @@ if __name__ == '__main__':
         activeFlow = set()
         for oeid, operations in self.beamLine.flowU.items():
             for methodName, methodArgs in operations.items():
+                sources = raycing.beam_input_ids(methodArgs.get('beam'))
                 if methodName == 'shine':
                     active = True
                 else:
-                    active = methodArgs.get('beam') in activeFlow
+                    active = bool(sources) and activeFlow.issuperset(sources)
                 if active:
                     activeFlow.add(oeid)
 
@@ -823,6 +826,11 @@ if __name__ == '__main__':
                                 arg_def = methodParams[paraname].default
                                 paravalue = self.getParamItemValue(
                                     mItem.child(iep, 1))
+                                if paraname == 'beam':
+                                    names = raycing.beam_input_ids(paravalue)
+                                    paravalue = '[' + ', '.join(names) + ']' \
+                                        if len(names) > 1 else (
+                                            names[0] if names else 'None')
                                 if paravalue != str(arg_def):
                                     ierun += '\n{2}{0}={1},'.format(
                                         paraname, paravalue, myTab*2)

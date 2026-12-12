@@ -65,7 +65,7 @@ from ._named_arrays import NamedArrayFactory, Center, Limits, Opening, Image2D
 from ._flow_utils import (
     normalize_mu,
     auto_units_angle, auto_units_angle_with_energy, append_to_flow,
-    append_to_flow_decorator, set_name, to_valid_var_name,
+    append_to_flow_decorator, beam_input_ids, set_name, to_valid_var_name,
     vec_to_quat, multiply_quats,
     quat_vec_rotate, get_init_val, get_params, parametrize,
     normalize_ref, ref_kind_for_arg,

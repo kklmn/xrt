@@ -6,22 +6,22 @@
 		<Ti_global type="flat"></Ti_global>
 		<Ti_local1 type="flat"></Ti_local1>
 		<Ti_local2 type="flat"></Ti_local2>
+		<Exit_screen_local type="flat"></Exit_screen_local>
+		<Mo_global type="flat"></Mo_global>
+		<Mo_local1 type="flat"></Mo_local1>
+		<Mo_local2 type="flat"></Mo_local2>
 		<Fe_global type="flat"></Fe_global>
 		<Fe_local1 type="flat"></Fe_local1>
 		<Fe_local2 type="flat"></Fe_local2>
+		<Au_global type="flat"></Au_global>
+		<Au_local1 type="flat"></Au_local1>
+		<Au_local2 type="flat"></Au_local2>
 		<Ni_global type="flat"></Ni_global>
 		<Ni_local1 type="flat"></Ni_local1>
 		<Ni_local2 type="flat"></Ni_local2>
 		<Cu_global type="flat"></Cu_global>
 		<Cu_local1 type="flat"></Cu_local1>
 		<Cu_local2 type="flat"></Cu_local2>
-		<Au_global type="flat"></Au_global>
-		<Au_local1 type="flat"></Au_local1>
-		<Au_local2 type="flat"></Au_local2>
-		<Mo_global type="flat"></Mo_global>
-		<Mo_local1 type="flat"></Mo_local1>
-		<Mo_local2 type="flat"></Mo_local2>
-		<Exit_screen_local type="flat"></Exit_screen_local>
 	</Beams>
 	<Materials type="prop">
 		<Titanium type="value">
@@ -121,7 +121,7 @@
 			<height type="param">0.0</height>
 			<alignE type="param">auto</alignE>
 			<name type="param">beamLine</name>
-			<description type="param"></description>
+			<description type="param">None</description>
 		</properties>
 		<_object type="param">xrt.backends.raycing.BeamLine</_object>
 		<Six_line_source type="value">
@@ -163,12 +163,12 @@
 				</output>
 			</shine>
 		</Six_line_source>
-		<Ti type="value">
+		<Cu type="value">
 			<properties type="prop">
 				<t type="param">0.01</t>
 				<wedgeAngle type="param">0</wedgeAngle>
 				<bl type="param">beamLine</bl>
-				<name type="param">Ti</name>
+				<name type="param">Cu</name>
 				<center type="param">[0.0, 0.0, 0.0]</center>
 				<pitch type="param">0</pitch>
 				<roll type="param">0</roll>
@@ -180,7 +180,7 @@
 				<extraYaw type="param">0</extraYaw>
 				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
 				<alarmLevel type="param">None</alarmLevel>
-				<material type="param">Titanium</material>
+				<material type="param">Copper</material>
 				<figureError type="param">None</figureError>
 				<alpha type="param">None</alpha>
 				<limPhysX type="param">[-10.0, 10.0]</limPhysX>
@@ -194,7 +194,7 @@
 				<targetOpenCL type="param">None</targetOpenCL>
 				<precisionOpenCL type="param">float32</precisionOpenCL>
 				<mount type="param">Foil_carousel</mount>
-				<mountOffset type="param">{'center': [0.0, 60.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mountOffset type="param">{'center': [0.0, -60.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
 				<renderColor type="param">auto</renderColor>
 				<renderOptions type="param">{'thickness': 0.01}</renderOptions>
 			</properties>
@@ -205,39 +205,108 @@
 				</parameters>
 				<_object type="param">xrt.backends.raycing.oes.refractive.Plate.double_refract</_object>
 				<output type="prop">
-					<beamGlobal type="param">Ti_global</beamGlobal>
-					<beamLocal1 type="param">Ti_local1</beamLocal1>
-					<beamLocal2 type="param">Ti_local2</beamLocal2>
+					<beamGlobal type="param">Cu_global</beamGlobal>
+					<beamLocal1 type="param">Cu_local1</beamLocal1>
+					<beamLocal2 type="param">Cu_local2</beamLocal2>
 				</output>
 			</double_refract>
-		</Ti>
-		<Exit_screen type="value">
+		</Cu>
+		<Ni type="value">
 			<properties type="prop">
+				<t type="param">0.01</t>
+				<wedgeAngle type="param">0</wedgeAngle>
 				<bl type="param">beamLine</bl>
-				<name type="param">Exit_screen</name>
-				<center type="param">[0.0, 1000.0, 0.0]</center>
-				<x type="param">auto</x>
-				<z type="param">auto</z>
-				<compressX type="param">None</compressX>
-				<compressZ type="param">None</compressZ>
-				<limPhysX type="param">[0.0, 0.0]</limPhysX>
-				<limPhysY type="param">[0.0, 0.0]</limPhysY>
-				<mount type="param">None</mount>
-				<mountOffset type="param">None</mountOffset>
-				<renderOptions type="param">{'width': 30.0, 'height': 30.0}</renderOptions>
+				<name type="param">Ni</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<positionRoll type="param">0</positionRoll>
+				<rotationSequence type="param">RxRyRz</rotationSequence>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<alarmLevel type="param">None</alarmLevel>
+				<material type="param">Nickel</material>
+				<figureError type="param">None</figureError>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-10.0, 10.0]</limPhysX>
+				<limOptX type="param">None</limOptX>
+				<limPhysY type="param">[-10.0, 10.0]</limPhysY>
+				<limOptY type="param">None</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">rect</shape>
+				<gratingDensity type="param">None</gratingDensity>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float32</precisionOpenCL>
+				<mount type="param">Foil_carousel</mount>
+				<mountOffset type="param">{'center': [51.96, -30.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': -2.0944, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'thickness': 0.01}</renderOptions>
 			</properties>
-			<_object type="param">xrt.backends.raycing.screens.Screen</_object>
-			<expose type="prop">
+			<_object type="param">xrt.backends.raycing.oes.refractive.Plate</_object>
+			<double_refract type="prop">
 				<parameters type="prop">
-					<beam type="param">Ti_global</beam>
-					<onlyPositivePath type="param">False</onlyPositivePath>
+					<beam type="param">Six_line_source_global</beam>
 				</parameters>
-				<_object type="param">xrt.backends.raycing.screens.Screen.expose</_object>
+				<_object type="param">xrt.backends.raycing.oes.refractive.Plate.double_refract</_object>
 				<output type="prop">
-					<beamLocal type="param">Exit_screen_local</beamLocal>
+					<beamGlobal type="param">Ni_global</beamGlobal>
+					<beamLocal1 type="param">Ni_local1</beamLocal1>
+					<beamLocal2 type="param">Ni_local2</beamLocal2>
 				</output>
-			</expose>
-		</Exit_screen>
+			</double_refract>
+		</Ni>
+		<Au type="value">
+			<properties type="prop">
+				<t type="param">0.01</t>
+				<wedgeAngle type="param">0</wedgeAngle>
+				<bl type="param">beamLine</bl>
+				<name type="param">Au</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<positionRoll type="param">0</positionRoll>
+				<rotationSequence type="param">RxRyRz</rotationSequence>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<alarmLevel type="param">None</alarmLevel>
+				<material type="param">Gold</material>
+				<figureError type="param">None</figureError>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-10.0, 10.0]</limPhysX>
+				<limOptX type="param">None</limOptX>
+				<limPhysY type="param">[-10.0, 10.0]</limPhysY>
+				<limOptY type="param">None</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">rect</shape>
+				<gratingDensity type="param">None</gratingDensity>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float32</precisionOpenCL>
+				<mount type="param">Foil_carousel</mount>
+				<mountOffset type="param">{'center': [-51.96, -30.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 2.0943951023931953, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'thickness': 0.01}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.oes.refractive.Plate</_object>
+			<double_refract type="prop">
+				<parameters type="prop">
+					<beam type="param">Six_line_source_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.oes.refractive.Plate.double_refract</_object>
+				<output type="prop">
+					<beamGlobal type="param">Au_global</beamGlobal>
+					<beamLocal1 type="param">Au_local1</beamLocal1>
+					<beamLocal2 type="param">Au_local2</beamLocal2>
+				</output>
+			</double_refract>
+		</Au>
 		<Mo type="value">
 			<properties type="prop">
 				<t type="param">0.01</t>
@@ -334,12 +403,12 @@
 				</output>
 			</double_refract>
 		</Fe>
-		<Au type="value">
+		<Ti type="value">
 			<properties type="prop">
 				<t type="param">0.01</t>
 				<wedgeAngle type="param">0</wedgeAngle>
 				<bl type="param">beamLine</bl>
-				<name type="param">Au</name>
+				<name type="param">Ti</name>
 				<center type="param">[0.0, 0.0, 0.0]</center>
 				<pitch type="param">0</pitch>
 				<roll type="param">0</roll>
@@ -351,7 +420,7 @@
 				<extraYaw type="param">0</extraYaw>
 				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
 				<alarmLevel type="param">None</alarmLevel>
-				<material type="param">Gold</material>
+				<material type="param">Titanium</material>
 				<figureError type="param">None</figureError>
 				<alpha type="param">None</alpha>
 				<limPhysX type="param">[-10.0, 10.0]</limPhysX>
@@ -365,7 +434,7 @@
 				<targetOpenCL type="param">None</targetOpenCL>
 				<precisionOpenCL type="param">float32</precisionOpenCL>
 				<mount type="param">Foil_carousel</mount>
-				<mountOffset type="param">{'center': [-51.96, -30.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 2.0943951023931953, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mountOffset type="param">{'center': [0.0, 60.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
 				<renderColor type="param">auto</renderColor>
 				<renderOptions type="param">{'thickness': 0.01}</renderOptions>
 			</properties>
@@ -376,108 +445,39 @@
 				</parameters>
 				<_object type="param">xrt.backends.raycing.oes.refractive.Plate.double_refract</_object>
 				<output type="prop">
-					<beamGlobal type="param">Au_global</beamGlobal>
-					<beamLocal1 type="param">Au_local1</beamLocal1>
-					<beamLocal2 type="param">Au_local2</beamLocal2>
+					<beamGlobal type="param">Ti_global</beamGlobal>
+					<beamLocal1 type="param">Ti_local1</beamLocal1>
+					<beamLocal2 type="param">Ti_local2</beamLocal2>
 				</output>
 			</double_refract>
-		</Au>
-		<Ni type="value">
+		</Ti>
+		<Exit_screen type="value">
 			<properties type="prop">
-				<t type="param">0.01</t>
-				<wedgeAngle type="param">0</wedgeAngle>
 				<bl type="param">beamLine</bl>
-				<name type="param">Ni</name>
-				<center type="param">[0.0, 0.0, 0.0]</center>
-				<pitch type="param">0</pitch>
-				<roll type="param">0</roll>
-				<yaw type="param">0</yaw>
-				<positionRoll type="param">0</positionRoll>
-				<rotationSequence type="param">RxRyRz</rotationSequence>
-				<extraPitch type="param">0</extraPitch>
-				<extraRoll type="param">0</extraRoll>
-				<extraYaw type="param">0</extraYaw>
-				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
-				<alarmLevel type="param">None</alarmLevel>
-				<material type="param">Nickel</material>
-				<figureError type="param">None</figureError>
-				<alpha type="param">None</alpha>
-				<limPhysX type="param">[-10.0, 10.0]</limPhysX>
-				<limOptX type="param">None</limOptX>
-				<limPhysY type="param">[-10.0, 10.0]</limPhysY>
-				<limOptY type="param">None</limOptY>
-				<isParametric type="param">False</isParametric>
-				<shape type="param">rect</shape>
-				<gratingDensity type="param">None</gratingDensity>
-				<shouldCheckCenter type="param">False</shouldCheckCenter>
-				<targetOpenCL type="param">None</targetOpenCL>
-				<precisionOpenCL type="param">float32</precisionOpenCL>
-				<mount type="param">Foil_carousel</mount>
-				<mountOffset type="param">{'center': [51.96, -30.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': -2.0944, 'rotationSequence': 'RzRyRx'}</mountOffset>
-				<renderColor type="param">auto</renderColor>
-				<renderOptions type="param">{'thickness': 0.01}</renderOptions>
+				<name type="param">Exit_screen</name>
+				<center type="param">[0.0, 1000.0, 0.0]</center>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<compressX type="param">None</compressX>
+				<compressZ type="param">None</compressZ>
+				<limPhysX type="param">[0.0, 0.0]</limPhysX>
+				<limPhysY type="param">[0.0, 0.0]</limPhysY>
+				<mount type="param">None</mount>
+				<mountOffset type="param">None</mountOffset>
+				<renderOptions type="param">{'width': 30.0, 'height': 30.0}</renderOptions>
 			</properties>
-			<_object type="param">xrt.backends.raycing.oes.refractive.Plate</_object>
-			<double_refract type="prop">
+			<_object type="param">xrt.backends.raycing.screens.Screen</_object>
+			<expose type="prop">
 				<parameters type="prop">
-					<beam type="param">Six_line_source_global</beam>
+					<beam type="param">['Ti_global', 'Mo_global', 'Fe_global', 'Au_global', 'Ni_global', 'Cu_global']</beam>
+					<onlyPositivePath type="param">False</onlyPositivePath>
 				</parameters>
-				<_object type="param">xrt.backends.raycing.oes.refractive.Plate.double_refract</_object>
+				<_object type="param">xrt.backends.raycing.screens.Screen.expose</_object>
 				<output type="prop">
-					<beamGlobal type="param">Ni_global</beamGlobal>
-					<beamLocal1 type="param">Ni_local1</beamLocal1>
-					<beamLocal2 type="param">Ni_local2</beamLocal2>
+					<beamLocal type="param">Exit_screen_local</beamLocal>
 				</output>
-			</double_refract>
-		</Ni>
-		<Cu type="value">
-			<properties type="prop">
-				<t type="param">0.01</t>
-				<wedgeAngle type="param">0</wedgeAngle>
-				<bl type="param">beamLine</bl>
-				<name type="param">Cu</name>
-				<center type="param">[0.0, 0.0, 0.0]</center>
-				<pitch type="param">0</pitch>
-				<roll type="param">0</roll>
-				<yaw type="param">0</yaw>
-				<positionRoll type="param">0</positionRoll>
-				<rotationSequence type="param">RxRyRz</rotationSequence>
-				<extraPitch type="param">0</extraPitch>
-				<extraRoll type="param">0</extraRoll>
-				<extraYaw type="param">0</extraYaw>
-				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
-				<alarmLevel type="param">None</alarmLevel>
-				<material type="param">Copper</material>
-				<figureError type="param">None</figureError>
-				<alpha type="param">None</alpha>
-				<limPhysX type="param">[-10.0, 10.0]</limPhysX>
-				<limOptX type="param">None</limOptX>
-				<limPhysY type="param">[-10.0, 10.0]</limPhysY>
-				<limOptY type="param">None</limOptY>
-				<isParametric type="param">False</isParametric>
-				<shape type="param">rect</shape>
-				<gratingDensity type="param">None</gratingDensity>
-				<shouldCheckCenter type="param">False</shouldCheckCenter>
-				<targetOpenCL type="param">None</targetOpenCL>
-				<precisionOpenCL type="param">float32</precisionOpenCL>
-				<mount type="param">Foil_carousel</mount>
-				<mountOffset type="param">{'center': [0.0, -60.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
-				<renderColor type="param">auto</renderColor>
-				<renderOptions type="param">{'thickness': 0.01}</renderOptions>
-			</properties>
-			<_object type="param">xrt.backends.raycing.oes.refractive.Plate</_object>
-			<double_refract type="prop">
-				<parameters type="prop">
-					<beam type="param">Six_line_source_global</beam>
-				</parameters>
-				<_object type="param">xrt.backends.raycing.oes.refractive.Plate.double_refract</_object>
-				<output type="prop">
-					<beamGlobal type="param">Cu_global</beamGlobal>
-					<beamLocal1 type="param">Cu_local1</beamLocal1>
-					<beamLocal2 type="param">Cu_local2</beamLocal2>
-				</output>
-			</double_refract>
-		</Cu>
+			</expose>
+		</Exit_screen>
 	</beamLine>
 	<FigureErrors type="prop">
 	</FigureErrors>
@@ -486,7 +486,7 @@
 			<properties type="prop">
 				<name type="param">Foil_carousel</name>
 				<axis type="param">yaw</axis>
-				<position type="param">0.0</position>
+				<position type="param">180.0</position>
 				<pivotPoint type="param">[0.0, 0.0, 0.0]</pivotPoint>
 				<crystal type="param">None</crystal>
 				<center type="param">[0.0, 500.0, -60.0]</center>
@@ -528,9 +528,10 @@
 		<afterScriptKWargs type="param">{}</afterScriptKWargs>
 		<_object type="param">xrt.runner.run_ray_tracing</_object>
 	</run_ray_tracing>
-<description>Select one of six metal foils with a rotation stage.
+<description>Select one of six metal foils with a rotation stage. The exit
+screen merges the transmitted beams from all six foil branches.
 
-Run the script to compare transmission at the six indexed positions. Use
-``--glow --angle 120`` to view the nickel position in xrtGlow. The disk is a
-schematic of the support. The six plates model the optics in the beam path.</description>
+In xrtQook, change ``Foil_carousel.position`` on the Stages tab in 60-degree
+steps to compare transmission through the foils. For example, set it to 120
+degrees to select nickel. The disk represents the support.</description>
 </Project>

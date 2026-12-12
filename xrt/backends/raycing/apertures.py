@@ -120,6 +120,20 @@ def _normalize_outer_limits(value):
     return edges or None
 
 
+_APERTURE_EDITOR_HINTS = {
+    'renderSize': _RENDER_SIZE_EDITOR_HINT,
+    'outerLimits': {
+        'editor': 'dict',
+        'title': 'Aperture outer limits',
+        'keyHeader': 'Edge',
+        'valueHeader': 'Local position (mm)',
+        'fixedKeys': _BLADE_ORDER,
+        'valueHint': {'type': 'float'},
+        'normalizeMapping': _normalize_outer_limits,
+        'preserveNone': True,
+    },
+}
+
 allArguments = ('bl', 'name', 'center', 'blades', 'vertices',
                 'outerLimits', 'x', 'z',
                 'alarmLevel', 'r', 'shadeFraction',
@@ -135,9 +149,7 @@ class _ApertureBase:
 
     @staticmethod
     def get_argument_editor_hint(argName):
-        if argName == 'renderSize':
-            return _RENDER_SIZE_EDITOR_HINT
-        return None
+        return _APERTURE_EDITOR_HINTS.get(argName)
 
     @property
     def outerLimits(self):

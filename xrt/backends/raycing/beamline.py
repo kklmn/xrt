@@ -202,7 +202,7 @@ from ._flow_utils import (
     create_paramdict_mat, get_init_val, get_init_kwargs, get_obj_str,
     create_paramdict_fe, is_auto_align_value, get_auto_align_energy,
     normalize_string_input, normalize_ref, auto_units_angle,
-    limited_source_rays)
+    limited_source_rays, beam_input_ids)
 from ._rotate import rotate_z, rotate_beam
 from ._named_arrays import Center
 
@@ -636,9 +636,10 @@ class BeamLine(object):
 
         if any(autoCenter) or autoPitch or autoBragg:
             good = (beam.state == 1) | (beam.state == 2)
-            if self.flowSource == 'Qook':
+            useCenterRay = (self.flowSource == 'Qook' and
+                            len(beam.state) > 0 and beam.state[0] > 0)
+            if useCenterRay:
                 beam.state[0] = 1
-#                beam.E[0] = alignE
             intensity = beam.Jss[good] + beam.Jpp[good]
             totalI = np.sum(intensity)
             inBeam = AlignmentBeam()
@@ -651,7 +652,7 @@ class BeamLine(object):
                 try:
                     setattr(inBeam, fieldName,
                             np.ones(2) * fNorm)
-                    if self.flowSource == 'Qook':
+                    if useCenterRay:
                         field[0] = fNorm
                         setattr(inBeam, fieldName, field)
                 except Exception:
@@ -663,7 +664,7 @@ class BeamLine(object):
             inBeam.b[0] /= dirNorm
             inBeam.c[0] /= dirNorm
 
-            if self.flowSource == 'Qook':
+            if useCenterRay:
                 beam.a[0] /= dirNorm
                 beam.b[0] /= dirNorm
                 beam.c[0] /= dirNorm
@@ -848,14 +849,6 @@ class BeamLine(object):
         result = []
         newFlow = OrderedDict()
 
-        def get_beam_id(oeid):
-            methDict = self.flowU.get(oeid)
-            if methDict is None:
-                return None
-            for kwargs in methDict.values():
-                sourceid = kwargs.get('beam')
-                return sourceid
-
         def dfs(oeid):
             visited.add(oeid)
             for rcv in receivers.get(oeid, []):
@@ -873,32 +866,47 @@ class BeamLine(object):
             else:
                 return 0
 
-            eid1c = np.array(getattr(obj1, 'center', [0, 0, 0]))
-            eid2c = np.array(getattr(obj2, 'center', [0, 0, 0]))
-
             try:
-                dist = np.linalg.norm(eid1c - eid2c)
-            except Exception:
-                dist = 0
-
-            return dist
+                centers = [
+                    np.asarray([np.nan if coord == 'auto' else coord
+                                for coord in getattr(obj, 'center', (0, 0, 0))],
+                               dtype=float)
+                    for obj in (obj1, obj2)]
+                delta = centers[0] - centers[1]
+                return np.linalg.norm(delta[np.isfinite(delta)])
+            except (TypeError, ValueError):
+                return 0
 
         receivers = {}
-        for oeid in self.flowU:
-            sourceid = get_beam_id(oeid)
-            if sourceid is not None:
-                receivers.setdefault(sourceid, []).append(oeid)
+        for oeid, methods in self.flowU.items():
+            for kwargs in methods.values():
+                for sourceid in beam_input_ids(kwargs.get('beam')):
+                    receivers.setdefault(sourceid, []).append(oeid)
 
         for sourceid, rcv in receivers.items():
             if sourceid in self.flowU:
                 rcv.sort(key=lambda oid: distance(oid, sourceid), reverse=True)
 
+        # In-place apertures filter the upstream beam read by farther
+        # receivers. These dependencies also apply when receivers merge beams.
+        siblings = [(sourceid, tuple(rcv)) for sourceid, rcv in receivers.items()
+                    if sourceid in self.flowU]
+        for sourceid, rcv in siblings:
+            for i, oeid in enumerate(rcv):
+                params = self.flowU[oeid].get('propagate')
+                if (params is not None and not params.get('needNewGlobal') and
+                        beam_input_ids(params.get('beam')) == (sourceid,)):
+                    apertureDistance = distance(oeid, sourceid)
+                    receivers.setdefault(oeid, []).extend(
+                        receiver for receiver in rcv[:i]
+                        if distance(receiver, sourceid) > apertureDistance)
+
         orphanRoots = []
         for oeid, methDict in self.flowU.items():
             for methName, kwargs in methDict.items():
-                sourceid = kwargs.get('beam')
-                if methName != 'shine' and (
-                        sourceid is None or sourceid not in self.flowU):
+                sources = beam_input_ids(kwargs.get('beam'))
+                if methName != 'shine' and not any(
+                        sourceid in self.flowU for sourceid in sources):
                     orphanRoots.append(oeid)
                 break
 
@@ -1807,9 +1815,20 @@ class BeamLine(object):
 
         if elid in self.flowU:
             del self.flowU[elid]
+        for methods in self.flowU.values():
+            for kwargs in methods.values():
+                inputs = beam_input_ids(kwargs.get('beam'))
+                if elid in inputs:
+                    remaining = [source for source in inputs if source != elid]
+                    kwargs['beam'] = remaining if len(remaining) > 1 else (
+                        remaining[0] if remaining else None)
 
         if elid in self.beamsDictU:
             del self.beamsDictU[elid]
+
+        for beamName, (oeid, _) in list(self.beamNamesDict.items()):
+            if oeid == elid:
+                del self.beamNamesDict[beamName]
 
         if elid in self.oesDict:
             del self.oesDict[elid]
@@ -1929,19 +1948,20 @@ class BeamLine(object):
                 continue
             else:
                 fArgs = {}
-                for argName, argVal in methArgs['parameters'].items():
+                for argName, argVal in (methArgs.get('parameters') or {}).items():
                     if argName == "beam":
-                        if is_valid_uuid(argVal):
-                            fArgs[argName] = argVal
-                        elif argVal == 'None' or argVal is None:
-                            fArgs[argName] = None
-                        else:
-                            beamTag = self.beamNamesDict.get(str(argVal))
-                            if beamTag is not None:
-                                fArgs[argName] = beamTag[0]
+                        inputs = []
+                        for beamRef in beam_input_ids(argVal):
+                            if is_valid_uuid(beamRef):
+                                inputs.append(beamRef)
                             else:
-                                print(argVal, "missing in beamNamesDict")
-                                return
+                                beamTag = self.beamNamesDict.get(str(beamRef))
+                                if beamTag is None:
+                                    print(beamRef, "missing in beamNamesDict")
+                                    return
+                                inputs.append(beamTag[0])
+                        fArgs[argName] = inputs if len(inputs) > 1 else (
+                            inputs[0] if inputs else None)
                     else:
                         fArgs[argName] = parametrize(argVal)
 
