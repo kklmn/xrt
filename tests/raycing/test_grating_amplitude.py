@@ -35,6 +35,23 @@ class GratingAmplitudeTests(unittest.TestCase):
         for scan, actual in zip(allOrders, selected):
             np.testing.assert_allclose(actual, scan.diagonal())
 
+    def test_cpu_solves_only_requested_polarization(self):
+        from scipy.integrate import solve_ivp
+
+        args = dict(rho=625., order=[0, -1], **self.geometry)
+        with patch('scipy.integrate.solve_ivp', wraps=solve_ivp) as integrate:
+            both = self.material.get_amplitude(200., self.cosAlpha, **args)
+            bothCalls = integrate.call_count
+            for pol, expected in zip(('s', 'p'), both):
+                with self.subTest(pol=pol):
+                    integrate.reset_mock()
+                    actual = self.material.get_amplitude(
+                        200., self.cosAlpha, polarization=(pol,), **args)
+                    self.assertGreater(integrate.call_count, 0)
+                    self.assertLess(integrate.call_count, bothCalls)
+                    np.testing.assert_array_equal(actual[0], expected)
+                    np.testing.assert_array_equal(actual[1], expected)
+
     def test_calculator_requires_uniform_incidence(self):
         for energy, cosine in (([120., 200.], 0.1), (120., [0.1, 0.2])):
             with self.assertRaisesRegex(ValueError, 'Calculator mode'):
@@ -134,6 +151,21 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
                     self.assertEqual(run.call_args.kwargs['dimension'], rows)
                     self.assertEqual(run.call_args.args[4][0].shape, (rows, 2, columns))
                     np.testing.assert_allclose(actual, expected, atol=self.atol, rtol=0)
+
+    def test_opencl_launches_only_requested_polarization(self):
+        material = rm.Grating(substrate=rm.Material('Au', rho=19.3), truncation=5)
+        args = dict(rho=800., order=[0, -1], ucl=self.ucl,
+                    blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.))
+        reference = material.get_amplitude([180., 220.], 0.14, **args)
+        for pol, kernel, expected in zip(('s', 'p'), ('te', 'tm'), reference):
+            with self.subTest(pol=pol), \
+                    patch.object(self.ucl, 'run_parallel', wraps=self.ucl.run_parallel) as run:
+                actual = material.get_amplitude(
+                    [180., 220.], 0.14, polarization=(pol,), **args)
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0], ('get_amplitude_grating_blazed_' + kernel,))
+                np.testing.assert_allclose(actual[0], expected, atol=self.atol, rtol=0)
+                np.testing.assert_array_equal(actual[1], actual[0])
 
     def test_shared_runners_batch_one_submission(self):
         material = rm.Grating(substrate=rm.Material('Au', rho=19.3), truncation=4)
