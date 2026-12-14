@@ -38,7 +38,7 @@ class Grating(Coated):
     def __init__(self, coating=None, cThickness=0., substrate=None,
                  surfaceRoughness=0., substRoughness=0., name='',
                  truncation=15, integrationTolerance=1e-5,
-                 openCLWorkGroupSize='auto', **kwargs):
+                 openCLWorkGroupSize='auto', numpySolver='solve_ivp', **kwargs):
         """
         *coating*, *substrate*: instance of :class:`Material`
             Groove coating (optional) and substrate.
@@ -54,6 +54,11 @@ class Grating(Coated):
         *integrationTolerance*: float
             Relative and absolute tolerance of the differential solver.
 
+        *numpySolver*: 'solve_ivp' or 'expm'
+            SciPy RK45 works with both profiles. The matrix exponential is
+            available for laminar profiles, whose operators are constant
+            within each material region.
+
         *openCLWorkGroupSize*: 'auto' or a positive int
             Round the number of trial columns up to the executing kernels'
             preferred multiple within the device limits, or request a size.
@@ -64,6 +69,9 @@ class Grating(Coated):
             name=name, **kwargs)
         self.truncation = index(truncation)
         self.integrationTolerance = float(integrationTolerance)
+        if numpySolver not in ('solve_ivp', 'expm'):
+            raise ValueError("numpySolver must be 'solve_ivp' or 'expm'")
+        self.numpySolver = numpySolver
         if openCLWorkGroupSize not in (None, 'auto'):
             openCLWorkGroupSize = index(openCLWorkGroupSize)
             if openCLWorkGroupSize <= 0:
@@ -350,8 +358,14 @@ class Grating(Coated):
     def get_amplitude_grating_numpy(
             self, dimensions, permittivities, kx, beta, betaSub, cutoff, laminar,
             cThickness, cotBlaze, cotAntiblaze, tangents):
-        """Integrate the TE and TM equations with SciPy's RK45."""
-        from scipy.integrate import solve_ivp
+        """Propagate the TE and TM fields on the CPU with SciPy."""
+        useExpm = getattr(self, 'numpySolver', 'solve_ivp') == 'expm'
+        if useExpm:
+            if not laminar:
+                raise ValueError("numpySolver='expm' requires a laminar profile")
+            from scipy.linalg import expm
+        else:
+            from scipy.integrate import solve_ivp
 
         N = self.truncation
         modes = np.arange(-N, N + 1)
@@ -453,36 +467,52 @@ class Grating(Coated):
                     else:
                         growth = np.abs(betai).max()
                     count = max(1, int(np.ceil((upper-lower)*growth/3)))
+                    intervalThickness = (upper-lower)/count
+                    if useExpm:
+                        propagator = expm(intervalThickness*matrix)
+                    vacuumTransfer = None
                     layers = np.linspace(lower, upper, count + 1)
                     for bottom, end in zip(layers[:-1], layers[1:]):
-                        initial = np.block([
-                            [identity, identity],
-                            [-1j*np.diag(admittance), 1j*np.diag(admittance)]])
-                        lowerLimit = np.nextafter(bottom, end)
-                        upperLimit = np.nextafter(end, bottom)
-                        if lowerLimit > upperLimit:
-                            lowerLimit = upperLimit = bottom
+                        if vacuumTransfer is None:
+                            initial = np.block([
+                                [identity, identity],
+                                [-1j*np.diag(admittance), 1j*np.diag(admittance)]])
+                            if useExpm:
+                                fields = propagator @ initial
+                            else:
+                                lowerLimit = np.nextafter(bottom, end)
+                                upperLimit = np.nextafter(end, bottom)
+                                if lowerLimit > upperLimit:
+                                    lowerLimit = upperLimit = bottom
 
-                        def rhs(height, state):
-                            fields = state.reshape(2*nm, 2*nm)
-                            if laminar:
-                                field, companion = fields[:nm], fields[nm:]
-                                return np.vstack((
-                                    matrix[:nm, nm:] @ companion,
-                                    matrix[nm:, :nm] @ field)).ravel()
-                            height = min(max(height, lowerLimit), upperLimit)
-                            return field_derivative(height, fields).ravel()
+                                def rhs(height, state):
+                                    fields = state.reshape(2*nm, 2*nm)
+                                    if laminar:
+                                        field, companion = fields[:nm], fields[nm:]
+                                        return np.vstack((
+                                            matrix[:nm, nm:] @ companion,
+                                            matrix[nm:, :nm] @ field)).ravel()
+                                    height = min(max(height, lowerLimit), upperLimit)
+                                    return field_derivative(height, fields).ravel()
 
-                        step = solve_ivp(
-                            rhs, (bottom, end), initial.ravel(), method='RK45',
-                            t_eval=[end], rtol=tolerance, atol=tolerance)
-                        if not step.success:
-                            raise RuntimeError(
-                                'Grating integration failed: ' + step.message)
-                        field, normal = step.y[:, -1].reshape(2, nm, 2*nm)
-                        scaledNormal = normal / (1j*waveAdmittance[:, None])
-                        down = (field - scaledNormal)/2
-                        up = (field + scaledNormal)/2
+                                interval = (0., intervalThickness) if laminar else (bottom, end)
+                                step = solve_ivp(
+                                    rhs, interval, initial.ravel(), method='RK45',
+                                    t_eval=[interval[1]], rtol=tolerance, atol=tolerance)
+                                if not step.success:
+                                    raise RuntimeError(
+                                        'Grating integration failed: ' + step.message)
+                                fields = step.y[:, -1]
+                            field, normal = fields.reshape(2, nm, 2*nm)
+                            scaledNormal = normal / (1j*waveAdmittance[:, None])
+                            down, up = (field - scaledNormal)/2, (field + scaledNormal)/2
+                            # The first interval starts in the substrate basis.
+                            # Once in the vacuum basis, all equal laminar intervals
+                            # in this region have the same transfer.
+                            if laminar and admittance is waveAdmittance:
+                                vacuumTransfer = down, up
+                        else:
+                            down, up = vacuumTransfer
                         down = down[:, :nm] + down[:, nm:] @ reflection
                         up = up[:, :nm] + up[:, nm:] @ reflection
                         reflection = np.linalg.solve(down.T, up.T).T
