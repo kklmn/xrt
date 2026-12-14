@@ -7,7 +7,7 @@ Run either geometry from the repository checkout.
 
 Set targetOpenCL below to choose NumPy, a local OpenCL device or a ZMQ
 endpoint in host:port form. Timing covers one
-get_amplitude call for both polarizations and all requested orders.
+get_amplitude call for the selected polarizations and all requested orders.
 Set numpySolver below to select the CPU solver. Use --numpy-solver to
 override that setting for one run.
 Set substrateElement to an elemental symbol to use its tabulated density.
@@ -33,7 +33,8 @@ numpySolver = 'solve_ivp'  # SciPy RK45, or 'expm' for laminar gratings.
 #numpySolver = 'expm'
 truncation = 15
 integrationTolerance = 1e-5
-
+#polarization = ('s', 'p')  # Choose ('s',) or ('p',) to time one polarization.
+polarization = ('s',)
 substrateElement = 'Ni'
 lineDensity = 800.  # lines/mm
 grazingAngle = 2.  # degrees
@@ -84,12 +85,12 @@ def main():
     print(f'{args.geometry.capitalize()} {substrateElement} grating, {lineDensity:g} lines/mm, '
           f'{grazingAngle:g} degrees grazing, Fourier truncation {truncation}')
     print(f'{energies.size} points from {energies[0]:g} to {energies[-1]:g} eV, '
-          f'orders {orders}, {backend}', flush=True)
+          f'orders {orders}, polarization {polarization}, {backend}', flush=True)
 
     start = perf_counter()
     amplitudes = material.get_amplitude(
         energies, np.sin(np.deg2rad(grazingAngle)), rho=lineDensity,
-        order=orders, ucl=ucl, **geometry)
+        order=orders, ucl=ucl, polarization=polarization, **geometry)
     elapsed = perf_counter() - start
     if not np.all(np.isfinite(amplitudes)):
         raise RuntimeError('The grating scan returned nonfinite amplitudes')
@@ -98,13 +99,15 @@ def main():
     import matplotlib.pyplot as plt
 
     fig, axes = plt.subplots(
-        2, 1, sharex=True, sharey=True, figsize=(8, 6), constrained_layout=True)
+        len(polarization), 1, sharex=True, sharey=True, squeeze=False,
+        figsize=(8, 3*len(polarization)), constrained_layout=True)
+    axes = axes[:, 0]
     fig.suptitle(f'{args.geometry.capitalize()} {substrateElement} grating '
                  f'at {grazingAngle:g}° grazing')
-    for ax, polarization, scan in zip(axes, ('s', 'p'), amplitudes):
+    for ax, pol, scan in zip(axes, polarization, amplitudes):
         for order, amplitude in zip(orders, scan):
             ax.semilogy(energies, np.abs(amplitude)**2, label=f'Order {order}')
-        ax.set_title(f'{polarization} polarization')
+        ax.set_title(f'{pol} polarization')
         ax.set_ylabel('Diffraction efficiency')
         ax.grid(alpha=0.25)
     axes[0].legend(ncol=len(orders))

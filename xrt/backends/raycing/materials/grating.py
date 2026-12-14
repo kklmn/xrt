@@ -9,6 +9,16 @@ from ..physconsts import CHBAR, PI2
 from .multilayer import Coated
 
 
+_POLARIZATION_INDICES = {('s',): (0,), ('p',): (1,), ('s', 'p'): (0, 1)}
+
+
+def _polarization_indices(polarization):
+    try:
+        return _POLARIZATION_INDICES[polarization]
+    except (KeyError, TypeError):
+        raise ValueError("polarization must be ('s',), ('p',), or ('s', 'p')") from None
+
+
 def _pack_tangent_projections(tangents, laminar, cotBlaze, cotAntiblaze):
     """Represent both tangent matrices by the identity and one shared matrix."""
     if laminar:
@@ -84,7 +94,7 @@ class Grating(Coated):
             raise ValueError('integrationTolerance must be positive and finite')
 
     def get_amplitude(self, E, beamInDotNormal, fromVacuum=True, *, rho=None,
-                      order=1, ucl=None, **geometry):
+                      order=1, ucl=None, polarization=('s', 'p'), **geometry):
         """Return complex s and p amplitudes.
 
         Supply *rho* in lines/mm and a laminar geometry (*depth* in mm and
@@ -93,6 +103,9 @@ class Grating(Coated):
         of diffraction *order*s adds a leading axis to each amplitude array.
         The squared magnitude is the power fraction in that reflected order.
 
+        *polarization* selects ``('s',)``, ``('p',)`` or the default ``('s', 'p')``.
+        With a single polarization, both amplitude outputs contain its result.
+
         With no *rho*, use the flat-surface amplitude of the material.
         An xrt OpenCL context (*ucl*) selects device propagation.
         Rayleigh cutoffs use the NumPy boundary match. Set *calculator*
@@ -100,29 +113,38 @@ class Grating(Coated):
         shares the optical constants and solves repeated densities once.
         """
         if rho is None:
+            polarizations = _polarization_indices(polarization)
             if self.coating is None or not fromVacuum:
                 if self.substrate is None:
                     ones = np.ones_like(E, dtype=complex)
                     zeros = np.zeros_like(E, dtype=float)
                     return ones, ones, zeros, np.asarray(E) / CHBAR * 1e8
-                return self.substrate.get_amplitude(E, beamInDotNormal, fromVacuum)
-            return super().get_amplitude(E, beamInDotNormal, ucl=ucl)
+                result = self.substrate.get_amplitude(E, beamInDotNormal, fromVacuum)
+            else:
+                result = super().get_amplitude(E, beamInDotNormal, ucl=ucl)
+            if len(polarizations) == 1:
+                amplitude = result[polarizations[0]]
+                second = amplitude.copy() if isinstance(amplitude, np.ndarray) else amplitude
+                return (amplitude, second) + tuple(result[2:])
+            return result
         if not fromVacuum:
             raise ValueError('Grating diffraction requires incidence from vacuum')
         return self.get_amplitude_grating(
-            E, beamInDotNormal, rho, order, ucl=ucl, **geometry)
+            E, beamInDotNormal, rho, order, ucl=ucl, polarization=polarization, **geometry)
 
 
     def get_amplitude_grating(
             self, E, beamInDotNormal, rho, order=1, *, ucl=None, depth=None,
             aspect=None, blaze=None, antiblaze=None, beamInDotG=None,
-            perRay=False, calculator=False):
+            perRay=False, calculator=False, polarization=('s', 'p')):
         """Prepare the local diffraction problem, solve it, and select orders.
 
         With *perRay*, select one diffraction order per ray. *beamInDotG* is
         the signed incident direction cosine across the grooves. If supplied,
         project the incoming direction onto that plane for the efficiency.
+        A single *polarization* returns its amplitude in both outputs.
         """
+        polarizations = _polarization_indices(polarization)
         laminar = depth is not None and aspect is not None
         blazed = blaze is not None and antiblaze is not None
         cotBlaze = cotAntiblaze = 0.
@@ -264,11 +286,12 @@ class Grating(Coated):
             chosen[:, onDevice] = self.get_amplitude_grating_opencl(
                 dimensions[onDevice], material, kx[onDevice], beta[onDevice],
                 betaSub[onDevice], *geometry, ucl=ucl, selected=selected[onDevice],
-                sharedMaterial=calculator)
+                sharedMaterial=calculator, polarizations=polarizations)
         if np.any(onHost):
             reflected = self.get_amplitude_grating_numpy(
                 dimensions[onHost], permittivities[rays[onHost]], kx[onHost],
-                beta[onHost], betaSub[onHost], cutoff[onHost], *geometry)
+                beta[onHost], betaSub[onHost], cutoff[onHost], *geometry,
+                polarizations=polarizations)
 
             chosen[:, onHost] = np.take_along_axis(reflected, selected[None, onHost], axis=2)
 
@@ -293,7 +316,8 @@ class Grating(Coated):
 
     def get_amplitude_grating_opencl(
             self, dimensions, permittivities, kx, beta, betaSub, laminar, cThickness,
-            cotBlaze, cotAntiblaze, tangents, *, ucl, selected=None, sharedMaterial=False):
+            cotBlaze, cotAntiblaze, tangents, *, ucl, selected=None, sharedMaterial=False,
+            polarizations=(0, 1)):
         """Pack the grating inputs for xrt's shared OpenCL runner."""
         clFloat, clComplex = ucl.cl_precisionF, ucl.cl_precisionC
         nr, nm = kx.shape
@@ -331,9 +355,10 @@ class Grating(Coated):
             kernels = ('get_amplitude_grating_blazed_te', 'get_amplitude_grating_vertical_tm')
         else:
             kernels = ('get_amplitude_grating_blazed_te', 'get_amplitude_grating_blazed_tm')
+        requestedKernels = tuple(kernels[pol] for pol in polarizations)
         scratchBytes = (29*nm*nm + 2*(2*nm-1) + 3*nm)*complexBytes
         result, status = ucl.run_parallel(
-            kernels, scalarArgs + [np.int32(1)],
+            requestedKernels, scalarArgs + [np.int32(1)],
             slicedROArgs, nonSlicedROArgs, [result, status], dimension=nr,
             workGroupSize=getattr(self, 'openCLWorkGroupSize', 'auto') or 'auto',
             workGroupSizeHint=nm,
@@ -353,12 +378,15 @@ class Grating(Coated):
                 f'OpenCL grating ray {ray}, '
                 f'polarization {"sp"[polarization]}: {reason}')
 
+        if len(polarizations) == 1:
+            pol = polarizations[0]
+            result[:, 1-pol] = result[:, pol]
         return result.transpose(1, 0, 2)
 
     def get_amplitude_grating_numpy(
             self, dimensions, permittivities, kx, beta, betaSub, cutoff, laminar,
-            cThickness, cotBlaze, cotAntiblaze, tangents):
-        """Propagate the TE and TM fields on the CPU with SciPy."""
+            cThickness, cotBlaze, cotAntiblaze, tangents, *, polarizations=(0, 1)):
+        """Propagate the selected polarizations on the CPU with SciPy."""
         useExpm = getattr(self, 'numpySolver', 'solve_ivp') == 'expm'
         if useExpm:
             if not laminar:
@@ -417,7 +445,7 @@ class Grating(Coated):
                 return coeffs[:, coeffIndex]
 
             """Propagate the wave basis and compose the reflection over height."""
-            for polarization in range(2):
+            for polarization in polarizations:
                 xs = (1j*kxi)[:, None]
                 alphaSquared = np.diag(kxi**2)
                 # In vacuum the scaled companion has admittance beta/k for
@@ -532,4 +560,7 @@ class Grating(Coated):
                     reflected = reflection[:, N]
                 amplitudes[polarization, i] = reflected
 
+        if len(polarizations) == 1:
+            pol = polarizations[0]
+            amplitudes[1-pol] = amplitudes[pol]
         return amplitudes
