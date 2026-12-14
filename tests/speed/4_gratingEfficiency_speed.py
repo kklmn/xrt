@@ -7,6 +7,9 @@ Run either geometry from the repository checkout.
 
 Set targetOpenCL below to choose the backend. Timing covers one
 get_amplitude call for both polarizations and all requested orders.
+Set numpySolver below to select the CPU solver. Use --numpy-solver to
+override that setting for one run.
+Set substrateElement to an elemental symbol to use its tabulated density.
 The script then plots the diffraction efficiencies versus photon energy.
 """
 
@@ -19,13 +22,18 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from xrt.backends.raycing import materials as rm  # noqa: E402
+from xrt.backends.raycing.materials import elemental  # noqa: E402
 
 
-targetOpenCL = (0, 0) #None  # NumPy, or select an exact device name or (platform, device).
+#targetOpenCL = None
+targetOpenCL = (0, 0)  # None for NumPy, or select an exact device name or (platform, device).
 precisionOpenCL = 'float32'
+numpySolver = 'solve_ivp'  # SciPy RK45, or 'expm' for laminar gratings.
+#numpySolver = 'expm'
 truncation = 15
 integrationTolerance = 1e-5
 
+substrateElement = 'Ni'
 lineDensity = 800.  # lines/mm
 grazingAngle = 2.  # degrees
 orders = (0, -1, -2, -3)
@@ -39,10 +47,15 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('geometry', choices=geometries, nargs='?', default='laminar')
+    parser.add_argument('--numpy-solver', choices=('solve_ivp', 'expm'), default=numpySolver,
+                        help='CPU solver (default: %(default)s). expm requires a laminar grating.')
     args = parser.parse_args()
+    if substrateElement not in elemental.__all__:
+        parser.error(f'{substrateElement!r} has no predefined elemental material')
+    substrate = getattr(elemental, substrateElement)()
 
     ucl = None
-    backend = 'NumPy'
+    backend = f'NumPy ({args.numpy_solver})'
     if targetOpenCL not in (None, 'None'):
         from xrt.backends.raycing import myopencl as mcl
 
@@ -56,12 +69,13 @@ def main():
         devices = ', '.join(queue.device.name for queue in ucl.cl_queue)
         backend = f'OpenCL {np.dtype(ucl.cl_precisionF).name} on {devices}'
 
-    energies = np.linspace(100., 1000., 901)
+    energies = np.linspace(100., 1000., 9001)
     geometry = geometries[args.geometry]
-    material = rm.Grating(substrate=rm.Material('Au', rho=19.3),
+    material = rm.Grating(substrate=substrate,
                           truncation=truncation,
-                          integrationTolerance=integrationTolerance)
-    print(f'{args.geometry.capitalize()} Au grating, {lineDensity:g} lines/mm, '
+                          integrationTolerance=integrationTolerance,
+                          numpySolver=args.numpy_solver)
+    print(f'{args.geometry.capitalize()} {substrateElement} grating, {lineDensity:g} lines/mm, '
           f'{grazingAngle:g} degrees grazing, Fourier truncation {truncation}')
     print(f'{energies.size} points from {energies[0]:g} to {energies[-1]:g} eV, '
           f'orders {orders}, {backend}', flush=True)
@@ -79,10 +93,11 @@ def main():
 
     fig, axes = plt.subplots(
         2, 1, sharex=True, sharey=True, figsize=(8, 6), constrained_layout=True)
-    fig.suptitle(f'{args.geometry.capitalize()} Au grating at {grazingAngle:g}° grazing')
+    fig.suptitle(f'{args.geometry.capitalize()} {substrateElement} grating '
+                 f'at {grazingAngle:g}° grazing')
     for ax, polarization, scan in zip(axes, ('s', 'p'), amplitudes):
         for order, amplitude in zip(orders, scan):
-            ax.plot(energies, np.abs(amplitude)**2, label=f'Order {order}')
+            ax.semilogy(energies, np.abs(amplitude)**2, label=f'Order {order}')
         ax.set_title(f'{polarization} polarization')
         ax.set_ylabel('Diffraction efficiency')
         ax.grid(alpha=0.25)
