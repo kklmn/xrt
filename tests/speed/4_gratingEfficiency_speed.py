@@ -5,7 +5,8 @@ Run either geometry from the repository checkout.
     python tests/speed/4_gratingEfficiency_speed.py laminar
     python tests/speed/4_gratingEfficiency_speed.py blazed
 
-Set targetOpenCL below to choose the backend. Timing covers one
+Set targetOpenCL below to choose NumPy, a local OpenCL device or a ZMQ
+endpoint in host:port form. Timing covers one
 get_amplitude call for both polarizations and all requested orders.
 Set numpySolver below to select the CPU solver. Use --numpy-solver to
 override that setting for one run.
@@ -59,15 +60,20 @@ def main():
     if targetOpenCL not in (None, 'None'):
         from xrt.backends.raycing import myopencl as mcl
 
-        if isinstance(targetOpenCL, str) and targetOpenCL not in mcl.ALL_CL_DEVICES:
+        if (isinstance(targetOpenCL, str) and ':' not in targetOpenCL
+                and targetOpenCL not in mcl.ALL_CL_DEVICES):
             raise ValueError(f'Unknown OpenCL device {targetOpenCL!r}. '
                              f'Available devices {list(mcl.ALL_CL_DEVICES)}.')
         ucl = mcl.XRT_CL('materials.cl', targetOpenCL=targetOpenCL,
                          precisionOpenCL=precisionOpenCL)
-        if not getattr(ucl, 'cl_queue', ()):
-            raise RuntimeError(f'Could not initialize OpenCL on {targetOpenCL!r}')
-        devices = ', '.join(queue.device.name for queue in ucl.cl_queue)
-        backend = f'OpenCL {np.dtype(ucl.cl_precisionF).name} on {devices}'
+        if ucl.useZMQ:
+            backend = f'OpenCL {np.dtype(ucl.cl_precisionF).name} via ZMQ at {ucl.ZMQendpoint}'
+        elif ucl.cl_queue:
+            devices = ', '.join(queue.device.name for queue in ucl.cl_queue)
+            backend = f'OpenCL {np.dtype(ucl.cl_precisionF).name} on {devices}'
+        else:
+            raise RuntimeError(ucl.lastOpenCLError or
+                               f'Could not initialize OpenCL on {targetOpenCL!r}')
 
     energies = np.linspace(100., 1000., 9001)
     geometry = geometries[args.geometry]

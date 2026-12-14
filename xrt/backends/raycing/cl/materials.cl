@@ -2497,7 +2497,7 @@ static inline GratingWorkspace grating_workspace(
     w.op = w.b + square;
     w.ey = w.op + 4*square;
     w.lu.globalData = w.ey + 2*square;
-    w.lu.localData = localLU ? localWork : NULL;
+    w.lu.localData = localLU ? localWork : (__local float2 *)0;
     w.pivots = (__local int *)(localWork + (localLU ? square : 0));
     w.epsHarmonics = scratch + (30-localLU)*square;
     w.invHarmonics = w.epsHarmonics + harmonics;
