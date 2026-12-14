@@ -2074,7 +2074,6 @@ __kernel void tt_laue_spherical_bent(
 
 // Locally periodic reflective gratings. One work-group owns one ray and
 // polarization. Matrix entries are distributed over the lanes in the group.
-#define GRATING_GROUP_SIZE 64
 #define GRATING_FENCE (CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
 
 static float2 grating_vacuum_harmonic(
@@ -2131,6 +2130,7 @@ static int grating_lu(
         GratingLU a, __local int *pivots, int n)
 {
     int lane = get_local_id(0);
+    int groupSize = get_local_size(0);
     for (int k = 0; k < n; ++k) {
         if (lane == 0) {
             int pivot = k;
@@ -2163,18 +2163,18 @@ static int grating_lu(
         if (pivot < 0)
             return 0;
         if (pivot != k) {
-            for (int j = lane; j < n; j += GRATING_GROUP_SIZE) {
+            for (int j = lane; j < n; j += groupSize) {
                 float2 value = grating_get(a, k*n+j);
                 grating_set(a, k*n+j, grating_get(a, pivot*n+j));
                 grating_set(a, pivot*n+j, value);
             }
         }
         barrier(GRATING_FENCE);
-        for (int i = k+1+lane; i < n; i += GRATING_GROUP_SIZE)
+        for (int i = k+1+lane; i < n; i += groupSize)
             grating_set(a, i*n+k, prod_c(grating_get(a, i*n+k), grating_get(a, k*n+k)));
         barrier(GRATING_FENCE);
         int side = n-k-1;
-        for (int ij = lane; ij < side*side; ij += GRATING_GROUP_SIZE) {
+        for (int ij = lane; ij < side*side; ij += groupSize) {
             int i = k+1+ij/side;
             int j = k+1+ij%side;
             grating_set(a, i*n+j, grating_get(a, i*n+j) -
@@ -2187,27 +2187,28 @@ static int grating_lu(
 
 static void grating_solve(
         GratingLU lu, __local const int *pivots,
-        __global float2 *rhs, int n)
+        __global float2 *rhs, int n, int columns)
 {
     // Each lane solves one column of the same factored system.
-    for (int col = get_local_id(0); col < n; col += GRATING_GROUP_SIZE) {
+    int groupSize = get_local_size(0);
+    for (int col = get_local_id(0); col < columns; col += groupSize) {
         for (int k = 0; k < n; ++k) {
             int pivot = pivots[k];
-            float2 value = rhs[k*n+col];
-            rhs[k*n+col] = rhs[pivot*n+col];
-            rhs[pivot*n+col] = value;
+            float2 value = rhs[k*columns+col];
+            rhs[k*columns+col] = rhs[pivot*columns+col];
+            rhs[pivot*columns+col] = value;
         }
         for (int i = 1; i < n; ++i) {
-            float2 value = rhs[i*n+col];
+            float2 value = rhs[i*columns+col];
             for (int j = 0; j < i; ++j)
-                value -= prod_c(grating_get(lu, i*n+j), rhs[j*n+col]);
-            rhs[i*n+col] = value;
+                value -= prod_c(grating_get(lu, i*n+j), rhs[j*columns+col]);
+            rhs[i*columns+col] = value;
         }
         for (int i = n-1; i >= 0; --i) {
-            float2 value = rhs[i*n+col];
+            float2 value = rhs[i*columns+col];
             for (int j = i+1; j < n; ++j)
-                value -= prod_c(grating_get(lu, i*n+j), rhs[j*n+col]);
-            rhs[i*n+col] = prod_c(value, grating_get(lu, i*n+i));
+                value -= prod_c(grating_get(lu, i*n+j), rhs[j*columns+col]);
+            rhs[i*columns+col] = prod_c(value, grating_get(lu, i*n+i));
         }
     }
     barrier(GRATING_FENCE);
@@ -2217,7 +2218,8 @@ static void grating_solve(
 static void grating_solve_transpose(
         GratingLU lu, __local const int *pivots, __global float2 *rhs, int n)
 {
-    for (int col = get_local_id(0); col < n; col += GRATING_GROUP_SIZE) {
+    int groupSize = get_local_size(0);
+    for (int col = get_local_id(0); col < n; col += groupSize) {
         for (int i = 0; i < n; ++i) {
             float2 value = rhs[i*n+col];
             for (int j = 0; j < i; ++j)
@@ -2240,24 +2242,47 @@ static void grating_solve_transpose(
     barrier(GRATING_FENCE);
 }
 
-static int grating_operator(
-        float height, float4 geometry, int laminar, int polarization, int verticalStage,
-        float cThickness, float cotBlaze, float cotAntiblaze, int n,
-        float2 epsSub, float2 epsCoat, float2 invSub, float2 invCoat,
-        __global const float *kx,
-        __global const float2 *tangentBasis, __global const float *weights,
-        __global float2 *epsilon, GratingLU lu,
-        __global float2 *inverse, __global float2 *a, __global float2 *b,
-        __global float2 *op, __global float2 *ey,
-        __global float2 *epsHarmonics, __global float2 *invHarmonics,
-        __local int *pivots)
+typedef struct {
+    int n, laminar, polarization, vertical;
+    float4 geometry;
+    float cThickness, cotBlaze, cotAntiblaze;
+    float2 epsSub, epsCoat, invSub, invCoat;
+    __global const float *kx;
+    __global const float2 *tangentBasis;
+    __global const float *weights;
+} GratingInputs;
+
+typedef struct {
+    __global float2 *state, *trial, *stages, *reflection;
+    __global float2 *inverse, *epsilon, *a, *b, *op, *ey;
+    GratingLU lu;
+    __local int *pivots;
+    __global float2 *epsHarmonics, *invHarmonics;
+    __global float2 *vacuumY, *substrateY, *inverseY;
+} GratingWorkspace;
+
+static inline int grating_operator(
+        float height, GratingInputs input, GratingWorkspace work, int rkStage)
 {
     int lane = get_local_id(0);
+    int groupSize = get_local_size(0);
+    int n = input.n, polarization = input.polarization, laminar = input.laminar;
+    float4 geometry = input.geometry;
+    float cThickness = input.cThickness, cotBlaze = input.cotBlaze;
+    float cotAntiblaze = input.cotAntiblaze;
+    float2 epsSub = input.epsSub, epsCoat = input.epsCoat;
+    float2 invSub = input.invSub, invCoat = input.invCoat;
+    __global const float *kx = input.kx, *weights = input.weights;
+    __global const float2 *tangentBasis = input.tangentBasis;
+    __global float2 *epsilon = work.epsilon, *inverse = work.inverse;
+    __global float2 *a = work.a, *b = work.b, *op = work.op, *ey = work.ey;
+    __global float2 *epsHarmonics = work.epsHarmonics, *invHarmonics = work.invHarmonics;
+    GratingLU lu = work.lu;
+    __local int *pivots = work.pivots;
     int square = n*n;
     int lastOrder = polarization ? n-1 : n/2;
-    for (int order = lane; order <= lastOrder; order += GRATING_GROUP_SIZE) {
-        float2 v = grating_vacuum_harmonic(
-            height, order, geometry, laminar, cotBlaze, cotAntiblaze);
+    for (int order = lane; order <= lastOrder; order += groupSize) {
+        float2 v = grating_vacuum_harmonic(height, order, geometry, laminar, cotBlaze, cotAntiblaze);
         float2 vc = cThickness > 0 ? grating_vacuum_harmonic(
             height-cThickness, order, geometry, laminar, cotBlaze, cotAntiblaze) : cmp0;
         epsHarmonics[lastOrder+order] = (order == 0 ? epsSub : cmp0) +
@@ -2279,11 +2304,11 @@ static int grating_operator(
     if (!polarization)
         return 1;
 
-    if (verticalStage) {
+    if (rkStage && input.vertical) {
         // H and P are the Fourier matrices of 1/epsilon and epsilon.
         // Retain I-HP for the RHS and factor M = I + sin(blaze)^2 (HP-I).
         float sinSquared = weights[4];
-        for (int ij = lane; ij < square; ij += GRATING_GROUP_SIZE) {
+        for (int ij = lane; ij < square; ij += groupSize) {
             int i = ij/n, j = ij%n;
             float2 unit = i == j ? cmp1 : cmp0;
             float2 hp = cmp0;
@@ -2298,7 +2323,7 @@ static int grating_operator(
 
     // TM: assemble the Cartesian permittivity of Popov and Neviere,
     // JOSA A 17, 1773 (2000), Eqs. (17)-(20).
-    for (int ij = lane; ij < square; ij += GRATING_GROUP_SIZE) {
+    for (int ij = lane; ij < square; ij += groupSize) {
         int i = ij/n;
         int j = ij%n;
         epsilon[ij] = epsHarmonics[i-j+n-1];
@@ -2308,9 +2333,9 @@ static int grating_operator(
     barrier(GRATING_FENCE);
     if (!grating_lu(lu, pivots, n))
         return 0;
-    grating_solve(lu, pivots, inverse, n);
+    grating_solve(lu, pivots, inverse, n, n);
 
-    for (int ij = lane; ij < square; ij += GRATING_GROUP_SIZE) {
+    for (int ij = lane; ij < square; ij += groupSize) {
         int i = ij/n;
         int j = ij%n;
         float2 ac = cmp0;
@@ -2328,17 +2353,23 @@ static int grating_operator(
         a[ij] = inverse[ij] + ac;   // epsilon_xx
         b[ij] = bc;                 // epsilon_xy
         grating_set(lu, ij, epsilon[ij]-ac); // epsilon_yy
-        ey[ij] = i == j ? (float2)(0, -kx[i]) : cmp0;
-        ey[square+ij] = -bc;
+        if (!rkStage) {
+            ey[ij] = i == j ? (float2)(0, -kx[i]) : cmp0;
+            ey[square+ij] = -bc;
+        }
     }
     barrier(GRATING_FENCE);
     if (!grating_lu(lu, pivots, n))
         return 0;
-    grating_solve(lu, pivots, ey, n);
+    // The blazed TM stages apply the factored system directly to the fields.
+    // Only growth estimation and constant laminar layers need all four blocks.
+    if (rkStage)
+        return 1;
+    grating_solve(lu, pivots, ey, n, n);
     if (!laminar)
-        grating_solve(lu, pivots, ey+square, n);
+        grating_solve(lu, pivots, ey+square, n, n);
 
-    for (int ij = lane; ij < square; ij += GRATING_GROUP_SIZE) {
+    for (int ij = lane; ij < square; ij += groupSize) {
         int i = ij/n;
         int j = ij%n;
         float2 hh = cmp0;
@@ -2363,9 +2394,10 @@ static float grating_growth(
         __global const float2 *op, int n, float k, __local float4 *work)
 {
     int lane = get_local_id(0);
+    int groupSize = get_local_size(0);
     int square = n*n;
     float4 norms = (float4)(0);
-    for (int row = lane; row < n; row += GRATING_GROUP_SIZE) {
+    for (int row = lane; row < n; row += groupSize) {
         float4 rowNorms = (float4)(0);
         for (int col = 0; col < n; ++col) {
             int ij = row*n+col;
@@ -2376,8 +2408,9 @@ static float grating_growth(
     }
     work[lane] = norms;
     barrier(CLK_LOCAL_MEM_FENCE);
-    for (int offset = GRATING_GROUP_SIZE/2; offset > 0; offset /= 2) {
-        if (lane < offset)
+    for (int count = groupSize; count > 1; count = (count+1)/2) {
+        int offset = (count+1)/2;
+        if (lane < count-offset)
             work[lane] = fmax(work[lane], work[lane+offset]);
         barrier(CLK_LOCAL_MEM_FENCE);
     }
@@ -2393,10 +2426,11 @@ static void grating_vertical_slope(
         __global const float2 *trial, __global float2 *ey, __global float2 *slope)
 {
     int lane = get_local_id(0), square = n*n;
+    int groupSize = get_local_size(0);
     int steep = cotBlaze < 1;
     __global float2 *forward = ey+square;
     // D = i diag(kx). Solve M Ey = sc (I-HP) V - H D U.
-    for (int ij = lane; ij < square; ij += GRATING_GROUP_SIZE) {
+    for (int ij = lane; ij < square; ij += groupSize) {
         int row = ij/n, col = ij%n;
         float2 rhs = cmp0, forwardRhs = cmp0;
         for (int m = 0; m < n; ++m) {
@@ -2416,13 +2450,13 @@ static void grating_vertical_slope(
             forward[(n-1-row)*n+col] = forwardRhs;
     }
     barrier(CLK_GLOBAL_MEM_FENCE);
-    grating_solve(lu, pivots, ey, n);
+    grating_solve(lu, pivots, ey, n, n);
     // For steep faces avoid division by cos(blaze). With J the row reversal,
     // (J M^T J) F = P V + sc (I-PH) D U. Reuse LU for the transposed solve.
     if (steep)
         grating_solve_transpose(lu, pivots, forward, n);
     // U'/k = P (V + tan(blaze) Ey) + tan(blaze) D U; V'/k = D Ey - U.
-    for (int ij = lane; ij < square; ij += GRATING_GROUP_SIZE) {
+    for (int ij = lane; ij < square; ij += groupSize) {
         int row = ij/n, col = ij%n;
         float2 u = trial[ij], y = ey[ij];
         float2 first;
@@ -2439,129 +2473,475 @@ static void grating_vertical_slope(
     }
 }
 
-__attribute__((reqd_work_group_size(GRATING_GROUP_SIZE, 1, 1)))
-__kernel void get_amplitude_grating(
-        const int n, const int laminar, const float cThickness,
-        const float cotBlaze, const float cotAntiblaze, const float tolerance,
-        const int localLU,
-        __global const float4 *geometryIn,
-        __global const float2 *permittivityIn,
-        __global const float *kxIn,
-        __global const float2 *betaIn,
-        __global const float2 *betaSubIn,
-        __global const float2 *tangentBasis, __global const float *weights,
-        __global float2 *reflected, __global int *status,
-        __global float2 *workspace,
-        __local float2 *localWork)
+
+static inline GratingWorkspace grating_workspace(
+        __global float2 *workspace, __local float2 *localWork, size_t ray,
+        int n, int localLU)
 {
-    int lane = get_local_id(0);
-    size_t group = get_group_id(0);
-    size_t ray = group / 2;
-    int polarization = group % 2;
+    // TE and TM run successively on the same buffers. The TM layout sets
+    // the stride. A global LU factor needs one additional matrix per ray.
     int square = n*n;
-    int stateSize = 2*square;
-    int nHarmonics = 2*n-1;
-    size_t teSize = 19*(size_t)square + 4*n;
-    size_t tmSize = (30-localLU)*(size_t)square + 2*nHarmonics + 3*n;
-    __global float2 *scratch = workspace + ray*(teSize+tmSize) + (polarization ? teSize : 0);
-    __global float2 *state = scratch;
-    __global float2 *trial = scratch + 2*square;
-    __global float2 *stages = scratch + 4*square;
-    __global float2 *reflection = scratch + 18*square;
-    // TE boundary matching borrows two RK stage matrices between integrations.
-    __global float2 *inverse = polarization ? scratch+19*square : stages+square;
-    __global float2 *epsilon = inverse + square;
-    __global float2 *a = epsilon + square;
-    __global float2 *b = a + square;
-    __global float2 *op = b + square;
-    __global float2 *ey = op + 4*square;
-    GratingLU lu = {polarization ? ey+2*square : stages, localLU ? localWork : NULL};
-    __local int *pivots = (__local int *)(localWork + (localLU ? square : 0));
-    __global float2 *epsHarmonics = scratch + (polarization ? (30-localLU)*square : 19*square);
-    __global float2 *invHarmonics = epsHarmonics + nHarmonics;
-    __global float2 *vacuumY = epsHarmonics + (polarization ? 2*nHarmonics : n);
-    __global float2 *substrateY = vacuumY + n;
-    __global float2 *inverseY = substrateY + n;
-    __local float4 norms[GRATING_GROUP_SIZE];
-    __local float errorSums[GRATING_GROUP_SIZE];
+    int harmonics = 2*n-1;
+    size_t stride = (30-localLU)*(size_t)square + 2*harmonics + 3*n;
+    __global float2 *scratch = workspace + ray*stride;
 
-    float4 geometry = geometryIn[ray];
-    float k = geometry.x;
-    __global const float *kx = kxIn + ray*n;
-    __global const float2 *beta = betaIn + ray*n;
-    __global const float2 *betaSub = betaSubIn + ray*n;
-    float2 epsSub = permittivityIn[4*ray];
-    float2 epsCoat = permittivityIn[4*ray+1];
-    float2 invSub = permittivityIn[4*ray+2];
-    float2 invCoat = permittivityIn[4*ray+3];
+    GratingWorkspace w;
+    w.state = scratch;
+    w.trial = scratch + 2*square;
+    w.stages = scratch + 4*square;
+    w.reflection = scratch + 18*square;
+    w.inverse = scratch + 19*square;
+    w.epsilon = w.inverse + square;
+    w.a = w.epsilon + square;
+    w.b = w.a + square;
+    w.op = w.b + square;
+    w.ey = w.op + 4*square;
+    w.lu.globalData = w.ey + 2*square;
+    w.lu.localData = localLU ? localWork : NULL;
+    w.pivots = (__local int *)(localWork + (localLU ? square : 0));
+    w.epsHarmonics = scratch + (30-localLU)*square;
+    w.invHarmonics = w.epsHarmonics + harmonics;
+    w.vacuumY = w.epsHarmonics + 2*harmonics;
+    w.substrateY = w.vacuumY + n;
+    w.inverseY = w.substrateY + n;
+    return w;
+}
 
-    if (lane == 0)
-        status[group] = 0;
-    for (int i = lane; i < n; i += GRATING_GROUP_SIZE) {
+static inline void grating_initialize(
+        GratingInputs input, GratingWorkspace work,
+        __global const float2 *beta, __global const float2 *betaSub)
+{
+    int lane = get_local_id(0), groupSize = get_local_size(0);
+    int n = input.n;
+    float k = input.geometry.x;
+    for (int i = lane; i < n; i += groupSize) {
         float2 vac = beta[i]/k, sub = betaSub[i]/k;
-        if (polarization)
-            sub = div_c(sub, epsSub);
-        vacuumY[i] = (float2)(-vac.y, vac.x);
-        substrateY[i] = (float2)(-sub.y, sub.x);
-        inverseY[i] = grating_reciprocal(vacuumY[i]);
+        if (input.polarization)
+            sub = div_c(sub, input.epsSub);
+        work.vacuumY[i] = (float2)(-vac.y, vac.x);
+        work.substrateY[i] = (float2)(-sub.y, sub.x);
+        work.inverseY[i] = grating_reciprocal(work.vacuumY[i]);
     }
-    for (int j = lane; j < square; j += GRATING_GROUP_SIZE)
-        reflection[j] = cmp0;
+    for (int j = lane; j < n*n; j += groupSize)
+        work.reflection[j] = cmp0;
     barrier(CLK_GLOBAL_MEM_FENCE);
+}
 
-    // Split at material interfaces and limit evanescent growth before
-    // composing each transfer into the reflection matrix.
-    float boundaries[4] = {0, fmin(geometry.z, cThickness),
-                          fmax(geometry.z, cThickness), geometry.z+cThickness};
+static inline float grating_minimum_growth(
+        int n, int polarization, __global const float2 *beta,
+        __global const float2 *betaSub, __local float *errorSums)
+{
+    int lane = get_local_id(0), groupSize = get_local_size(0);
     float maxBeta = 0;
-    for (int i = lane; i < n; i += GRATING_GROUP_SIZE) {
+    for (int i = lane; i < n; i += groupSize) {
         maxBeta = fmax(maxBeta, abs_c(beta[i]));
         if (polarization)
             maxBeta = fmax(maxBeta, abs_c(betaSub[i]));
     }
     errorSums[lane] = maxBeta;
     barrier(CLK_LOCAL_MEM_FENCE);
-    for (int offset = GRATING_GROUP_SIZE/2; offset > 0; offset /= 2) {
-        if (lane < offset)
+    for (int count = groupSize; count > 1; count = (count+1)/2) {
+        int offset = (count+1)/2;
+        if (lane < count-offset)
             errorSums[lane] = fmax(errorSums[lane], errorSums[lane+offset]);
         barrier(CLK_LOCAL_MEM_FENCE);
     }
     float minimumGrowth = errorSums[0];
     barrier(CLK_LOCAL_MEM_FENCE);
 
-    int verticalStage = polarization && !laminar && cotAntiblaze == 0;
+    return minimumGrowth;
+}
+
+static inline int grating_region_growth(
+        GratingInputs input, GratingWorkspace work, float lower, float upper,
+        __local float4 *norms, float *rate)
+{
+    int samples = input.laminar ? 1 : (input.polarization ? 3 : 0);
+    for (int sample = 0; sample < samples; ++sample) {
+        float fraction = input.laminar ? (float)0.5 : (float)0.25*(1+sample);
+        float height = lower + fraction*(upper-lower);
+        if (!grating_operator(height, input, work, 0))
+            return 0;
+        if (input.polarization)
+            *rate = fmax(*rate, grating_growth(work.op, input.n, input.geometry.x, norms));
+    }
+    return 1;
+}
+
+static inline void grating_start_interval(int n, GratingWorkspace work, int first)
+{
+    int lane = get_local_id(0), groupSize = get_local_size(0);
+    int square = n*n;
+    for (int ij = lane; ij < square; ij += groupSize) {
+        int i = ij/n;
+        float2 unit = i == ij%n ? cmp1 : cmp0;
+        work.state[ij] = unit + work.reflection[ij];
+        work.state[square+ij] = prod_c(first ? work.substrateY[i] : work.vacuumY[i],
+                                       work.reflection[ij]-unit);
+    }
+    barrier(CLK_GLOBAL_MEM_FENCE);
+}
+
+static inline void grating_swap_states(GratingWorkspace *work)
+{
+    __global float2 *saved = work->state;
+    work->state = work->trial;
+    work->trial = saved;
+}
+
+// Each work-item accumulates two adjacent trial columns. Share each
+// operator coefficient between the two products and handle the odd tail.
+static inline void grating_te_slope(
+        GratingInputs input, GratingWorkspace work, __global float2 *slope)
+{
+    int n = input.n, square = n*n, pairs = (n+1)/2;
+    float k = input.geometry.x;
+    __global const float2 *trial = work.trial, *coeff = work.epsHarmonics;
+    for (int pair = get_local_id(0); pair < n*pairs; pair += get_local_size(0)) {
+        int row = pair/pairs, col = 2*(pair%pairs), ij = row*n+col;
+        float2 diagonal = (float2)(input.kx[row]*input.kx[row], 0) - coeff[n/2];
+        float2 left = prod_c(diagonal, trial[ij]);
+        float2 right = col+1 < n ? prod_c(diagonal, trial[ij+1]) : cmp0;
+        for (int m = max(0, row-n/2); m <= min(n-1, row+n/2); ++m) {
+            if (m == row)
+                continue;
+            float2 value = coeff[row-m+n/2];
+            left -= prod_c(value, trial[m*n+col]);
+            if (col+1 < n)
+                right -= prod_c(value, trial[m*n+col+1]);
+        }
+        slope[ij] = k*trial[square+ij];
+        slope[square+ij] = k*left;
+        if (col+1 < n) {
+            slope[ij+1] = k*trial[square+ij+1];
+            slope[square+ij+1] = k*right;
+        }
+    }
+}
+
+// Return two neighboring elements of a matrix product. The last pair
+// has one valid column when the Fourier basis has odd size.
+static inline float4 grating_product_pair(
+        __global const float2 *row, __global const float2 *matrix, int n, int col)
+{
+    float2 left = cmp0, right = cmp0;
+    for (int m = 0; m < n; ++m) {
+        float2 coefficient = row[m];
+        left += prod_c(coefficient, matrix[m*n+col]);
+        if (col+1 < n)
+            right += prod_c(coefficient, matrix[m*n+col+1]);
+    }
+    return (float4)(left, right);
+}
+
+static inline void grating_laminar_tm_slope(
+        GratingInputs input, GratingWorkspace work, __global float2 *slope)
+{
+    int n = input.n, square = n*n, pairs = (n+1)/2;
+    __global const float2 *trial = work.trial, *op = work.op;
+    for (int pair = get_local_id(0); pair < n*pairs; pair += get_local_size(0)) {
+        int row = pair/pairs, col = 2*(pair%pairs), ij = row*n+col;
+        float4 du = grating_product_pair(op+square+row*n, trial+square, n, col);
+        float4 dv = grating_product_pair(op+2*square+row*n, trial, n, col);
+        slope[ij] = input.geometry.x*du.xy;
+        slope[square+ij] = input.geometry.x*dv.xy;
+        if (col+1 < n) {
+            slope[ij+1] = input.geometry.x*du.zw;
+            slope[square+ij+1] = input.geometry.x*dv.zw;
+        }
+    }
+}
+
+// D = i diag(kx). Solve epsilon_yy Ey = -D U - B V for the current trials.
+// The two rows of the derivative are k (A V + B Ey) and k (D Ey - U).
+static inline void grating_blazed_tm_slope(
+        GratingInputs input, GratingWorkspace work, __global float2 *slope)
+{
+    int n = input.n, square = n*n;
+    int lane = get_local_id(0), groupSize = get_local_size(0);
+    __global const float2 *trial = work.trial;
+    __global float2 *ey = work.ey;
+    for (int ij = lane; ij < square; ij += groupSize) {
+        int row = ij/n, col = ij%n;
+        float2 u = trial[ij];
+        float2 rhs = input.kx[row]*(float2)(u.y, -u.x);
+        float2 av = cmp0;
+        for (int m = 0; m < n; ++m) {
+            float2 v = trial[square+m*n+col];
+            rhs -= prod_c(work.b[row*n+m], v);
+            av += prod_c(work.a[row*n+m], v);
+        }
+        ey[ij] = rhs;
+        slope[ij] = av;
+    }
+    barrier(CLK_GLOBAL_MEM_FENCE);
+    grating_solve(work.lu, work.pivots, ey, n, n);
+    int pairs = (n+1)/2;
+    for (int pair = lane; pair < n*pairs; pair += groupSize) {
+        int row = pair/pairs, col = 2*(pair%pairs), ij = row*n+col;
+        float4 by = grating_product_pair(work.b+row*n, ey, n, col);
+        float2 y = ey[ij];
+        float2 dv = input.kx[row]*(float2)(-y.y, y.x) - trial[ij];
+        slope[ij] = input.geometry.x*(slope[ij] + by.xy);
+        slope[square+ij] = input.geometry.x*dv;
+        if (col+1 < n) {
+            y = ey[ij+1];
+            dv = input.kx[row]*(float2)(-y.y, y.x) - trial[ij+1];
+            slope[ij+1] = input.geometry.x*(slope[ij+1] + by.zw);
+            slope[square+ij+1] = input.geometry.x*dv;
+        }
+    }
+}
+
+// Return the mean squared RK error, or -1 when operator factorization fails.
+static inline float grating_rk_step(
+        GratingInputs input, GratingWorkspace work, float y, float h,
+        float insideBottom, float insideTop, float tolerance, int haveFirstSlope,
+        int swapSlopes, __local float *errorSums)
+{
+    int lane = get_local_id(0), groupSize = get_local_size(0);
+    int n = input.n, square = n*n, stateSize = 2*square;
+    __global float2 *state = work.state, *trial = work.trial;
+    __global float2 *slopes[7];
+    for (int s = 0; s < 7; ++s)
+        slopes[s] = work.stages + s*stateSize;
+    if (swapSlopes) {
+        slopes[0] = work.stages + 6*stateSize;
+        slopes[6] = work.stages;
+    }
+
+    for (int stage = haveFirstSlope; stage < 7; ++stage) {
+        for (int ij = lane; ij < stateSize; ij += groupSize) {
+            float2 sum = cmp0;
+            for (int previous = 0; previous < stage; ++previous)
+                sum += cy_dp[stage-1][previous]*slopes[previous][ij];
+            trial[ij] = state[ij] + h*sum;
+        }
+        barrier(CLK_GLOBAL_MEM_FENCE);
+        // The two endpoint stages use different fields at the same height.
+        if (!input.laminar && stage != 6) {
+            float height = y + (stage == 0 ? 0 : cx_dp[stage-1]*h);
+            if (!grating_operator(clamp(height, insideBottom, insideTop), input, work, 1))
+                return -1;
+        }
+        __global float2 *slope = slopes[stage];
+        if (!input.polarization)
+            grating_te_slope(input, work, slope);
+        else if (input.laminar)
+            grating_laminar_tm_slope(input, work, slope);
+        else if (input.vertical)
+            grating_vertical_slope(n, input.geometry.x, input.weights[1], input.cotBlaze,
+                input.kx, work.epsHarmonics, work.invHarmonics, work.a, work.lu,
+                work.pivots, trial, work.ey, slope);
+        else
+            grating_blazed_tm_slope(input, work, slope);
+        barrier(CLK_GLOBAL_MEM_FENCE);
+    }
+
+    float errorSum = 0;
+    for (int ij = lane; ij < stateSize; ij += groupSize) {
+        float2 error = cmp0;
+        for (int s = 0; s < 7; ++s)
+            error += (c_out_dp[s]-c_out_dp4[s])*slopes[s][ij];
+        float2 old = state[ij], next = trial[ij];
+        float max2 = fmax(abs_c2(old), abs_c2(next));
+        float magnitude = isinf(max2) ?
+            fmax(hypot(old.x, old.y), hypot(next.x, next.y)) : sqrt(max2);
+        float scale = tolerance*(1+magnitude);
+        float2 relative = (h*error)/scale;
+        if (!all(isfinite(relative)))
+            relative = (error/scale)*h;
+        float squared = abs_c2(relative);
+        errorSum += isfinite(squared) && isfinite(scale) &&
+            all(isfinite(old)) && all(isfinite(next)) ? squared : INFINITY;
+    }
+    errorSums[lane] = errorSum;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (int count = groupSize; count > 1; count = (count+1)/2) {
+        int offset = (count+1)/2;
+        if (lane < count-offset)
+            errorSums[lane] += errorSums[lane+offset];
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+    float meanSquared = errorSums[0]/stateSize;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    return meanSquared;
+}
+
+static inline int grating_match_boundary(int n, GratingWorkspace work)
+{
+    int lane = get_local_id(0), groupSize = get_local_size(0);
+    int square = n*n;
+    __global float2 *state = work.state, *inverseY = work.inverseY;
+    __global float2 *inverse = work.stages + square, *reflection = work.reflection;
+    GratingLU lu = work.lu;
+    __local int *pivots = work.pivots;
+    // Project onto downward and upward waves. Solve S*down = up
+    // by transposing the arrays for the left-sided LU solver.
+    for (int ij = lane; ij < square; ij += groupSize) {
+        int i = ij/n;
+        int transpose = (ij%n)*n+i;
+        float2 normal = prod_c(state[square+ij], inverseY[i]);
+        grating_set(lu, transpose, (state[ij]-normal)/2);
+        inverse[transpose] = (state[ij]+normal)/2;
+    }
+    barrier(GRATING_FENCE);
+    if (!grating_lu(lu, pivots, n)) {
+        return 0;
+    }
+    grating_solve(lu, pivots, inverse, n, n);
+    for (int ij = lane; ij < square; ij += groupSize)
+        reflection[ij] = inverse[(ij%n)*n+ij/n];
+    barrier(CLK_GLOBAL_MEM_FENCE);
+    return 1;
+}
+
+// At the crest we only need S e_0. Solve down x = e_0, then evaluate
+// up x at the requested orders. Earlier boundaries require all of S.
+static inline int grating_final_match(
+        int n, GratingWorkspace work, int orderCount,
+        __global const int *orders, __global float2 *output)
+{
+    int lane = get_local_id(0), groupSize = get_local_size(0);
+    int square = n*n;
+    __global float2 *solution = work.stages;
+    __global float2 *up = work.stages + n;
+    for (int ij = lane; ij < square; ij += groupSize) {
+        int row = ij/n;
+        float2 normal = prod_c(work.state[square+ij], work.inverseY[row]);
+        grating_set(work.lu, ij, (work.state[ij]-normal)/2);
+        up[ij] = (work.state[ij]+normal)/2;
+    }
+    for (int i = lane; i < n; i += groupSize)
+        solution[i] = i == n/2 ? cmp1 : cmp0;
+    barrier(GRATING_FENCE);
+    if (!grating_lu(work.lu, work.pivots, n))
+        return 1;
+    grating_solve(work.lu, work.pivots, solution, n, 1);
+    for (int j = lane; j < orderCount; j += groupSize) {
+        int row = orders[j];
+        float2 reflected = cmp0;
+        for (int m = 0; m < n; ++m)
+            reflected += prod_c(up[row*n+m], solution[m]);
+        output[j] = reflected;
+    }
+    barrier(CLK_GLOBAL_MEM_FENCE);
+    return 0;
+}
+
+static inline int grating_integrate(
+        GratingInputs input, GratingWorkspace *workspace,
+        float bottom, float top, float tolerance, __local float *errorSums)
+{
+    GratingWorkspace work = *workspace;
+    float insideBottom = nextafter(bottom, top);
+    float insideTop = nextafter(top, bottom);
+    if (insideTop < insideBottom)
+        insideBottom = insideTop = bottom;
+
+    float y = bottom, h = (top-bottom)/4;
+    int attempts = 0, haveFirstSlope = 0, swapSlopes = 0;
+    while (y < top) {
+        h = fmin(h, top-y);
+        if (++attempts > 10000 || y+h <= y)
+            return 2;
+        float meanSquared = grating_rk_step(
+            input, work, y, h, insideBottom, insideTop, tolerance, haveFirstSlope,
+            swapSlopes, errorSums);
+        if (meanSquared < 0)
+            return 1;
+        if (meanSquared <= 1) {
+            grating_swap_states(&work);
+            swapSlopes = !swapSlopes;
+            y = h == top-y ? top : y+h;
+        }
+        // A rejected attempt leaves its first slope valid.
+        haveFirstSlope = 1;
+        h *= meanSquared == 0 ? (float)5 : clamp(
+            (float)0.9*pow(meanSquared, (float)-0.1), (float)0.2, (float)5);
+        barrier(CLK_GLOBAL_MEM_FENCE);
+    }
+    *workspace = work;
+    return 0;
+}
+
+// Integrate unit downward and upward waves for one short laminar interval.
+// The four assembly buffers from inverse through b are free once the
+// constant operator is built. Reuse them for the two block columns of T.
+static inline int grating_laminar_transfer(
+        GratingInputs input, GratingWorkspace work, float thickness,
+        float tolerance, __local float *errorSums)
+{
+    int n = input.n, square = n*n;
+    int lane = get_local_id(0), groupSize = get_local_size(0);
+    __global float2 *transfer = work.inverse;
+    for (int block = 0; block < 2; ++block) {
+        for (int ij = lane; ij < square; ij += groupSize) {
+            int diagonal = ij/n == ij%n;
+            float2 normal = diagonal ? work.vacuumY[ij%n] : cmp0;
+            work.state[ij] = diagonal ? cmp1 : cmp0;
+            work.state[square+ij] = block == 0 ? -normal : normal;
+        }
+        barrier(CLK_GLOBAL_MEM_FENCE);
+        int error = grating_integrate(input, &work, 0, thickness, tolerance, errorSums);
+        if (error)
+            return error;
+        for (int j = lane; j < 2*square; j += groupSize)
+            transfer[block*2*square+j] = work.state[j];
+        barrier(CLK_GLOBAL_MEM_FENCE);
+    }
+
+    return 0;
+}
+
+static inline void grating_apply_transfer(int n, GratingWorkspace work)
+{
+    int square = n*n;
+    __global const float2 *transfer = work.inverse;
+    // At each interval entrance the down-going wave is I and the
+    // up-going wave is S. Apply both field blocks to each column of S.
+    for (int ij = get_local_id(0); ij < square; ij += get_local_size(0)) {
+        int row = ij/n, col = ij%n;
+        float2 u = transfer[ij], v = transfer[square+ij];
+        for (int m = 0; m < n; ++m) {
+            float2 r = work.reflection[m*n+col];
+            u += prod_c(transfer[2*square+row*n+m], r);
+            v += prod_c(transfer[3*square+row*n+m], r);
+        }
+        work.state[ij] = u;
+        work.state[square+ij] = v;
+    }
+    barrier(CLK_GLOBAL_MEM_FENCE);
+}
+
+static inline int grating_propagate(
+        GratingInputs input, GratingWorkspace work, float tolerance,
+        __global const float2 *beta, __global const float2 *betaSub,
+        int orderCount, __global const int *orders, __global float2 *output,
+        __local float4 *norms, __local float *errorSums)
+{
+    int n = input.n;
+    grating_initialize(input, work, beta, betaSub);
+    float minimumGrowth = grating_minimum_growth(n, input.polarization, beta, betaSub, errorSums);
+    float depth = input.geometry.z, coat = input.cThickness;
+    float boundaries[4] = {0, fmin(depth, coat), fmax(depth, coat), depth+coat};
+
     int first = 1;
     for (int region = 0; region < 3; ++region) {
-        float lower = boundaries[region];
-        float upper = boundaries[region+1];
+        float lower = boundaries[region], upper = boundaries[region+1];
         if (upper <= lower)
             continue;
-
         float growth = minimumGrowth;
-        int samples = laminar ? 1 : (polarization ? 3 : 0);
-        for (int sample = 0; sample < samples; ++sample) {
-            float fraction = laminar ? (float)0.5 : (float)0.25*(1+sample);
-            int ok = grating_operator(
-                lower+fraction*(upper-lower), geometry, laminar, polarization, 0,
-                cThickness, cotBlaze, cotAntiblaze, n, epsSub, epsCoat, invSub, invCoat, kx,
-                tangentBasis, weights, epsilon, lu, inverse, a, b, op, ey,
-                epsHarmonics, invHarmonics, pivots);
-            if (!ok) {
-                if (lane == 0)
-                    status[group] = 1;
-                return;
-            }
-            if (polarization)
-                growth = fmax(growth, grating_growth(op, n, k, norms));
-        }
-
+        if (!grating_region_growth(input, work, lower, upper, norms, &growth))
+            return 1;
         float sections = ceil((upper-lower)*growth/3);
-        if (!isfinite(sections) || sections >= (float)2147483648.0) {
-            if (lane == 0)
-                status[group] = 2;
-            return;
-        }
+        if (!isfinite(sections) || sections >= (float)2147483648.0)
+            return 2;
         int count = max(1, (int)sections);
+        // The first interval has the substrate admittance. Reuse a vacuum
+        // transfer when it replaces more than two integrations in this region.
+        int startReuse = first;
+        int reuse = input.laminar && count-startReuse > 2;
         for (int interval = 0; interval < count; ++interval) {
             float bottom = lower + (upper-lower)*((float)interval/count);
             float top = interval == count-1 ? upper :
@@ -2569,168 +2949,139 @@ __kernel void get_amplitude_grating(
             if (top <= bottom)
                 continue;
 
-            // Start with only the M trials satisfying up = S*down at the
-            // bottom. This advances the same S matrix as 2M basis trials.
-            for (int ij = lane; ij < square; ij += GRATING_GROUP_SIZE) {
-                int i = ij/n;
-                float2 unit = i == ij%n ? cmp1 : cmp0;
-                state[ij] = unit + reflection[ij];
-                state[square+ij] = prod_c(first ? substrateY[i] : vacuumY[i],
-                                          reflection[ij]-unit);
-            }
-            barrier(CLK_GLOBAL_MEM_FENCE);
-            float insideBottom = nextafter(bottom, top);
-            float insideTop = nextafter(top, bottom);
-            if (insideTop < insideBottom)
-                insideBottom = insideTop = bottom;
-
-            // Adaptive Dormand-Prince 5(4), using the crystal RK coefficients.
-            float y = bottom;
-            float h = (top-bottom)/4;
-            int attempts = 0;
-            int haveFirstSlope = 0;
-            __global float2 *slopes[7];
-            for (int s = 0; s < 7; ++s)
-                slopes[s] = stages+s*stateSize;
-            while (y < top) {
-                h = fmin(h, top-y);
-                if (++attempts > 10000 || y+h <= y) {
-                    if (lane == 0)
-                        status[group] = 2;
-                    return;
+            if (reuse && interval >= startReuse) {
+                if (interval == startReuse) {
+                    int error = grating_laminar_transfer(
+                        input, work, (upper-lower)/count, tolerance, errorSums);
+                    if (error)
+                        return error;
                 }
-                for (int stage = haveFirstSlope; stage < 7; ++stage) {
-                    for (int ij = lane; ij < stateSize; ij += GRATING_GROUP_SIZE) {
-                        float2 sum = cmp0;
-                        for (int previous = 0; previous < stage; ++previous)
-                            sum += cy_dp[stage-1][previous]*slopes[previous][ij];
-                        trial[ij] = state[ij] + h*sum;
-                    }
-                    barrier(CLK_GLOBAL_MEM_FENCE);
-                    // The two endpoint stages use different fields at the same height.
-                    if (!laminar && stage != 6) {
-                        float height = y + (stage == 0 ? 0 : cx_dp[stage-1]*h);
-                        int ok = grating_operator(
-                            clamp(height, insideBottom, insideTop), geometry,
-                            laminar, polarization, verticalStage, cThickness, cotBlaze,
-                            cotAntiblaze, n, epsSub, epsCoat, invSub, invCoat, kx, tangentBasis, weights,
-                            epsilon, lu, inverse, a, b, op, ey,
-                            epsHarmonics, invHarmonics, pivots);
-                        if (!ok) {
-                            if (lane == 0)
-                                status[group] = 1;
-                            return;
-                        }
-                    }
-                    __global float2 *slope = slopes[stage];
-                    if (verticalStage) {
-                        grating_vertical_slope(n, k, weights[1], cotBlaze, kx,
-                            epsHarmonics, invHarmonics, a, lu, pivots, trial, ey, slope);
-                    } else if (!polarization) {
-                        for (int ij = lane; ij < square; ij += GRATING_GROUP_SIZE) {
-                            int row = ij/n, col = ij%n;
-                            // Combine the nearly equal diagonal terms before
-                            // applying the field, especially at grazing incidence.
-                            float2 diagonal = (float2)(kx[row]*kx[row], 0) - epsHarmonics[n/2];
-                            float2 second = prod_c(diagonal, trial[ij]);
-                            for (int m = max(0, row-n/2); m <= min(n-1, row+n/2); ++m)
-                                if (m != row)
-                                    second -= prod_c(epsHarmonics[row-m+n/2], trial[m*n+col]);
-                            slope[ij] = k*trial[square+ij];
-                            slope[square+ij] = k*second;
-                        }
-                    } else {
-                        for (int ij = lane; ij < square; ij += GRATING_GROUP_SIZE) {
-                            int row = ij/n;
-                            int col = ij%n;
-                            float2 firstDerivative = cmp0;
-                            float2 secondDerivative = cmp0;
-                            for (int m = 0; m < n; ++m) {
-                                int elem = row*n+m;
-                                int r = m*n+col;
-                                secondDerivative += prod_c(op[2*square+elem], trial[r]);
-                                firstDerivative += prod_c(op[square+elem], trial[square+r]);
-                                if (!laminar) {
-                                    firstDerivative += prod_c(op[elem], trial[r]);
-                                    secondDerivative += prod_c(op[3*square+elem], trial[square+r]);
-                                }
-                            }
-                            slope[ij] = k*firstDerivative;
-                            slope[square+ij] = k*secondDerivative;
-                        }
-                    }
-                    barrier(CLK_GLOBAL_MEM_FENCE);
-                }
-
-                float errorSum = 0;
-                for (int ij = lane; ij < stateSize; ij += GRATING_GROUP_SIZE) {
-                    float2 error = cmp0;
-                    for (int s = 0; s < 7; ++s)
-                        error += (c_out_dp[s]-c_out_dp4[s])*slopes[s][ij];
-                    float2 old = state[ij], next = trial[ij];
-                    float max2 = fmax(abs_c2(old), abs_c2(next));
-                    float magnitude = isinf(max2) ?
-                        fmax(hypot(old.x, old.y), hypot(next.x, next.y)) : sqrt(max2);
-                    float scale = tolerance*(1+magnitude);
-                    float2 relative = (h*error)/scale;
-                    if (!all(isfinite(relative)))
-                        relative = (error/scale)*h;
-                    float squared = abs_c2(relative);
-                    errorSum += isfinite(squared) && isfinite(scale) &&
-                        all(isfinite(old)) && all(isfinite(next)) ? squared : INFINITY;
-                }
-                errorSums[lane] = errorSum;
-                barrier(CLK_LOCAL_MEM_FENCE);
-                for (int offset = GRATING_GROUP_SIZE/2; offset > 0; offset /= 2) {
-                    if (lane < offset)
-                        errorSums[lane] += errorSums[lane+offset];
-                    barrier(CLK_LOCAL_MEM_FENCE);
-                }
-                float meanSquared = errorSums[0]/stateSize;
-                barrier(CLK_LOCAL_MEM_FENCE);
-                if (meanSquared <= 1) {
-                    __global float2 *swap = state;
-                    state = trial;
-                    trial = swap;
-                    swap = slopes[0];
-                    slopes[0] = slopes[6];
-                    slopes[6] = swap;
-                    y = h == top-y ? top : y+h;
-                }
-                // A rejected attempt leaves its first slope valid.
-                haveFirstSlope = 1;
-                h *= meanSquared == 0 ? (float)5 : clamp(
-                    (float)0.9*pow(meanSquared, (float)-0.1), (float)0.2, (float)5);
-                barrier(CLK_GLOBAL_MEM_FENCE);
+                grating_apply_transfer(n, work);
+            } else {
+                grating_start_interval(n, work, first);
+                int error = grating_integrate(input, &work, bottom, top, tolerance, errorSums);
+                if (error)
+                    return error;
             }
 
-            // Project onto downward and upward waves. Solve S*down = up
-            // by transposing the arrays for the left-sided LU solver.
-            for (int ij = lane; ij < square; ij += GRATING_GROUP_SIZE) {
-                int i = ij/n;
-                int transpose = (ij%n)*n+i;
-                float2 normal = prod_c(state[square+ij], inverseY[i]);
-                grating_set(lu, transpose, (state[ij]-normal)/2);
-                inverse[transpose] = (state[ij]+normal)/2;
-            }
-            barrier(GRATING_FENCE);
-            if (!grating_lu(lu, pivots, n)) {
-                if (lane == 0)
-                    status[group] = 1;
-                return;
-            }
-            grating_solve(lu, pivots, inverse, n);
-            for (int ij = lane; ij < square; ij += GRATING_GROUP_SIZE)
-                reflection[ij] = inverse[(ij%n)*n+ij/n];
-            barrier(CLK_GLOBAL_MEM_FENCE);
+            if (top == boundaries[3])
+                return grating_final_match(n, work, orderCount, orders, output);
+            if (!grating_match_boundary(n, work))
+                return 1;
             first = 0;
         }
     }
+    return 2;
+}
 
-    for (int row = lane; row < n; row += GRATING_GROUP_SIZE) {
-        float2 value = reflection[row*n+n/2];
-        reflected[group*n+row] = value;
-        if (!(isfinite(value.x) && isfinite(value.y)))
-            atomic_or((volatile __global int *)&status[group], 4);
+static inline void grating_amplitude(
+        int laminar, int polarization, int vertical, int n, int orderCount,
+        float cThickness, float cotBlaze, float cotAntiblaze, float tolerance,
+        int sharedMaterial, int localLU, __global const float4 *geometry,
+        __global const float *kx, __global const float2 *beta,
+        __global const float2 *betaSub, __global const int *orders,
+        __global const float2 *permittivities, __global const float2 *tangentBasis,
+        __global const float *weights, __global float2 *reflected,
+        __global int *status, __global float2 *workspace,
+        __local float2 *localWork, __local float4 *norms)
+{
+    size_t ray = get_group_id(0);
+    size_t result = 2*ray + polarization;
+    __global const float2 *eps = permittivities + (sharedMaterial ? 0 : 4*ray);
+    GratingInputs input = {n, laminar, polarization, vertical, geometry[ray],
+                           cThickness, cotBlaze, cotAntiblaze, eps[0], eps[1],
+                           eps[2], eps[3], kx + ray*n, tangentBasis, weights};
+    GratingWorkspace work = grating_workspace(workspace, localWork, ray, n, localLU);
+    __global float2 *output = reflected + result*orderCount;
+    __local float *errorSums = (__local float *)(norms + get_local_size(0));
+    int error = grating_propagate(input, work, tolerance, beta + ray*n, betaSub + ray*n,
+                                  orderCount, orders + ray*orderCount, output, norms, errorSums);
+    if (get_local_id(0) == 0) {
+        if (!error) {
+            for (int j = 0; j < orderCount; ++j)
+                if (!all(isfinite(output[j])))
+                    error = 4;
+        }
+        status[result] = error;
     }
+}
+
+__kernel void get_amplitude_grating_laminar_te(
+        int n, int orderCount, float cThickness, float cotBlaze, float cotAntiblaze,
+        float tolerance, int sharedMaterial, int localLU,
+        __global const float4 *geometry, __global const float *kx,
+        __global const float2 *beta, __global const float2 *betaSub,
+        __global const int *orders, __global const float2 *permittivities,
+        __global const float2 *tangentBasis, __global const float *weights,
+        __global float2 *reflected, __global int *status,
+        __global float2 *workspace, __local float2 *localWork, __local float4 *norms)
+{
+    grating_amplitude(1, 0, 0, n, orderCount, cThickness, cotBlaze, cotAntiblaze,
+                      tolerance, sharedMaterial, localLU, geometry, kx, beta, betaSub,
+                      orders, permittivities, tangentBasis, weights, reflected, status,
+                      workspace, localWork, norms);
+}
+
+__kernel void get_amplitude_grating_laminar_tm(
+        int n, int orderCount, float cThickness, float cotBlaze, float cotAntiblaze,
+        float tolerance, int sharedMaterial, int localLU,
+        __global const float4 *geometry, __global const float *kx,
+        __global const float2 *beta, __global const float2 *betaSub,
+        __global const int *orders, __global const float2 *permittivities,
+        __global const float2 *tangentBasis, __global const float *weights,
+        __global float2 *reflected, __global int *status,
+        __global float2 *workspace, __local float2 *localWork, __local float4 *norms)
+{
+    grating_amplitude(1, 1, 0, n, orderCount, cThickness, cotBlaze, cotAntiblaze,
+                      tolerance, sharedMaterial, localLU, geometry, kx, beta, betaSub,
+                      orders, permittivities, tangentBasis, weights, reflected, status,
+                      workspace, localWork, norms);
+}
+
+__kernel void get_amplitude_grating_blazed_te(
+        int n, int orderCount, float cThickness, float cotBlaze, float cotAntiblaze,
+        float tolerance, int sharedMaterial, int localLU,
+        __global const float4 *geometry, __global const float *kx,
+        __global const float2 *beta, __global const float2 *betaSub,
+        __global const int *orders, __global const float2 *permittivities,
+        __global const float2 *tangentBasis, __global const float *weights,
+        __global float2 *reflected, __global int *status,
+        __global float2 *workspace, __local float2 *localWork, __local float4 *norms)
+{
+    grating_amplitude(0, 0, 0, n, orderCount, cThickness, cotBlaze, cotAntiblaze,
+                      tolerance, sharedMaterial, localLU, geometry, kx, beta, betaSub,
+                      orders, permittivities, tangentBasis, weights, reflected, status,
+                      workspace, localWork, norms);
+}
+
+__kernel void get_amplitude_grating_blazed_tm(
+        int n, int orderCount, float cThickness, float cotBlaze, float cotAntiblaze,
+        float tolerance, int sharedMaterial, int localLU,
+        __global const float4 *geometry, __global const float *kx,
+        __global const float2 *beta, __global const float2 *betaSub,
+        __global const int *orders, __global const float2 *permittivities,
+        __global const float2 *tangentBasis, __global const float *weights,
+        __global float2 *reflected, __global int *status,
+        __global float2 *workspace, __local float2 *localWork, __local float4 *norms)
+{
+    grating_amplitude(0, 1, 0, n, orderCount, cThickness, cotBlaze, cotAntiblaze,
+                      tolerance, sharedMaterial, localLU, geometry, kx, beta, betaSub,
+                      orders, permittivities, tangentBasis, weights, reflected, status,
+                      workspace, localWork, norms);
+}
+
+__kernel void get_amplitude_grating_vertical_tm(
+        int n, int orderCount, float cThickness, float cotBlaze, float cotAntiblaze,
+        float tolerance, int sharedMaterial, int localLU,
+        __global const float4 *geometry, __global const float *kx,
+        __global const float2 *beta, __global const float2 *betaSub,
+        __global const int *orders, __global const float2 *permittivities,
+        __global const float2 *tangentBasis, __global const float *weights,
+        __global float2 *reflected, __global int *status,
+        __global float2 *workspace, __local float2 *localWork, __local float4 *norms)
+{
+    grating_amplitude(0, 1, 1, n, orderCount, cThickness, cotBlaze, cotAntiblaze,
+                      tolerance, sharedMaterial, localLU, geometry, kx, beta, betaSub,
+                      orders, permittivities, tangentBasis, weights, reflected, status,
+                      workspace, localWork, norms);
 }

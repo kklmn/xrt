@@ -8,6 +8,7 @@ import numpy as np
 import os
 import time
 from collections import OrderedDict
+from math import lcm
 from .. import raycing
 import pickle
 # import zlib
@@ -415,7 +416,7 @@ class XRT_CL(object):
 
     def _work_group_launch(self, ctx, buffers, pointCount, workGroupSize,
                            workGroupsPerPoint, scratchBytesPerPoint,
-                           localMemoryBytes):
+                           localMemoryBytes, localMemoryBytesPerWorkItem=0):
         """Append device-only kernel arguments and size a grouped launch."""
         if scratchBytesPerPoint:
             buffers.append(cl.Buffer(
@@ -423,197 +424,315 @@ class XRT_CL(object):
                 size=int(pointCount)*scratchBytesPerPoint))
         if localMemoryBytes:
             buffers.append(cl.LocalMemory(localMemoryBytes))
+        if localMemoryBytesPerWorkItem:
+            buffers.append(cl.LocalMemory(localMemoryBytesPerWorkItem*workGroupSize))
         return ((int(pointCount)*workGroupsPerPoint*workGroupSize,),
                 (workGroupSize,))
+
+    def _grouped_launch_config(
+            self, contexts, kernelName, dimension, scalarArgs, slicedROArgs,
+            nonSlicedROArgs, slicedRWArgs, nonSlicedRWArgs,
+            scratchBytesPerPoint, localMemoryBytes, localMemoryFallback,
+            workGroupSize, localMemoryBytesPerWorkItem, workGroupSizeHint):
+        """Choose a compatible kernel configuration and bound points per device."""
+        devices = [ctx.devices[0] for ctx in contexts]
+        kernelNames = kernelName if isinstance(kernelName, tuple) else (kernelName,)
+        launches = [(getattr(program, name), device)
+                    for program, device in zip(self.cl_program, devices)
+                    for name in kernelNames]
+        groupInfo = cl.kernel_work_group_info
+        needsLocalMemory = localMemoryBytes or localMemoryBytesPerWorkItem
+        if needsLocalMemory:
+            availableLocal = min(
+                device.local_mem_size - kernel.get_work_group_info(groupInfo.LOCAL_MEM_SIZE, device)
+                for kernel, device in launches)
+
+        maxGroupSize = min(
+            min(device.max_work_item_sizes[0],
+                kernel.get_work_group_info(groupInfo.WORK_GROUP_SIZE, device))
+            for kernel, device in launches)
+        if localMemoryBytesPerWorkItem:
+            minimumLocal = localMemoryBytes
+            if localMemoryFallback is not None:
+                minimumLocal = min(minimumLocal, localMemoryFallback[2])
+            maxGroupSize = min(maxGroupSize,
+                               (availableLocal-minimumLocal)//localMemoryBytesPerWorkItem)
+        if workGroupSize == 'auto':
+            preferredMultiple = lcm(*(
+                kernel.get_work_group_info(groupInfo.PREFERRED_WORK_GROUP_SIZE_MULTIPLE, device)
+                for kernel, device in launches))
+            multiples = (workGroupSizeHint + preferredMultiple - 1) // preferredMultiple
+            workGroupSize = min(max(1, multiples) * preferredMultiple, maxGroupSize)
+        if not 0 < workGroupSize <= maxGroupSize:
+            raise ValueError(
+                f'{kernelName} work-group size {workGroupSize} is outside '
+                f'the OpenCL limits for this launch (maximum {max(0, maxGroupSize)})')
+
+        if needsLocalMemory:
+            groupLocalBytes = workGroupSize * localMemoryBytesPerWorkItem
+            if localMemoryBytes + groupLocalBytes > availableLocal:
+                if localMemoryFallback is not None:
+                    scalarArgs, scratchBytesPerPoint, localMemoryBytes = (
+                        localMemoryFallback)
+                if localMemoryBytes + groupLocalBytes > availableLocal:
+                    raise ValueError(f'{kernelName} exceeds OpenCL local memory')
+
+        pointBytes = [np.asarray(arg).nbytes // dimension
+                      for args in (slicedROArgs, slicedRWArgs)
+                      for arg in (args or ())]
+        pointBytes.append(scratchBytesPerPoint)
+        fixedBytes = [np.asarray(arg).nbytes
+                      for args in (nonSlicedROArgs, nonSlicedRWArgs)
+                      for arg in (args or ())]
+        largestPoint = max(pointBytes)
+        largestFixed = max(fixedBytes, default=0)
+        bytesPerPoint = sum(pointBytes)
+        totalFixed = sum(fixedBytes)
+        pointLimit = dimension
+        for device in devices:
+            allocationLimit = device.max_mem_alloc_size
+            remainingBytes = device.global_mem_size - totalFixed
+            if largestFixed > allocationLimit or remainingBytes < 0:
+                raise ValueError(f'{kernelName} exceeds OpenCL buffer limits')
+            if bytesPerPoint:
+                pointLimit = min(pointLimit, allocationLimit // largestPoint,
+                                 remainingBytes // bytesPerPoint)
+        if not pointLimit:
+            raise ValueError(f'{kernelName} exceeds OpenCL buffer limits per point')
+        return (scalarArgs, scratchBytesPerPoint, localMemoryBytes,
+                pointLimit, workGroupSize)
+
+    def _run_parallel_remote(
+            self, kernelName, scalarArgs, slicedROArgs, nonSlicedROArgs,
+            slicedRWArgs, nonSlicedRWArgs, dimension, complexity, workGroupSize,
+            workGroupsPerPoint, scratchBytesPerPoint, localMemoryBytes,
+            localMemoryFallback, localMemoryBytesPerWorkItem, workGroupSizeHint):
+        outgoing = dict(kernelName=kernelName, scalarArgs=scalarArgs,
+                        slicedROArgs=slicedROArgs, nonSlicedROArgs=nonSlicedROArgs,
+                        slicedRWArgs=slicedRWArgs, nonSlicedRWArgs=nonSlicedRWArgs,
+                        dimension=dimension, complexity=complexity)
+        if workGroupSize is not None:
+            outgoing.update(
+                workGroupSize=workGroupSize, workGroupsPerPoint=workGroupsPerPoint,
+                scratchBytesPerPoint=scratchBytesPerPoint,
+                localMemoryBytes=localMemoryBytes)
+            if localMemoryFallback is not None:
+                outgoing['localMemoryFallback'] = localMemoryFallback
+            if localMemoryBytesPerWorkItem:
+                outgoing['localMemoryBytesPerWorkItem'] = localMemoryBytesPerWorkItem
+            if workGroupSizeHint:
+                outgoing['workGroupSizeHint'] = workGroupSizeHint
+        self.send_zipped_pickle(self.ZMQsocket, outgoing)
+        ret = self.recv_zipped_pickle(self.ZMQsocket)
+        if ret and isinstance(ret[0], str) and ret[0] == "ERROR":
+            print("Remote server returned error:\n", ret[1])
+        return ret
 
     def run_parallel_max(self, kernelName='', scalarArgs=None,
                          slicedROArgs=None, nonSlicedROArgs=None,
                          slicedRWArgs=None, nonSlicedRWArgs=None, dimension=0,
                          complexity=0, signal=None, *, workGroupSize=None,
                          workGroupsPerPoint=1, scratchBytesPerPoint=0,
-                         localMemoryBytes=0):
+                         localMemoryBytes=0, localMemoryFallback=None,
+                         localMemoryBytesPerWorkItem=0, workGroupSizeHint=0):
 
         """Run one work-item per point, or a fixed number of work-groups.
 
+        A tuple of kernel names runs in order on the same buffers and queue.
         Sliced arguments are indexed by point in both cases. A grouped
         kernel can take device scratch and local memory after its normal
-        buffer arguments.
+        buffer arguments. With workGroupSize='auto', use the executing
+        kernels' preferred multiple, bounded by their launch limits. Round
+        workGroupSizeHint up to this multiple to cover the independent
+        work in one pass where possible.
+        localMemoryBytesPerWorkItem adds a separate local buffer sized
+        after choosing the group size. If the local memory request does not fit,
+        localMemoryFallback can supply alternate scalar arguments, scratch
+        bytes per point, and dynamic local memory bytes.
         """
 
         if self.useZMQ:
-            outgoing_dict = {'kernelName': kernelName,
-                             'scalarArgs': scalarArgs,
-                             'slicedROArgs': slicedROArgs,
-                             'nonSlicedROArgs': nonSlicedROArgs,
-                             'slicedRWArgs': slicedRWArgs,
-                             'nonSlicedRWArgs': nonSlicedRWArgs,
-                             'dimension': dimension,
-                             'complexity': complexity}
-            if workGroupSize is not None:
-                outgoing_dict.update(
-                    workGroupSize=workGroupSize,
-                    workGroupsPerPoint=workGroupsPerPoint,
-                    scratchBytesPerPoint=scratchBytesPerPoint,
-                    localMemoryBytes=localMemoryBytes)
-#            self.ZMQsocket.send_pyobj(outgoing_dict, protocol=0)
-            self.send_zipped_pickle(self.ZMQsocket, outgoing_dict)
-            #  Get the reply.
-            ret = self.recv_zipped_pickle(self.ZMQsocket)
+            return self._run_parallel_remote(
+                kernelName, scalarArgs, slicedROArgs, nonSlicedROArgs,
+                slicedRWArgs, nonSlicedRWArgs, dimension, complexity,
+                workGroupSize, workGroupsPerPoint, scratchBytesPerPoint,
+                localMemoryBytes, localMemoryFallback, localMemoryBytesPerWorkItem,
+                workGroupSizeHint)
 
-            if "ERROR" in ret:
-                print("Remote server returned error:\n", ret[1])
+        batchSize = dimension
+        if workGroupSize is not None and dimension > 0:
+            contexts = self.cl_ctx[:dimension]
+            (scalarArgs, scratchBytesPerPoint, localMemoryBytes,
+             pointLimit, workGroupSize) = self._grouped_launch_config(
+                contexts, kernelName, dimension, scalarArgs, slicedROArgs,
+                nonSlicedROArgs, slicedRWArgs, nonSlicedRWArgs,
+                scratchBytesPerPoint, localMemoryBytes, localMemoryFallback,
+                workGroupSize, localMemoryBytesPerWorkItem, workGroupSizeHint)
+            batchSize = min(dimension, pointLimit * len(contexts))
+
+        groupArgs = (workGroupSize, workGroupsPerPoint, scratchBytesPerPoint,
+                     localMemoryBytes, localMemoryBytesPerWorkItem)
+        if batchSize == dimension:
+            return self._run_parallel_max_local(
+                kernelName, scalarArgs, slicedROArgs, nonSlicedROArgs,
+                slicedRWArgs, nonSlicedRWArgs, dimension, *groupArgs)
+
+        for start in range(0, dimension, batchSize):
+            stop = min(start + batchSize, dimension)
+            batchArgs = []
+            for args in (slicedROArgs, slicedRWArgs):
+                batch = []
+                for arg in args or ():
+                    arg = np.atleast_1d(arg)
+                    stride = len(arg) // dimension
+                    batch.append(arg[start*stride:stop*stride])
+                batchArgs.append(batch or None)
+            self._run_parallel_max_local(
+                kernelName, scalarArgs, batchArgs[0], nonSlicedROArgs,
+                batchArgs[1], nonSlicedRWArgs, stop - start, *groupArgs)
+        return tuple(slicedRWArgs or ()) + tuple(nonSlicedRWArgs or ())
+
+    def _run_parallel_max_local(
+            self, kernelName, scalarArgs, slicedROArgs, nonSlicedROArgs,
+            slicedRWArgs, nonSlicedRWArgs, dimension, workGroupSize,
+            workGroupsPerPoint, scratchBytesPerPoint, localMemoryBytes,
+            localMemoryBytesPerWorkItem):
+        ka_offset = len(scalarArgs) if scalarArgs is not None else 0
+        ro_offset = len(slicedROArgs) if slicedROArgs is not None else 0
+        ns_offset = len(nonSlicedROArgs) if nonSlicedROArgs is not None else 0
+        rw_offset = len(slicedRWArgs) if slicedRWArgs is not None else 0
+        rw_pos = ka_offset + ro_offset + ns_offset
+        nsrw_pos = ka_offset + ro_offset + ns_offset + rw_offset
+
+        kernel_bufs = []
+        global_size = []
+        ev_run = []
+        ndstart = []
+        ndsize = []
+        deviceCount = len(self.cl_ctx)
+        divider = 256 * deviceCount
+        needResize = False
+        # Padding is only for kernels that use one work-item per point.
+        if workGroupSize is None and dimension > divider and dimension % divider:
+            oldSize = dimension
+            dimension = (np.trunc(dimension/divider) + 1) * divider
+            nDiff = int(dimension - oldSize)
+            needResize = True
+
+        if workGroupSize is not None and dimension > 0:
+            work_cl_ctx = self.cl_ctx[:dimension]
+            points, extra = divmod(dimension, len(work_cl_ctx))
         else:
-            ka_offset = len(scalarArgs) if scalarArgs is not None else 0
-            ro_offset = len(slicedROArgs) if slicedROArgs is not None else 0
-            ns_offset = len(nonSlicedROArgs) if nonSlicedROArgs is not None else 0
-            rw_offset = len(slicedRWArgs) if slicedRWArgs is not None else 0
-            rw_pos = ka_offset + ro_offset + ns_offset
-            nsrw_pos = ka_offset + ro_offset + ns_offset + rw_offset
+            work_cl_ctx = self.cl_ctx if dimension > deviceCount else [self.cl_ctx[0]]
+        nctx = len(work_cl_ctx)
 
-            kernel_bufs = []
-            global_size = []
-            ev_h2d = []
-            ev_run = []
-            nCU = []
-            ndstart = []
-            ndslice = []
-            ndsize = []
-            minWGS = 1e20
+        for ictx, ctx in enumerate(work_cl_ctx):
+            kernel_bufs.extend([[]])
+            if scalarArgs is not None:
+                kernel_bufs[ictx].extend(scalarArgs)
+            ndstart.extend([sum(ndsize)])
 
-            for ictx, ctx in enumerate(self.cl_ctx):
-                nCUw = 1
-                nCU.extend([nCUw])
-                tmpWGS = ctx.devices[0].max_work_group_size
-                if tmpWGS < minWGS:
-                    minWGS = tmpWGS
-                # nCU.extend([ctx.devices[0].max_compute_units*nCUw])
-
-            totalCUs = np.sum(nCU)
-            minWGS = 256
-            divider = minWGS * totalCUs
-            n2f = np.remainder(dimension, divider)
-            needResize = False
-            # odd dimension performance fix
-            if workGroupSize is None and n2f != 0 and dimension > divider:
-                oldSize = dimension
-                dimension = (np.trunc(dimension/divider) + 1) * divider
-                nDiff = int(dimension - oldSize)
-                needResize = True
-
-            work_cl_ctx = self.cl_ctx if dimension > totalCUs else [self.cl_ctx[0]]
-            nctx = len(work_cl_ctx)
-
-            for ictx, ctx in enumerate(work_cl_ctx):
-                ev_h2d.extend([[]])
-                kernel_bufs.extend([[]])
-                if scalarArgs is not None:
-                    kernel_bufs[ictx].extend(scalarArgs)
-                ndstart.extend([sum(ndsize)])
-
-                if dimension > 0:
-                    if ictx < nctx - 1:
-                        ndsize.extend([np.floor(dimension*nCU[ictx]/totalCUs)])
-                    else:
-                        ndsize.extend([dimension-ndstart[ictx]])
-                    ndslice.extend([slice(ndstart[ictx],
-                                          ndstart[ictx]+ndsize[ictx])])
+            if dimension > 0:
+                if workGroupSize is not None:
+                    ndsize.extend([points + (ictx < extra)])
+                elif ictx < nctx - 1:
+                    ndsize.extend([dimension // deviceCount])
                 else:
-                    ndslice.extend([0])
+                    ndsize.extend([dimension-ndstart[ictx]])
     # In case each photon has an array of input/output data we define a second
     # dimension
-                if slicedROArgs is not None and dimension > 0:
-                    for iarg, arg in enumerate(slicedROArgs):
-                        # A sliced input may become scalar for one point.
-                        arg = np.atleast_1d(arg)
-                        newArg = np.concatenate([arg, arg[:nDiff]]) if needResize\
-                            else arg
+            if slicedROArgs is not None and dimension > 0:
+                for iarg, arg in enumerate(slicedROArgs):
+                    # A sliced input may become scalar for one point.
+                    arg = np.atleast_1d(arg)
+                    newArg = np.concatenate([arg, arg[:nDiff]]) if needResize\
+                        else arg
 
-                        secondDim = np.int32(len(newArg) / dimension)
-                        iSlice = slice(int(ndstart[ictx]*secondDim),
-                                       int((ndstart[ictx]+ndsize[ictx])*secondDim))
-                        kernel_bufs[ictx].extend([cl.Buffer(
-                            self.cl_ctx[ictx], self.cl_mf.READ_ONLY |
-                            self.cl_mf.COPY_HOST_PTR, hostbuf=newArg[iSlice])])
+                    secondDim = np.int32(len(newArg) / dimension)
+                    iSlice = slice(int(ndstart[ictx]*secondDim),
+                                   int((ndstart[ictx]+ndsize[ictx])*secondDim))
+                    kernel_bufs[ictx].extend([cl.Buffer(
+                        self.cl_ctx[ictx], self.cl_mf.READ_ONLY |
+                        self.cl_mf.COPY_HOST_PTR, hostbuf=newArg[iSlice])])
 
-                if nonSlicedROArgs is not None:
-                    for iarg, arg in enumerate(nonSlicedROArgs):
-                        kernel_bufs[ictx].extend([cl.Buffer(
-                            self.cl_ctx[ictx], self.cl_mf.READ_ONLY |
-                            self.cl_mf.COPY_HOST_PTR, hostbuf=arg)])
-
-                if slicedRWArgs is not None:
-                    for iarg, arg in enumerate(slicedRWArgs):
-                        newArg = np.concatenate([arg, arg[:nDiff]]) if needResize\
-                            else arg
-
-                        secondDim = np.int32(len(newArg) / dimension)
-                        iSlice = slice(int(ndstart[ictx]*secondDim),
-                                       int((ndstart[ictx]+ndsize[ictx])*secondDim))
-                        kernel_bufs[ictx].extend([cl.Buffer(
-                            self.cl_ctx[ictx], self.cl_mf.READ_WRITE |
-                            self.cl_mf.COPY_HOST_PTR, hostbuf=newArg[iSlice])])
-
-                    global_size.extend([(np.int32(ndsize[ictx]),)])
-
-                if nonSlicedRWArgs is not None:
-                    for iarg, arg in enumerate(nonSlicedRWArgs):
-                        kernel_bufs[ictx].extend([cl.Buffer(
-                            self.cl_ctx[ictx], self.cl_mf.READ_WRITE |
-                            self.cl_mf.COPY_HOST_PTR, hostbuf=arg)])
-                    global_size.extend([np.array([1]).shape])
-
-            for ictx, ctx in enumerate(work_cl_ctx):
-                if workGroupSize is None:
-                    globalSize, local_size = global_size[ictx], None
-                else:
-                    globalSize, local_size = self._work_group_launch(
-                        ctx, kernel_bufs[ictx], ndsize[ictx], workGroupSize,
-                        workGroupsPerPoint, scratchBytesPerPoint, localMemoryBytes)
-                kernel = getattr(self.cl_program[ictx], kernelName)
-                ev_run.extend([kernel(
-                    self.cl_queue[ictx],
-                    globalSize,
-                    local_size,
-                    *kernel_bufs[ictx])])
-
-            for iev, ev in enumerate(ev_run):
-                status = cl.command_execution_status.to_string(
-                    ev.command_execution_status)
-                if _DEBUG > 20:
-                    print("ctx status {0} {1}".format(iev, status))
-
-            ret = ()
+            if nonSlicedROArgs is not None:
+                for iarg, arg in enumerate(nonSlicedROArgs):
+                    kernel_bufs[ictx].extend([cl.Buffer(
+                        self.cl_ctx[ictx], self.cl_mf.READ_ONLY |
+                        self.cl_mf.COPY_HOST_PTR, hostbuf=arg)])
 
             if slicedRWArgs is not None:
-                for ictx, ctx in enumerate(work_cl_ctx):
-                    for iarg, arg in enumerate(slicedRWArgs):
-                        newArg = np.concatenate([arg, arg[:nDiff]]) if needResize\
-                            else arg
+                for iarg, arg in enumerate(slicedRWArgs):
+                    newArg = np.concatenate([arg, arg[:nDiff]]) if needResize\
+                        else arg
 
-                        secondDim = np.int32(len(newArg) / dimension)
+                    secondDim = np.int32(len(newArg) / dimension)
+                    iSlice = slice(int(ndstart[ictx]*secondDim),
+                                   int((ndstart[ictx]+ndsize[ictx])*secondDim))
+                    kernel_bufs[ictx].extend([cl.Buffer(
+                        self.cl_ctx[ictx], self.cl_mf.READ_WRITE |
+                        self.cl_mf.COPY_HOST_PTR, hostbuf=newArg[iSlice])])
 
-                        iSlice = slice(int(ndstart[ictx]*secondDim),
-                                       int((ndstart[ictx]+ndsize[ictx])*secondDim))
-                        cl.enqueue_copy(self.cl_queue[ictx],
-                                        slicedRWArgs[iarg][iSlice],
-                                        kernel_bufs[ictx][iarg + rw_pos],
-                                        is_blocking=self.cl_is_blocking)
-                if needResize:
-                    for arg in slicedRWArgs:
-                        arg = arg[:oldSize]
-                ret += tuple(slicedRWArgs)
+                global_size.extend([(np.int32(ndsize[ictx]),)])
 
             if nonSlicedRWArgs is not None:
-                for ictx, ctx in enumerate(work_cl_ctx):
-                    for iarg, arg in enumerate(nonSlicedRWArgs):
-                        cl.enqueue_copy(self.cl_queue[ictx],
-                                        nonSlicedRWArgs[iarg],
-                                        kernel_bufs[ictx][iarg + nsrw_pos],
-                                        is_blocking=self.cl_is_blocking)
-                if needResize:
-                    for arg in nonSlicedRWArgs:
-                        arg = arg[:oldSize]
-                ret += tuple(nonSlicedRWArgs)
+                for iarg, arg in enumerate(nonSlicedRWArgs):
+                    kernel_bufs[ictx].extend([cl.Buffer(
+                        self.cl_ctx[ictx], self.cl_mf.READ_WRITE |
+                        self.cl_mf.COPY_HOST_PTR, hostbuf=arg)])
+                global_size.extend([np.array([1]).shape])
+
+        for ictx, ctx in enumerate(work_cl_ctx):
+            if workGroupSize is None:
+                globalSize, local_size = global_size[ictx], None
+            else:
+                globalSize, local_size = self._work_group_launch(
+                    ctx, kernel_bufs[ictx], ndsize[ictx], workGroupSize,
+                    workGroupsPerPoint, scratchBytesPerPoint, localMemoryBytes,
+                    localMemoryBytesPerWorkItem)
+            for name in kernelName if isinstance(kernelName, tuple) else (kernelName,):
+                kernel = getattr(self.cl_program[ictx], name)
+                ev_run.append(kernel(self.cl_queue[ictx], globalSize, local_size,
+                                     *kernel_bufs[ictx]))
+
+        for iev, ev in enumerate(ev_run):
+            status = cl.command_execution_status.to_string(
+                ev.command_execution_status)
+            if _DEBUG > 20:
+                print("ctx status {0} {1}".format(iev, status))
+
+        ret = ()
+
+        if slicedRWArgs is not None:
+            for ictx, ctx in enumerate(work_cl_ctx):
+                for iarg, arg in enumerate(slicedRWArgs):
+                    newArg = np.concatenate([arg, arg[:nDiff]]) if needResize\
+                        else arg
+
+                    secondDim = np.int32(len(newArg) / dimension)
+
+                    iSlice = slice(int(ndstart[ictx]*secondDim),
+                                   int((ndstart[ictx]+ndsize[ictx])*secondDim))
+                    cl.enqueue_copy(self.cl_queue[ictx],
+                                    slicedRWArgs[iarg][iSlice],
+                                    kernel_bufs[ictx][iarg + rw_pos],
+                                    is_blocking=self.cl_is_blocking)
+            if needResize:
+                for arg in slicedRWArgs:
+                    arg = arg[:oldSize]
+            ret += tuple(slicedRWArgs)
+
+        if nonSlicedRWArgs is not None:
+            for ictx, ctx in enumerate(work_cl_ctx):
+                for iarg, arg in enumerate(nonSlicedRWArgs):
+                    cl.enqueue_copy(self.cl_queue[ictx],
+                                    nonSlicedRWArgs[iarg],
+                                    kernel_bufs[ictx][iarg + nsrw_pos],
+                                    is_blocking=self.cl_is_blocking)
+            if needResize:
+                for arg in nonSlicedRWArgs:
+                    arg = arg[:oldSize]
+            ret += tuple(nonSlicedRWArgs)
         # print("Total CL execution time:", time.time() - t0, "s")
         return ret
 
@@ -622,211 +741,182 @@ class XRT_CL(object):
                              slicedRWArgs=None, nonSlicedRWArgs=None,
                              dimension=0, complexity=0, signal=None, *, workGroupSize=None,
                              workGroupsPerPoint=1, scratchBytesPerPoint=0,
-                             localMemoryBytes=0):
+                             localMemoryBytes=0, localMemoryFallback=None,
+                             localMemoryBytesPerWorkItem=0, workGroupSizeHint=0):
 
         """Run the same point-based launch in GUI-friendly batches."""
         # print("Complexity", int(complexity), "; Dimension", dimension)
 
         if self.useZMQ:
-            outgoing_dict = {'kernelName': kernelName,
-                             'scalarArgs': scalarArgs,
-                             'slicedROArgs': slicedROArgs,
-                             'nonSlicedROArgs': nonSlicedROArgs,
-                             'slicedRWArgs': slicedRWArgs,
-                             'nonSlicedRWArgs': nonSlicedRWArgs,
-                             'dimension': dimension,
-                             'complexity': complexity}
-            if workGroupSize is not None:
-                outgoing_dict.update(
-                    workGroupSize=workGroupSize,
-                    workGroupsPerPoint=workGroupsPerPoint,
-                    scratchBytesPerPoint=scratchBytesPerPoint,
-                    localMemoryBytes=localMemoryBytes)
-#            self.ZMQsocket.send_pyobj(outgoing_dict, protocol=0)
-            self.send_zipped_pickle(self.ZMQsocket, outgoing_dict)
-            #  Get the reply.
-            ret = self.recv_zipped_pickle(self.ZMQsocket)
-            if "ERROR" in ret:
-                print("Remote server returned error:\n", ret[1])
-        else:
-            ka_offset = len(scalarArgs) if scalarArgs is not None else 0
-            ro_offset = len(slicedROArgs) if slicedROArgs is not None else 0
-            ns_offset = len(nonSlicedROArgs) if nonSlicedROArgs is not None else 0
-            rw_offset = len(slicedRWArgs) if slicedRWArgs is not None else 0
-            rw_pos = ka_offset + ro_offset + ns_offset
-            nsrw_pos = ka_offset + ro_offset + ns_offset + rw_offset
+            return self._run_parallel_remote(
+                kernelName, scalarArgs, slicedROArgs, nonSlicedROArgs,
+                slicedRWArgs, nonSlicedRWArgs, dimension, complexity,
+                workGroupSize, workGroupsPerPoint, scratchBytesPerPoint,
+                localMemoryBytes, localMemoryFallback, localMemoryBytesPerWorkItem,
+                workGroupSizeHint)
 
+        pointLimit = dimension
+        if workGroupSize is not None and dimension > 0:
+            (scalarArgs, scratchBytesPerPoint, localMemoryBytes,
+             pointLimit, workGroupSize) = self._grouped_launch_config(
+                self.cl_ctx[:1], kernelName, dimension, scalarArgs,
+                slicedROArgs, nonSlicedROArgs, slicedRWArgs,
+                nonSlicedRWArgs, scratchBytesPerPoint, localMemoryBytes,
+                localMemoryFallback, workGroupSize, localMemoryBytesPerWorkItem,
+                workGroupSizeHint)
+
+        ka_offset = len(scalarArgs) if scalarArgs is not None else 0
+        ro_offset = len(slicedROArgs) if slicedROArgs is not None else 0
+        ns_offset = len(nonSlicedROArgs) if nonSlicedROArgs is not None else 0
+        rw_offset = len(slicedRWArgs) if slicedRWArgs is not None else 0
+        rw_pos = ka_offset + ro_offset + ns_offset
+        nsrw_pos = ka_offset + ro_offset + ns_offset + rw_offset
+
+        global_size = []
+        minWGS = 256
+        divider = minWGS * len(self.cl_ctx)
+        needResize = False
+        if workGroupSize is None and dimension > divider and dimension % divider:
+            oldSize = dimension
+            dimension = (np.trunc(dimension/divider) + 1) * divider
+            nDiff = int(dimension - oldSize)
+            needResize = True
+
+        nsRObuf = []
+        nsRWbuf = []
+
+        if nonSlicedROArgs is not None:
+            for arg in nonSlicedROArgs:
+                nsRObuf.extend([cl.Buffer(
+                    self.cl_ctx[0], self.cl_mf.READ_ONLY |
+                    self.cl_mf.COPY_HOST_PTR, hostbuf=arg)])
+
+        if nonSlicedRWArgs is not None:
+            for arg in nonSlicedRWArgs:
+                nsRWbuf.extend([cl.Buffer(
+                    self.cl_ctx[0], self.cl_mf.READ_WRITE |
+                    self.cl_mf.COPY_HOST_PTR, hostbuf=arg)])
+            global_size.extend([np.array([1]).shape])
+
+        ret = ()
+
+        if workGroupSize is None:
+            pointLimit = dimension
+            startM = np.ceil(32/np.log2(complexity)) if complexity > 1 else 128
+            chunksize = int(minWGS*startM)
+        else:
+            # One point already contains whole work-groups.
+            chunksize = pointLimit
+        ndstart = 0
+        isFirstRun = True
+
+        while ndstart < dimension:
             kernel_bufs = []
             global_size = []
-#            ev_h2d = []
             ev_run = []
-            nCU = []
-            ndstart = []
-#            ndslice = []
-            ndsize = []
-            minWGS = 1e20
+            t0 = time.time()
 
-            for ictx, ctx in enumerate(self.cl_ctx):
-                nCUw = 1
-                nCU.extend([nCUw])
-                tmpWGS = ctx.devices[0].max_work_group_size
-                if tmpWGS < minWGS:
-                    minWGS = tmpWGS
+            if scalarArgs is not None:
+                kernel_bufs.extend(scalarArgs)
 
-            totalCUs = np.sum(nCU)
-            minWGS = 256
-            divider = minWGS * totalCUs
-            n2f = np.remainder(dimension, divider)
-            needResize = False
-            # odd dimension performance fix
-            if workGroupSize is None and n2f != 0 and dimension > divider:
-                oldSize = dimension
-                dimension = (np.trunc(dimension/divider) + 1) * divider
-                nDiff = int(dimension - oldSize)
-                needResize = True
-
-            nsRObuf = []
-            nsRWbuf = []
-
-            if nonSlicedROArgs is not None:
-                for arg in nonSlicedROArgs:
-                    nsRObuf.extend([cl.Buffer(
-                        self.cl_ctx[0], self.cl_mf.READ_ONLY |
-                        self.cl_mf.COPY_HOST_PTR, hostbuf=arg)])
-
-            if nonSlicedRWArgs is not None:
-                for arg in nonSlicedRWArgs:
-                    nsRWbuf.extend([cl.Buffer(
-                        self.cl_ctx[0], self.cl_mf.READ_WRITE |
-                        self.cl_mf.COPY_HOST_PTR, hostbuf=arg)])
-                global_size.extend([np.array([1]).shape])
-
-            ret = ()
-
-            # new variable - number of chunks
-#            startM = 128 if complexity < 1000 else 32
-            startM = np.ceil(32/np.log2(complexity)) if complexity > 0 else 128
-            chunksize = int(minWGS*startM)
-            ndstart = 0
-            isFirstRun = True
-
-            while ndstart < dimension:
-                kernel_bufs = []
-                global_size = []
-                ev_run = []
-                nCU = []
-                t0 = time.time()
-
-                if scalarArgs is not None:
-                    kernel_bufs.extend(scalarArgs)
-
-                if dimension > 0:
-                    if ndstart + chunksize < dimension:
-                        ndsize = chunksize
-                    else:
-                        ndsize = dimension - ndstart
-#                    ndslice = slice(ndstart, ndstart + ndsize)
-                else:
-                    break
+            ndsize = min(chunksize, dimension - ndstart)
 
     # In case each photon has an array of input/output data we define a second
     # dimension
-                if slicedROArgs is not None and dimension > 0:
-                    for iarg, arg in enumerate(slicedROArgs):
-                        # A sliced input may become scalar for one point.
-                        arg = np.atleast_1d(arg)
-                        newArg = np.concatenate([arg, arg[:nDiff]]) if needResize\
-                            else arg
-                        secondDim = np.int32(len(newArg) / dimension)
-                        iSlice = slice(int(ndstart*secondDim),
-                                       int((ndstart+ndsize)*secondDim))
-                        kernel_bufs.extend([cl.Buffer(
-                            self.cl_ctx[0], self.cl_mf.READ_ONLY |
-                            self.cl_mf.COPY_HOST_PTR, hostbuf=newArg[iSlice])])
+            if slicedROArgs is not None and dimension > 0:
+                for iarg, arg in enumerate(slicedROArgs):
+                    # A sliced input may become scalar for one point.
+                    arg = np.atleast_1d(arg)
+                    newArg = np.concatenate([arg, arg[:nDiff]]) if needResize\
+                        else arg
+                    secondDim = np.int32(len(newArg) / dimension)
+                    iSlice = slice(int(ndstart*secondDim),
+                                   int((ndstart+ndsize)*secondDim))
+                    kernel_bufs.extend([cl.Buffer(
+                        self.cl_ctx[0], self.cl_mf.READ_ONLY |
+                        self.cl_mf.COPY_HOST_PTR, hostbuf=newArg[iSlice])])
 
-                if nonSlicedROArgs is not None:
-                    for buf in nsRObuf:
-                        kernel_bufs.extend([buf])
+            if nonSlicedROArgs is not None:
+                for buf in nsRObuf:
+                    kernel_bufs.extend([buf])
 
-                if slicedRWArgs is not None:
-                    for iarg, arg in enumerate(slicedRWArgs):
-                        newArg = np.concatenate([arg, arg[:nDiff]]) if needResize\
-                            else arg
-                        secondDim = np.int32(len(newArg) / dimension)
-                        iSlice = slice(int(ndstart*secondDim),
-                                       int((ndstart+ndsize)*secondDim))
-                        kernel_bufs.extend([cl.Buffer(
-                            self.cl_ctx[0], self.cl_mf.READ_WRITE |
-                            self.cl_mf.COPY_HOST_PTR, hostbuf=newArg[iSlice])])
-                    global_size.extend([(np.int32(ndsize),)])
+            if slicedRWArgs is not None:
+                for iarg, arg in enumerate(slicedRWArgs):
+                    newArg = np.concatenate([arg, arg[:nDiff]]) if needResize\
+                        else arg
+                    secondDim = np.int32(len(newArg) / dimension)
+                    iSlice = slice(int(ndstart*secondDim),
+                                   int((ndstart+ndsize)*secondDim))
+                    kernel_bufs.extend([cl.Buffer(
+                        self.cl_ctx[0], self.cl_mf.READ_WRITE |
+                        self.cl_mf.COPY_HOST_PTR, hostbuf=newArg[iSlice])])
+                global_size.extend([(np.int32(ndsize),)])
 
-                if nonSlicedRWArgs is not None:
-                    for buf in nsRWbuf:
-                        kernel_bufs.extend([buf])
-                    global_size.extend([np.array([1]).shape])
-                t1 = time.time()
+            if nonSlicedRWArgs is not None:
+                for buf in nsRWbuf:
+                    kernel_bufs.extend([buf])
+                global_size.extend([np.array([1]).shape])
+            t1 = time.time()
 
-                if workGroupSize is None:
-                    globalSize, local_size = global_size[0], None
-                else:
-                    globalSize, local_size = self._work_group_launch(
-                        self.cl_ctx[0], kernel_bufs, ndsize, workGroupSize,
-                        workGroupsPerPoint, scratchBytesPerPoint, localMemoryBytes)
-                kernel = getattr(self.cl_program[0], kernelName)
+            if workGroupSize is None:
+                globalSize, local_size = global_size[0], None
+            else:
+                globalSize, local_size = self._work_group_launch(
+                    self.cl_ctx[0], kernel_bufs, ndsize, workGroupSize,
+                    workGroupsPerPoint, scratchBytesPerPoint, localMemoryBytes,
+                    localMemoryBytesPerWorkItem)
+            for name in kernelName if isinstance(kernelName, tuple) else (kernelName,):
+                kernel = getattr(self.cl_program[0], name)
+                ev_run.append(kernel(self.cl_queue[0], globalSize, local_size, *kernel_bufs))
 
-                ev_run.extend([kernel(
-                    self.cl_queue[0],
-                    globalSize,
-                    local_size,
-                    *kernel_bufs)])
+            for iev, ev in enumerate(ev_run):
+                status = cl.command_execution_status.to_string(
+                    ev.command_execution_status)
+                if _DEBUG > 20:
+                    print("ctx status {0} {1}".format(iev, status))
 
-                for iev, ev in enumerate(ev_run):
-                    status = cl.command_execution_status.to_string(
-                        ev.command_execution_status)
-                    if _DEBUG > 20:
-                        print("ctx status {0} {1}".format(iev, status))
+            if slicedRWArgs is not None:
+                for iarg, arg in enumerate(slicedRWArgs):
+                    newArg = np.concatenate([arg, arg[:nDiff]]) if needResize\
+                        else arg
+                    secondDim = np.int32(len(newArg) / dimension)
+                    iSlice = slice(int(ndstart*secondDim),
+                                   int((ndstart+ndsize)*secondDim))
+                    cl.enqueue_copy(self.cl_queue[0],
+                                    slicedRWArgs[iarg][iSlice],
+                                    kernel_bufs[iarg + rw_pos],
+                                    is_blocking=self.cl_is_blocking)
+                if needResize:
+                    for arg in slicedRWArgs:
+                        arg = arg[:oldSize]
+                # ret += tuple(slicedRWArgs)
 
-                if slicedRWArgs is not None:
-                    for iarg, arg in enumerate(slicedRWArgs):
-                        newArg = np.concatenate([arg, arg[:nDiff]]) if needResize\
-                            else arg
-                        secondDim = np.int32(len(newArg) / dimension)
-                        iSlice = slice(int(ndstart*secondDim),
-                                       int((ndstart+ndsize)*secondDim))
-                        cl.enqueue_copy(self.cl_queue[0],
-                                        slicedRWArgs[iarg][iSlice],
-                                        kernel_bufs[iarg + rw_pos],
-                                        is_blocking=self.cl_is_blocking)
-                    if needResize:
-                        for arg in slicedRWArgs:
-                            arg = arg[:oldSize]
-                    # ret += tuple(slicedRWArgs)
+            if nonSlicedRWArgs is not None:
+                for iarg, arg in enumerate(nonSlicedRWArgs):
+                    cl.enqueue_copy(self.cl_queue[0],
+                                    nonSlicedRWArgs[iarg],
+                                    kernel_bufs[iarg + nsrw_pos],
+                                    is_blocking=self.cl_is_blocking)
+                if needResize:
+                    for arg in nonSlicedRWArgs:
+                        arg = arg[:oldSize]
+                # ret += tuple(nonSlicedRWArgs)
 
-                if nonSlicedRWArgs is not None:
-                    for iarg, arg in enumerate(nonSlicedRWArgs):
-                        cl.enqueue_copy(self.cl_queue[0],
-                                        nonSlicedRWArgs[iarg],
-                                        kernel_bufs[iarg + nsrw_pos],
-                                        is_blocking=self.cl_is_blocking)
-                    if needResize:
-                        for arg in nonSlicedRWArgs:
-                            arg = arg[:oldSize]
-                    # ret += tuple(nonSlicedRWArgs)
-
-                ndstart += chunksize
-                if complexity > 0:
-                    pStat = 100 * ndstart / dimension if dimension > ndstart\
-                        else 100
-                    pStatStr = "{:.2f}% done".format(pStat)
-                    if signal is not None:
-                        signal.emit((pStatStr, pStat))
-                    print(pStatStr)
-                t1 = time.time()
-                if isFirstRun:
-                    tpr = t1 - t0 if t1 > t0 else .1  # protection for div by 0
-                    chunksize = int(minWGS * np.ceil(
-                            self.targetTimePerRun * startM / tpr))
-                    isFirstRun = False
+            ndstart += ndsize
+            if complexity > 0:
+                pStat = 100 * ndstart / dimension if dimension > ndstart\
+                    else 100
+                pStatStr = "{:.2f}% done".format(pStat)
+                if signal is not None:
+                    signal.emit((pStatStr, pStat))
+                print(pStatStr)
+            t1 = time.time()
+            if isFirstRun:
+                tpr = t1 - t0 if t1 > t0 else .1  # protection for div by 0
+                quantum = minWGS if workGroupSize is None else 1
+                target = self.targetTimePerRun * ndsize / tpr
+                chunksize = min(pointLimit, max(1, int(quantum * np.ceil(target / quantum))))
+                isFirstRun = False
 
         if slicedRWArgs is not None:
             ret += tuple(slicedRWArgs)

@@ -35,6 +35,12 @@ class GratingAmplitudeTests(unittest.TestCase):
         for scan, actual in zip(allOrders, selected):
             np.testing.assert_allclose(actual, scan.diagonal())
 
+    def test_calculator_requires_uniform_incidence(self):
+        for energy, cosine in (([120., 200.], 0.1), (120., [0.1, 0.2])):
+            with self.assertRaisesRegex(ValueError, 'Calculator mode'):
+                self.material.get_amplitude(
+                    energy, cosine, rho=625., calculator=True, **self.geometry)
+
     def test_profiled_rays_use_local_density_and_bypass_other_surfaces(self):
         beam = Beam(nrays=3)
         beam.state[:] = 1
@@ -58,6 +64,7 @@ class GratingAmplitudeTests(unittest.TestCase):
                         wraps=self.material.get_amplitude_grating) as solve:
                     reflected, local = oe.reflect(beam)
                 solve.assert_called_once()
+                self.assertTrue(solve.call_args.kwargs['perRay'])
                 np.testing.assert_allclose(solve.call_args.args[2],
                                            oe.local_g(local.x, local.y)[1])
                 self.assertTrue(np.all(reflected.Jss > 0))
@@ -108,6 +115,85 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
                 self.assertEqual(launch.call_args.kwargs['dimension'], 1)
                 np.testing.assert_allclose(
                     actual, expected, atol=self.atol, rtol=0)
+
+    def test_requested_order_buffers_and_calculator(self):
+        material = rm.Grating(substrate=rm.Material('Au', rho=19.3),
+                              truncation=5, integrationTolerance=1e-7)
+        density = np.array([[600., -725.], [600., 850.]])
+        cases = ((False, [1, -1, 0, -1], 4), (True, [[-1, 1], [-1, 0]], 1))
+        for perRay, orders, columns in cases:
+            args = dict(rho=density, perRay=perRay, order=orders, depth=85e-6, aspect=0.4)
+            expected = material.get_amplitude(200., 0.14, **args)
+            for calculator in (False, True):
+                with self.subTest(calculator=calculator, perRay=perRay), \
+                        patch.object(self.ucl, 'run_parallel', wraps=self.ucl.run_parallel) as run:
+                    actual = material.get_amplitude(
+                        200., 0.14, calculator=calculator, ucl=self.ucl, **args)
+                    run.assert_called_once()
+                    rows = 3 if calculator else 4
+                    self.assertEqual(run.call_args.kwargs['dimension'], rows)
+                    self.assertEqual(run.call_args.args[4][0].shape, (rows, 2, columns))
+                    np.testing.assert_allclose(actual, expected, atol=self.atol, rtol=0)
+
+    def test_shared_runners_batch_one_submission(self):
+        material = rm.Grating(substrate=rm.Material('Au', rho=19.3), truncation=4)
+        energies = np.linspace(180., 220., 263)
+        cosAlpha = np.full(energies.size, 0.035)
+        cosAlpha[[0, 127, -1]] = 0.
+        args = dict(rho=625., order=[-1, 0], depth=85e-6, aspect=0.4)
+        with patch.object(self.ucl, 'run_parallel', self.ucl.run_parallel_max):
+            expected = material.get_amplitude(energies, cosAlpha, ucl=self.ucl, **args)
+
+        launchConfig = self.ucl._grouped_launch_config
+
+        def limit_points(*args):
+            scalarArgs, scratchBytes, localBytes, pointLimit, groupSize = launchConfig(*args)
+            return scalarArgs, scratchBytes, localBytes, min(pointLimit, 127), groupSize
+
+        for runner in (self.ucl.run_parallel_max, self.ucl.run_parallel_desktop):
+            with self.subTest(runner=runner.__name__):
+                with patch.object(self.ucl, 'run_parallel', wraps=runner) as run, \
+                        patch.object(self.ucl, '_grouped_launch_config',
+                                     side_effect=limit_points), \
+                        patch.object(self.ucl, '_work_group_launch',
+                                     wraps=self.ucl._work_group_launch) as launch:
+                    actual = material.get_amplitude(
+                        energies, cosAlpha, ucl=self.ucl, **args)
+                run.assert_called_once()
+                self.assertEqual(run.call_args.kwargs['dimension'], 260)
+                counts = [call.args[2] for call in launch.call_args_list]
+                self.assertEqual(sum(counts), 260)
+                self.assertLessEqual(max(counts), 127)
+                np.testing.assert_allclose(actual, expected, atol=self.atol, rtol=0)
+
+    def test_variable_work_group_matches_explicit_size(self):
+        materialArgs = dict(substrate=rm.Material('Au', rho=19.3),
+                            coating=rm.Material('Ni', rho=8.902),
+                            cThickness=45, truncation=9)
+        fixed = rm.Grating(openCLWorkGroupSize=64, **materialArgs)
+        args = dict(rho=[1800., -2100., 2400.], order=[-1, 0, 1], ucl=self.ucl,
+                    blaze=np.deg2rad(3.2), antiblaze=np.pi/2)
+        energies = [180., 200., 220.]
+        expected = fixed.get_amplitude(energies, 0.14, **args)
+        cases = (('auto', self.ucl.run_parallel_max),
+                 ('auto', self.ucl.run_parallel_desktop),
+                 (17, self.ucl.run_parallel_max))
+        for size, runner in cases:
+            with self.subTest(size=size, runner=runner.__name__):
+                variable = rm.Grating(openCLWorkGroupSize=size, **materialArgs)
+                with patch.object(self.ucl, 'run_parallel', wraps=runner) as run, \
+                        patch.object(self.ucl, '_work_group_launch',
+                                     wraps=self.ucl._work_group_launch) as launch:
+                    actual = variable.get_amplitude(energies, 0.14, **args)
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0], (
+                    'get_amplitude_grating_blazed_te', 'get_amplitude_grating_vertical_tm'))
+                launch.assert_called_once()
+                actualSize = launch.call_args.args[3]
+                self.assertGreater(actualSize, 0)
+                if size != 'auto':
+                    self.assertEqual(actualSize, size)
+                np.testing.assert_allclose(actual, expected, atol=self.atol, rtol=0)
 
     def test_coated_gratings_match_numpy_complex_amplitudes(self):
         material = rm.Grating(

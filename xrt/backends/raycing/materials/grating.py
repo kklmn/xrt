@@ -37,7 +37,8 @@ class Grating(Coated):
 
     def __init__(self, coating=None, cThickness=0., substrate=None,
                  surfaceRoughness=0., substRoughness=0., name='',
-                 truncation=15, integrationTolerance=1e-5, **kwargs):
+                 truncation=15, integrationTolerance=1e-5,
+                 openCLWorkGroupSize='auto', **kwargs):
         """
         *coating*, *substrate*: instance of :class:`Material`
             Groove coating (optional) and substrate.
@@ -52,6 +53,10 @@ class Grating(Coated):
 
         *integrationTolerance*: float
             Relative and absolute tolerance of the differential solver.
+
+        *openCLWorkGroupSize*: 'auto' or a positive int
+            Round the number of trial columns up to the executing kernels'
+            preferred multiple within the device limits, or request a size.
         """
         super().__init__(
             coating=coating, cThickness=cThickness, substrate=substrate,
@@ -59,6 +64,11 @@ class Grating(Coated):
             name=name, **kwargs)
         self.truncation = index(truncation)
         self.integrationTolerance = float(integrationTolerance)
+        if openCLWorkGroupSize not in (None, 'auto'):
+            openCLWorkGroupSize = index(openCLWorkGroupSize)
+            if openCLWorkGroupSize <= 0:
+                raise ValueError('openCLWorkGroupSize must be positive')
+        self.openCLWorkGroupSize = openCLWorkGroupSize or 'auto'
         if self.truncation < 1:
             raise ValueError('truncation must be positive')
         if not np.isfinite(self.integrationTolerance) or \
@@ -77,7 +87,9 @@ class Grating(Coated):
 
         With no *rho*, use the flat-surface amplitude of the material.
         An xrt OpenCL context (*ucl*) selects device propagation.
-        Rayleigh cutoffs use the NumPy boundary match.
+        Rayleigh cutoffs use the NumPy boundary match. Set *calculator*
+        to True for identical incident directions and energies. This mode
+        shares the optical constants and solves repeated densities once.
         """
         if rho is None:
             if self.coating is None or not fromVacuum:
@@ -92,17 +104,17 @@ class Grating(Coated):
         return self.get_amplitude_grating(
             E, beamInDotNormal, rho, order, ucl=ucl, **geometry)
 
+
     def get_amplitude_grating(
             self, E, beamInDotNormal, rho, order=1, *, ucl=None, depth=None,
             aspect=None, blaze=None, antiblaze=None, beamInDotG=None,
-            perRay=False):
+            perRay=False, calculator=False):
         """Prepare the local diffraction problem, solve it, and select orders.
 
         With *perRay*, select one diffraction order per ray. *beamInDotG* is
         the signed incident direction cosine across the grooves. If supplied,
         project the incoming direction onto that plane for the efficiency.
         """
-        """Validate geometry and arrange the inputs and output order axes."""
         laminar = depth is not None and aspect is not None
         blazed = blaze is not None and antiblaze is not None
         cotBlaze = cotAntiblaze = 0.
@@ -155,13 +167,29 @@ class Grating(Coated):
         if not amplitudes.size:
             return amplitudes[0].reshape(shape), amplitudes[1].reshape(shape)
 
+        # Calculator scans may repeat a density across many identical rays.
+        # Keep order in the key only when the caller selects it per ray.
+        if calculator:
+            if any(np.any(a != a.flat[0]) for a in (E, beamInDotNormal, beamInDotG)):
+                raise ValueError('Calculator mode requires equal energies and incident directions')
+            keys = rho.ravel()
+            if perRay:
+                keys = np.column_stack((keys, requested[0]))
+            _, unique, restore = np.unique(keys, axis=0, return_index=True, return_inverse=True)
+            requested = requested[:, unique]
+            rho = rho.ravel()[unique]
+            E = E.ravel()[unique]
+            beamInDotNormal = beamInDotNormal.ravel()[unique]
+            beamInDotG = beamInDotG.ravel()[unique]
+
         # The differential equations use exp(i*k*r - i*omega*t).
+        materialEnergy = E[:1] if calculator else E
         ns = np.broadcast_to(
-            np.conj(self.substrate.get_refractive_index(E)), rayShape).ravel()
+            np.conj(self.substrate.get_refractive_index(materialEnergy)), E.shape).ravel()
         cThickness = self.cThickness if self.coating is not None else 0.
         nc = np.broadcast_to(
-            np.conj(self.coating.get_refractive_index(E)) if cThickness else 1.,
-            rayShape).ravel()
+            np.conj(self.coating.get_refractive_index(materialEnergy)) if cThickness else 1.,
+            E.shape).ravel()
         permittivities = np.column_stack((ns**2, nc**2, ns**-2, nc**-2))
         roughness = self.surfaceRoughness if cThickness else (
             self.surfaceRoughness or self.substRoughness)
@@ -178,80 +206,86 @@ class Grating(Coated):
             tangents[1] = (-np.sin(antiblaze)*np.cos(antiblaze)*back +
                            np.sin(blaze)*np.cos(blaze)*front)
 
-        useOpenCL = bool(getattr(ucl, 'cl_program', ()))
+        useOpenCL = bool(getattr(ucl, 'cl_program', ())) or getattr(ucl, 'useZMQ', False)
         geometry = laminar, cThickness, cotBlaze, cotAntiblaze, tangents
 
-        """Set local wave vectors and groove dimensions in Å."""
-        active = np.flatnonzero(beamInDotNormal.ravel())
-        for start in range(0, len(active), 256):
-            rays = active[start:start+256]
-            k = E.ravel()[rays] / CHBAR
-            density = rho.ravel()[rays]
-            period = 1e7 / abs(density)
-            gamma0 = beamInDotNormal.ravel()[rays]
-            gammaG = beamInDotG.ravel()[rays]
-            norm = np.hypot(gamma0, gammaG)
-            cosAlpha, sinAlpha = abs(gamma0)/norm, gammaG/norm
-            alpha = k[:, None]*sinAlpha[:, None] + (PI2/period[:, None])*modes
-            kx = alpha / k[:, None]
-            beta2 = k[:, None]**2 - alpha**2
-            beta2[:, N] = (k*cosAlpha)**2
-            beta = np.sqrt(beta2.astype(complex))
-            betaSub = np.sqrt((k*ns[rays])[:, None]**2 - alpha**2 + 0j)
-            betaSub = np.where(betaSub.imag < 0, -betaSub, betaSub)
-            cutoff = np.abs(beta) <= k[:, None]*np.sqrt(np.finfo(float).eps)
+        # Set local wave vectors and groove dimensions in Å.
+        rays = np.flatnonzero(beamInDotNormal.ravel())
+        k = E.ravel()[rays] / CHBAR
+        density = rho.ravel()[rays]
+        period = 1e7 / abs(density)
+        gamma0 = beamInDotNormal.ravel()[rays]
+        gammaG = beamInDotG.ravel()[rays]
+        norm = np.hypot(gamma0, gammaG)
+        cosAlpha, sinAlpha = abs(gamma0)/norm, gammaG/norm
+        alpha = k[:, None]*sinAlpha[:, None] + (PI2/period[:, None])*modes
+        kx = alpha / k[:, None]
+        beta2 = k[:, None]**2 - alpha**2
+        beta2[:, N] = (k*cosAlpha)**2
+        beta = np.sqrt(beta2.astype(complex))
+        betaSub = np.sqrt((k*ns[rays])[:, None]**2 - alpha**2 + 0j)
+        betaSub = np.where(betaSub.imag < 0, -betaSub, betaSub)
+        cutoff = np.abs(beta) <= k[:, None]*np.sqrt(np.finfo(float).eps)
 
-            selected = N + requested[:, rays].T*np.sign(density[:, None]).astype(int)
-            orderLambda = requested[:, rays].T * (density/k * PI2 * 1e-7)[:, None]
-            betaOut = np.take_along_axis(beta.real, selected, axis=1)
-            propagating = (
-                gamma0[:, None]**2 - 2*gammaG[:, None]*orderLambda -
-                orderLambda**2 > 0) & (betaOut > 0)
-            if not np.any(propagating):
-                continue
+        selected = N + requested[:, rays].T*np.sign(density[:, None]).astype(int)
+        orderLambda = requested[:, rays].T * (density/k * PI2 * 1e-7)[:, None]
+        betaOut = np.take_along_axis(beta.real, selected, axis=1)
+        propagating = (
+            gamma0[:, None]**2 - 2*gammaG[:, None]*orderLambda -
+            orderLambda**2 > 0) & (betaOut > 0)
+        if not np.any(propagating):
+            return amplitudes[0].reshape(shape), amplitudes[1].reshape(shape)
 
-            if laminar:
-                grooveDepth = np.full_like(period, depth * 1e7)
-                valley = period * (1 - aspect)
-            else:
-                grooveDepth = period / (cotBlaze + cotAntiblaze)
-                valley = grooveDepth * cotAntiblaze
-            dimensions = np.column_stack((k, period, grooveDepth, valley))
+        if laminar:
+            grooveDepth = np.full_like(period, depth * 1e7)
+            valley = period * (1 - aspect)
+        else:
+            grooveDepth = period / (cotBlaze + cotAntiblaze)
+            valley = grooveDepth * cotAntiblaze
+        dimensions = np.column_stack((k, period, grooveDepth, valley))
 
-            """Propagate both polarizations and match to vacuum waves."""
-            reflected = np.zeros((2, len(rays), len(modes)), dtype=complex)
-            relevant = np.any(propagating, axis=1)
-            # At a Rayleigh cutoff use the NumPy least-squares boundary match.
-            onDevice = relevant & ~np.any(cutoff, axis=1) & useOpenCL
-            onHost = relevant & ~onDevice
-            if np.any(onDevice):
-                reflected[:, onDevice] = self.get_amplitude_grating_opencl(
-                    dimensions[onDevice], permittivities[rays[onDevice]],
-                    kx[onDevice], beta[onDevice], betaSub[onDevice],
-                    *geometry, ucl=ucl)
-            if np.any(onHost):
-                reflected[:, onHost] = self.get_amplitude_grating_numpy(
-                    dimensions[onHost], permittivities[rays[onHost]], kx[onHost],
-                    beta[onHost], betaSub[onHost], cutoff[onHost], *geometry)
+        # OpenCL returns only the requested orders. The cutoff solver
+        # matches the complete basis before selecting the same rows.
+        chosen = np.zeros((2,) + selected.shape, dtype=complex)
+        relevant = np.any(propagating, axis=1)
+        # At a Rayleigh cutoff use the NumPy least-squares boundary match.
+        onDevice = relevant & ~np.any(cutoff, axis=1) & useOpenCL
+        onHost = relevant & ~onDevice
+        if np.any(onDevice):
+            material = permittivities[:1] if calculator else permittivities[rays[onDevice]]
+            chosen[:, onDevice] = self.get_amplitude_grating_opencl(
+                dimensions[onDevice], material, kx[onDevice], beta[onDevice],
+                betaSub[onDevice], *geometry, ucl=ucl, selected=selected[onDevice],
+                sharedMaterial=calculator)
+        if np.any(onHost):
+            reflected = self.get_amplitude_grating_numpy(
+                dimensions[onHost], permittivities[rays[onHost]], kx[onHost],
+                beta[onHost], betaSub[onHost], cutoff[onHost], *geometry)
 
-            """Normalize and select orders in xrt's phase convention."""
-            normal = beta.real[:, N]
-            phase = np.exp(-1j*(betaOut + normal[:, None])*cThickness)
-            flux = np.sqrt(betaOut / normal[:, None])
-            if roughness:
-                nSurface = nc[rays] if cThickness else ns[rays]
-                normalIndex = np.sqrt(nSurface**2 - sinAlpha**2).real
-                flux *= np.exp(
-                    -2*(k*roughness)**2 * abs(sinAlpha)*normalIndex)[:, None]
-            chosen = np.take_along_axis(reflected, selected[None, :, :], axis=2)
-            values = np.conj(chosen * phase * flux)
-            amplitudes[:, :, rays] = np.where(propagating, values, 0).transpose(0, 2, 1)
+            chosen[:, onHost] = np.take_along_axis(reflected, selected[None, onHost], axis=2)
+
+        # Normalize in xrt's phase convention.
+        normal = beta.real[:, N]
+        phase = np.exp(-1j*(betaOut + normal[:, None])*cThickness)
+        flux = np.sqrt(betaOut / normal[:, None])
+        if roughness:
+            nSurface = nc[rays] if cThickness else ns[rays]
+            normalIndex = np.sqrt(nSurface**2 - sinAlpha**2).real
+            flux *= np.exp(
+                -2*(k*roughness)**2 * abs(sinAlpha)*normalIndex)[:, None]
+        values = np.conj(chosen * phase * flux)
+        values = np.where(propagating, values, 0).transpose(0, 2, 1)
+        if calculator:
+            # Incidence is constant, so all rays here have nonzero gamma0.
+            amplitudes = values[:, :, restore.ravel()]
+        else:
+            amplitudes[:, :, rays] = values
 
         return amplitudes[0].reshape(shape), amplitudes[1].reshape(shape)
 
     def get_amplitude_grating_opencl(
             self, dimensions, permittivities, kx, beta, betaSub, laminar, cThickness,
-            cotBlaze, cotAntiblaze, tangents, *, ucl):
+            cotBlaze, cotAntiblaze, tangents, *, ucl, selected=None, sharedMaterial=False):
         """Pack the grating inputs for xrt's shared OpenCL runner."""
         clFloat, clComplex = ucl.cl_precisionF, ucl.cl_precisionC
         nr, nm = kx.shape
@@ -260,55 +294,56 @@ class Grating(Coated):
         complexBytes = np.dtype(clComplex).itemsize
         pivotBytes = nm*np.dtype(np.int32).itemsize
         matrixBytes = nm*nm*complexBytes
-        devices = [ctx.devices[0] for ctx in ucl.cl_ctx]
-        # Both 64-lane reductions live in static local memory in the kernel.
-        staticLocal = 64*5*np.dtype(clFloat).itemsize
-        localLU = bool(devices) and all(
-            matrixBytes + pivotBytes + staticLocal <= dev.local_mem_size
-            for dev in devices)
+        if selected is None:
+            selected = np.broadcast_to(np.arange(nm), (nr, nm))
+        orderCount = selected.shape[1]
+        result = np.zeros((nr, 2, orderCount), dtype=clComplex)
+        if not nr or not orderCount:
+            return result.transpose(1, 0, 2)
+
         scalarArgs = [
-            np.int32(nm), np.int32(laminar), clFloat(cThickness),
+            np.int32(nm), np.int32(orderCount), clFloat(cThickness),
             clFloat(cotBlaze), clFloat(cotAntiblaze),
-            clFloat(self.integrationTolerance), np.int32(localLU)]
+            clFloat(self.integrationTolerance), np.int32(sharedMaterial)]
         slicedROArgs = [np.ascontiguousarray(arg, dtype=dtype) for arg, dtype in (
-            (dimensions, clFloat), (permittivities, clComplex), (kx, clFloat),
-            (beta, clComplex), (betaSub, clComplex))]
-        nonSlicedROArgs = [np.ascontiguousarray(projection, dtype=clComplex),
-                           np.ascontiguousarray(weights, dtype=clFloat)]
-        result = np.zeros((nr, 2, nm), dtype=clComplex)
+            (dimensions, clFloat), (kx, clFloat), (beta, clComplex),
+            (betaSub, clComplex), (selected, np.int32))]
+        nonSlicedROArgs = []
+        materialArgs = nonSlicedROArgs if sharedMaterial else slicedROArgs
+        materialArgs.append(np.ascontiguousarray(permittivities, dtype=clComplex))
+        nonSlicedROArgs.extend([np.ascontiguousarray(projection, dtype=clComplex),
+                               np.ascontiguousarray(weights, dtype=clFloat)])
         status = np.zeros((nr, 2), dtype=np.int32)
 
-        # The two polarizations use separate work-groups. Match the scratch
-        # layout in materials.cl and keep each device allocation bounded.
-        # TE reuses idle RK stages for boundary matching. TM also needs the
-        # operator assembly matrices. Both cache three admittances per mode.
-        teElements = 19*nm*nm + nm + 3*nm
-        tmElements = (30-int(localLU))*nm*nm + 2*(2*nm-1) + 3*nm
-        scratchBytes = (teElements+tmElements)*complexBytes
-        limit = min([64*1024**2] + [
-            int(ctx.devices[0].max_mem_alloc_size) for ctx in ucl.cl_ctx])
-        chunkSize = limit // scratchBytes
-        if not chunkSize:
-            raise ValueError('Grating truncation exceeds OpenCL workspace')
-        for start in range(0, nr, chunkSize):
-            stop = min(start + chunkSize, nr)
-            rays = slice(start, stop)
-            result[rays], status[rays] = ucl.run_parallel(
-                'get_amplitude_grating', scalarArgs,
-                [arg[rays] for arg in slicedROArgs], nonSlicedROArgs,
-                [result[rays], status[rays]], None, dimension=stop-start,
-                workGroupSize=64, workGroupsPerPoint=2,
-                scratchBytesPerPoint=scratchBytes,
-                localMemoryBytes=pivotBytes + (matrixBytes if localLU else 0))
-            failed = np.argwhere(status[rays] != 0)
-            if failed.size:
-                ray, polarization = failed[0]
-                message = {1: 'singular matrix', 2: 'RK45 did not converge'}
-                reason = message.get(status[start+ray, polarization],
-                                     'nonfinite amplitude')
-                raise RuntimeError(
-                    f'OpenCL grating ray {start+ray}, '
-                    f'polarization {"sp"[polarization]}: {reason}')
+        # The pair runs on the same in-order queue and reuses the larger
+        # TM workspace. The runner chooses local or global LU on the device.
+        if laminar:
+            kernels = ('get_amplitude_grating_laminar_te', 'get_amplitude_grating_laminar_tm')
+        elif cotAntiblaze == 0:
+            kernels = ('get_amplitude_grating_blazed_te', 'get_amplitude_grating_vertical_tm')
+        else:
+            kernels = ('get_amplitude_grating_blazed_te', 'get_amplitude_grating_blazed_tm')
+        scratchBytes = (29*nm*nm + 2*(2*nm-1) + 3*nm)*complexBytes
+        result, status = ucl.run_parallel(
+            kernels, scalarArgs + [np.int32(1)],
+            slicedROArgs, nonSlicedROArgs, [result, status], dimension=nr,
+            workGroupSize=getattr(self, 'openCLWorkGroupSize', 'auto') or 'auto',
+            workGroupSizeHint=nm,
+            localMemoryBytesPerWorkItem=5*np.dtype(clFloat).itemsize,
+            scratchBytesPerPoint=scratchBytes,
+            localMemoryBytes=pivotBytes + matrixBytes,
+            localMemoryFallback=(scalarArgs + [np.int32(0)],
+                                 scratchBytes + matrixBytes, pivotBytes))
+        if isinstance(result, str) and result == 'ERROR':
+            raise RuntimeError(status)
+        failed = np.argwhere(status != 0)
+        if failed.size:
+            ray, polarization = failed[0]
+            message = {1: 'singular matrix', 2: 'RK45 did not converge'}
+            reason = message.get(status[ray, polarization], 'nonfinite amplitude')
+            raise RuntimeError(
+                f'OpenCL grating ray {ray}, '
+                f'polarization {"sp"[polarization]}: {reason}')
 
         return result.transpose(1, 0, 2)
 

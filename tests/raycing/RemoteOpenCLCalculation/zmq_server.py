@@ -22,7 +22,8 @@ supports all acceleration scenarios:
 * synchrotron sources,
 * wave propagation,
 * bent crystals,
-* multilayer reflectivity.
+* multilayer reflectivity,
+* grating efficiency.
 
 Script Components
 ~~~~~~~~~~~~~~~~~
@@ -104,7 +105,10 @@ diffractKernels = ['integrate_kirchhoff']
 materialsKernels = ['get_amplitude', 'get_amplitude_multilayer',
                     'get_amplitude_graded_multilayer',
                     'get_amplitude_graded_multilayer_tran',
-                    'estimate_bent_width', 'get_amplitudes_pytte']
+                    'estimate_bent_width', 'get_amplitudes_pytte',
+                    'get_amplitude_grating_laminar_te', 'get_amplitude_grating_laminar_tm',
+                    'get_amplitude_grating_blazed_te', 'get_amplitude_grating_blazed_tm',
+                    'get_amplitude_grating_vertical_tm']
 undulatorKernels = ['undulator', 'undulator_taper', 'undulator_nf',
                     'undulator_full', 'undulator_nf_full',
                     'get_trajectory_filament', 'custom_field_filament',
@@ -172,13 +176,15 @@ def main():
                 xrtClContext = waveCL
             elif kName in undulatorKernels:
                 xrtClContext = sourceCL32 if precision == 32 else sourceCL64
-            elif kName in materialsKernels:
+            elif kName in materialsKernels or (
+                    isinstance(kName, tuple) and kName and
+                    all(name in materialsKernels for name in kName)):
                 xrtClContext = matCL32 if precision == 32 else matCL64
             elif kName in oesKernels:
                 xrtClContext = oeCL32 if precision == 32 else oeCL64
             else:
                 print(dtstr, "ERROR: unknown kernel:", kName)
-                reply = ("ERROR", "unknown kernel: " + kName)
+                reply = ("ERROR", "unknown kernel: " + str(kName))
         else:
             print(dtstr, "ERROR: not a kernel")
             reply = ("ERROR", "not a kernel")
