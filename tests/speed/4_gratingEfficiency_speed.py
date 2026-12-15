@@ -4,13 +4,25 @@ Run either geometry from the repository checkout.
 
     python tests/speed/4_gratingEfficiency_speed.py laminar
     python tests/speed/4_gratingEfficiency_speed.py blazed
+    python tests/speed/4_gratingEfficiency_speed.py laminar --rk45
+    python tests/speed/4_gratingEfficiency_speed.py laminar --rk45 --numpy --depth-nm 85
+    python tests/speed/4_gratingEfficiency_speed.py laminar --reduced-solver 4+4
+    python tests/speed/4_gratingEfficiency_speed.py laminar --reduced-solver 4+4+4 --polarization s
+    python tests/speed/4_gratingEfficiency_speed.py laminar --reduced-solver 4+4+4 --numpy
+    python tests/speed/4_gratingEfficiency_speed.py --reduced-solver 8+4+4 --max-order 7
+    python tests/speed/4_gratingEfficiency_speed.py --reduced-solver 16+4+4 --max-order 15
+    python tests/speed/4_gratingEfficiency_speed.py --reduced-solver auto --max-order 5 --truncation 25 --repeat 5
 
 Set targetOpenCL below to choose NumPy, a local OpenCL device or a ZMQ
-endpoint in host:port form. Timing covers one
-get_amplitude call for the selected polarizations and all requested orders.
-Set numpySolver below to select the CPU solver. Use --numpy-solver to
-override that setting for one run.
+endpoint in host:port form. Pass --numpy to force the CPU for one run.
+Timing covers one get_amplitude call for all requested orders and polarizations.
 Set substrateElement to an elemental symbol to use its tabulated density.
+
+Blazed gratings use RK45. For finite laminar grooves, set reducedSolver
+to None, pass --rk45 or specify a finite --depth-nm. For semi-infinite
+laminar gratings, 'auto' uses 8+4+4 through order magnitude 7 and 16+4+4
+through 15. RK45 and '4+4' default to s polarization in this benchmark.
+The other reduced solvers default to both polarizations.
 The script then plots the diffraction efficiencies versus photon energy.
 """
 
@@ -24,17 +36,17 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from xrt.backends.raycing import materials as rm  # noqa: E402
 from xrt.backends.raycing.materials import elemental  # noqa: E402
+from xrt.backends.raycing.materials.grating_reduced import (  # noqa: E402
+    REDUCED_SOLVERS, select_reduced_solver)
 
 
-#targetOpenCL = None
 targetOpenCL = (0, 0)  # None for NumPy, or select an exact device name or (platform, device).
 precisionOpenCL = 'float32'
-numpySolver = 'solve_ivp'  # SciPy RK45, or 'expm' for laminar gratings.
-#numpySolver = 'expm'
-truncation = 15
+reducedSolver = 'auto'  # None, 'auto', '4+4', '4+4+4', '8+4+4' or '16+4+4'.
+gratingGeometry = 'laminar'
+truncation = None  # Use the material default of 25 for reduced solvers and 15 otherwise.
 integrationTolerance = 1e-5
-#polarization = ('s', 'p')  # Choose ('s',) or ('p',) to time one polarization.
-polarization = ('s',)
+polarization = None  # Override with ('s',), ('p',) or ('s', 'p').
 substrateElement = 'Ni'
 lineDensity = 800.  # lines/mm
 grazingAngle = 2.  # degrees
@@ -48,17 +60,65 @@ geometries = {
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('geometry', choices=geometries, nargs='?', default='laminar')
-    parser.add_argument('--numpy-solver', choices=('solve_ivp', 'expm'), default=numpySolver,
-                        help='CPU solver (default: %(default)s). expm requires a laminar grating.')
+    parser.add_argument('geometry', choices=geometries, nargs='?', default=gratingGeometry)
+    parser.add_argument('--numpy', action='store_true', help='Run on the CPU.')
+    solver = parser.add_mutually_exclusive_group()
+    solver.add_argument('--rk45', action='store_true',
+                        help='Use RK45 for the full Fourier system.')
+    solver.add_argument('--reduced-solver', choices=REDUCED_SOLVERS,
+                        help='Use the semi-infinite laminar approximation.')
+    parser.add_argument('--max-order', type=int,
+                        help='Scan from order 0 to the negative of this magnitude.')
+    parser.add_argument('--truncation', type=int, default=truncation)
+    parser.add_argument('--repeat', type=int, default=1,
+                        help='For multiple runs, warm up once and report the median.')
+    parser.add_argument('--polarization', choices=('s', 'p', 'sp'),
+                        help='Time s, p or both polarizations.')
+    parser.add_argument('--depth-nm', type=float,
+                        help='Set the laminar groove depth in nm. Finite depths use RK45.')
     args = parser.parse_args()
+    if args.repeat < 1:
+        parser.error('--repeat must be positive')
+    geometry = geometries[args.geometry].copy()
+    if args.depth_nm is not None:
+        if args.geometry != 'laminar':
+            parser.error('--depth-nm requires a laminar grating')
+        if not args.depth_nm > 0:
+            parser.error('--depth-nm must be positive')
+        geometry['depth'] = args.depth_nm*1e-6
+    if args.geometry == 'laminar' and not args.rk45 and args.depth_nm in (None, np.inf):
+        args.reduced_solver = args.reduced_solver or reducedSolver
+    if args.reduced_solver:
+        if args.geometry != 'laminar' or args.depth_nm not in (None, np.inf):
+            parser.error('Reduced solvers require semi-infinite laminar geometry')
+        geometry['depth'] = np.inf
+    elif args.geometry == 'laminar' and not np.isfinite(geometry['depth']):
+        parser.error('RK45 requires finite depth')
+
+    pols = tuple(args.polarization) if args.polarization else polarization
+    if pols is None:
+        pols = ('s',) if args.reduced_solver in (None, '4+4') else ('s', 'p')
+    if args.reduced_solver == '4+4' and pols != ('s',):
+        parser.error('4+4 supports only s polarization')
     if substrateElement not in elemental.__all__:
         parser.error(f'{substrateElement!r} has no predefined elemental material')
     substrate = getattr(elemental, substrateElement)()
 
+    material = rm.Grating(substrate=substrate, truncation=args.truncation,
+                          integrationTolerance=integrationTolerance,
+                          reducedSolver=args.reduced_solver)
+    if args.max_order is not None and not 0 <= args.max_order <= material.truncation:
+        parser.error('--max-order must be between zero and the Fourier truncation')
+    scanOrders = orders if args.max_order is None else tuple(range(0, -args.max_order-1, -1))
+    if args.reduced_solver:
+        try:
+            selected = select_reduced_solver(args.reduced_solver, scanOrders, material.truncation)
+        except ValueError as error:
+            parser.error(str(error))
+
     ucl = None
-    backend = f'NumPy ({args.numpy_solver})'
-    if targetOpenCL not in (None, 'None'):
+    backend = 'NumPy'
+    if not args.numpy and targetOpenCL not in (None, 'None'):
         from xrt.backends.raycing import myopencl as mcl
 
         if (isinstance(targetOpenCL, str) and ':' not in targetOpenCL
@@ -77,40 +137,48 @@ def main():
                                f'Could not initialize OpenCL on {targetOpenCL!r}')
 
     energies = np.linspace(100., 1000., 9001)
-    geometry = geometries[args.geometry]
-    material = rm.Grating(substrate=substrate,
-                          truncation=truncation,
-                          integrationTolerance=integrationTolerance,
-                          numpySolver=args.numpy_solver)
+    if args.reduced_solver:
+        choice = 'auto -> ' if args.reduced_solver == 'auto' else ''
+        backend += f' ({choice}{selected} reduced)'
+    else:
+        backend += ' (RK45)'
     print(f'{args.geometry.capitalize()} {substrateElement} grating, {lineDensity:g} lines/mm, '
-          f'{grazingAngle:g} degrees grazing, Fourier truncation {truncation}')
+          f'{grazingAngle:g} degrees grazing, Fourier truncation {material.truncation}')
+    if args.geometry == 'laminar':
+        print(f"Groove depth {geometry['depth']*1e6:g} nm, land fraction {geometry['aspect']:g}")
     print(f'{energies.size} points from {energies[0]:g} to {energies[-1]:g} eV, '
-          f'orders {orders}, polarization {polarization}, {backend}', flush=True)
+          f'orders {scanOrders}, polarization {pols}, {backend}', flush=True)
 
-    start = perf_counter()
-    amplitudes = material.get_amplitude(
-        energies, np.sin(np.deg2rad(grazingAngle)), rho=lineDensity,
-        order=orders, ucl=ucl, polarization=polarization, **geometry)
-    elapsed = perf_counter() - start
-    if not np.all(np.isfinite(amplitudes)):
-        raise RuntimeError('The grating scan returned nonfinite amplitudes')
-    print(f'Grating calculation took {elapsed:.3f} s', flush=True)
+    timings = []
+    for run in range(-1 if args.repeat > 1 else 0, args.repeat):
+        start = perf_counter()
+        amplitudes = material.get_amplitude(
+            energies, np.sin(np.deg2rad(grazingAngle)), rho=lineDensity,
+            order=scanOrders, ucl=ucl, polarization=pols, **geometry)
+        if run >= 0:
+            timings.append(perf_counter()-start)
+        if not np.all(np.isfinite(amplitudes)):
+            raise RuntimeError('The grating scan returned nonfinite amplitudes')
+    label = f'Median of {args.repeat} runs' if args.repeat > 1 else 'Grating calculation'
+    print(f'{label} took {np.median(timings):.4f} s', flush=True)
 
     import matplotlib.pyplot as plt
 
     fig, axes = plt.subplots(
-        len(polarization), 1, sharex=True, sharey=True, squeeze=False,
-        figsize=(8, 3*len(polarization)), constrained_layout=True)
+        len(pols), 1, sharex=True, sharey=True, squeeze=False,
+        figsize=(8, 3*len(pols)), constrained_layout=True)
     axes = axes[:, 0]
     fig.suptitle(f'{args.geometry.capitalize()} {substrateElement} grating '
                  f'at {grazingAngle:g}° grazing')
-    for ax, pol, scan in zip(axes, polarization, amplitudes):
-        for order, amplitude in zip(orders, scan):
+    for ax, pol, scan in zip(axes, pols, amplitudes):
+        if len(scanOrders) > 10:
+            ax.set_prop_cycle(color=plt.get_cmap('tab20').colors)
+        for order, amplitude in zip(scanOrders, scan):
             ax.semilogy(energies, np.abs(amplitude)**2, label=f'Order {order}')
         ax.set_title(f'{pol} polarization')
         ax.set_ylabel('Diffraction efficiency')
         ax.grid(alpha=0.25)
-    axes[0].legend(ncol=len(orders))
+    axes[0].legend(ncol=min(4, len(scanOrders)))
     axes[-1].set_xlabel('Photon energy (eV)')
     plt.show()
 

@@ -6,6 +6,7 @@ from operator import index
 import numpy as np
 
 from ..physconsts import CHBAR, PI2
+from .grating_reduced import REDUCED_SOLVERS, select_reduced_solver, solve_reduced
 from .multilayer import Coated
 
 
@@ -47,8 +48,8 @@ class Grating(Coated):
 
     def __init__(self, coating=None, cThickness=0., substrate=None,
                  surfaceRoughness=0., substRoughness=0., name='',
-                 truncation=15, integrationTolerance=1e-5,
-                 openCLWorkGroupSize='auto', numpySolver='solve_ivp', **kwargs):
+                 truncation=None, integrationTolerance=1e-5,
+                 openCLWorkGroupSize='auto', reducedSolver=None, **kwargs):
         """
         *coating*, *substrate*: instance of :class:`Material`
             Groove coating (optional) and substrate.
@@ -58,30 +59,51 @@ class Grating(Coated):
             solver applies roughness at the exposed surface. The flat-surface
             calculation also uses the substrate roughness beneath a coating.
 
-        *truncation*: int
+        *truncation*: int or None
             Retain Fourier orders from -truncation to +truncation.
+            None selects 25 for reduced solvers and 15 for the full solver.
 
         *integrationTolerance*: float
-            Relative and absolute tolerance of the differential solver.
+            Relative and absolute tolerance of the RK45 solver for finite
+            laminar and blazed gratings.
 
-        *numpySolver*: 'solve_ivp' or 'expm'
-            SciPy RK45 works with both profiles. The matrix exponential is
-            available for laminar profiles, whose operators are constant
-            within each material region.
+        *reducedSolver*: None, '4+4', '4+4+4', '8+4+4', '16+4+4' or 'auto'
+            Experimental approximation for an uncoated laminar grating
+            with ``depth=np.inf`` on NumPy or OpenCL. None keeps the full
+            Fourier solver. The first number counts the explicit orders
+            including order zero. The remaining blocks are auxiliary fields.
+
+            'auto' selects '8+4+4' for maximum absolute orders 0–7 and
+            '16+4+4' for 8–15. All rays in one call share the selected
+            basis. Specify a fixed size for consistent amplitudes across
+            calls with different order sets. The smaller '4+4+4' is
+            available explicitly for orders up to magnitude 3.
+            '4+4+4', '8+4+4' and '16+4+4' require Fourier truncations of
+            at least 6, 8 and 15 respectively. They use the TE admittance
+            as the starting point for two TM updates.
+
+            '4+4' requires ``polarization=('s',)`` and truncation >= 4.
+            It returns s in both channels, including during ray tracing.
+            Accuracy depends on profile and incidence, particularly at low
+            line densities. Check convergence when using higher orders.
 
         *openCLWorkGroupSize*: 'auto' or a positive int
             Round the number of trial columns up to the executing kernels'
             preferred multiple within the device limits, or request a size.
         """
+        if 'numpySolver' in kwargs:
+            raise TypeError("Grating no longer accepts numpySolver. The full solver uses RK45.")
         super().__init__(
             coating=coating, cThickness=cThickness, substrate=substrate,
             surfaceRoughness=surfaceRoughness, substRoughness=substRoughness,
             name=name, **kwargs)
+        if truncation is None:
+            truncation = 15 if reducedSolver is None else 25
         self.truncation = index(truncation)
         self.integrationTolerance = float(integrationTolerance)
-        if numpySolver not in ('solve_ivp', 'expm'):
-            raise ValueError("numpySolver must be 'solve_ivp' or 'expm'")
-        self.numpySolver = numpySolver
+        if reducedSolver is not None and reducedSolver not in REDUCED_SOLVERS:
+            raise ValueError(f'reducedSolver must be None or one of {REDUCED_SOLVERS}')
+        self.reducedSolver = reducedSolver
         if openCLWorkGroupSize not in (None, 'auto'):
             openCLWorkGroupSize = index(openCLWorkGroupSize)
             if openCLWorkGroupSize <= 0:
@@ -99,6 +121,8 @@ class Grating(Coated):
 
         Supply *rho* in lines/mm and a laminar geometry (*depth* in mm and
         *aspect*) or a blazed geometry (*blaze* and *antiblaze* in radians).
+        For a semi-infinite laminar grating use ``depth=np.inf`` with a
+        *reducedSolver*. RK45 requires a finite groove depth.
         *E*, *beamInDotNormal* and *rho* broadcast over scan points. A sequence
         of diffraction *order*s adds a leading axis to each amplitude array.
         The squared magnitude is the power fraction in that reflected order.
@@ -132,7 +156,6 @@ class Grating(Coated):
         return self.get_amplitude_grating(
             E, beamInDotNormal, rho, order, ucl=ucl, polarization=polarization, **geometry)
 
-
     def get_amplitude_grating(
             self, E, beamInDotNormal, rho, order=1, *, ucl=None, depth=None,
             aspect=None, blaze=None, antiblaze=None, beamInDotG=None,
@@ -147,10 +170,13 @@ class Grating(Coated):
         polarizations = _polarization_indices(polarization)
         laminar = depth is not None and aspect is not None
         blazed = blaze is not None and antiblaze is not None
+        useOpenCL = bool(getattr(ucl, 'cl_program', ())) or getattr(ucl, 'useZMQ', False)
         cotBlaze = cotAntiblaze = 0.
         if laminar and blaze is None and antiblaze is None:
-            if not (np.isfinite(depth) and depth > 0 and 0 < aspect < 1):
+            if not (depth > 0 and 0 < aspect < 1):
                 raise ValueError('Laminar gratings require depth > 0 and 0 < aspect < 1')
+            if self.reducedSolver is None and np.isinf(depth):
+                raise ValueError('Infinite depth requires a reducedSolver')
         elif blazed and depth is None and aspect is None:
             if not (0 < blaze <= np.pi/2 and 0 < antiblaze <= np.pi/2
                     and min(blaze, antiblaze) < np.pi/2):
@@ -176,6 +202,13 @@ class Grating(Coated):
                 or np.any(np.abs(order) > self.truncation)):
             raise ValueError('Diffraction orders must be integers within truncation')
         order = order.astype(int)
+        if self.reducedSolver is not None:
+            if not laminar or not np.isinf(depth) or self.cThickness:
+                raise ValueError('Reduced solvers require an uncoated laminar grating '
+                                 'with depth=np.inf')
+            if self.reducedSolver == '4+4' and polarizations != (0,):
+                raise ValueError("4+4 requires polarization=('s',). Use 4+4+4 for TM.")
+            solver = select_reduced_solver(self.reducedSolver, order, self.truncation)
         if not perRay and order.ndim > 1:
             raise ValueError('order must be a scalar or one-dimensional sequence')
 
@@ -192,10 +225,9 @@ class Grating(Coated):
             requested = np.broadcast_to(order, rayShape).reshape(1, -1)
         else:
             requested = np.broadcast_to(order.reshape(-1, 1), (order.size, E.size))
-        amplitudes = np.zeros((2,) + requested.shape, dtype=complex)
         shape = rayShape if perRay or order.ndim == 0 else (order.size,) + rayShape
-        if not amplitudes.size:
-            return amplitudes[0].reshape(shape), amplitudes[1].reshape(shape)
+        if not requested.size:
+            return np.empty(shape, complex), np.empty(shape, complex)
 
         # Calculator scans may repeat a density across many identical rays.
         # Keep order in the key only when the caller selects it per ray.
@@ -212,14 +244,44 @@ class Grating(Coated):
             beamInDotNormal = beamInDotNormal.ravel()[unique]
             beamInDotG = beamInDotG.ravel()[unique]
 
+        amplitudes = np.zeros((2,) + requested.shape, dtype=complex)
+
+        def result():
+            values = amplitudes[:, :, restore.ravel()] if calculator else amplitudes
+            return values[0].reshape(shape), values[1].reshape(shape)
+
+        rays = np.flatnonzero(beamInDotNormal.ravel())
+        if not rays.size:
+            return result()
+
         # The differential equations use exp(i*k*r - i*omega*t).
-        materialEnergy = E[:1] if calculator else E
+        rayEnergy = E.ravel()[rays]
+        materialEnergy = rayEnergy[:1] if calculator else rayEnergy
         ns = np.broadcast_to(
-            np.conj(self.substrate.get_refractive_index(materialEnergy)), E.shape).ravel()
+            np.conj(self.substrate.get_refractive_index(materialEnergy)), rayEnergy.shape)
+        k = rayEnergy / CHBAR
+        density = rho.ravel()[rays]
+        gamma0 = beamInDotNormal.ravel()[rays]
+        gammaG = beamInDotG.ravel()[rays]
+        norm = np.hypot(gamma0, gammaG)
+        cosAlpha, sinAlpha = abs(gamma0)/norm, gammaG/norm
+        if self.reducedSolver is not None:
+            values = solve_reduced(
+                solver, self.truncation, aspect, ns**2 - 1,
+                cosAlpha, sinAlpha, norm, PI2*1e-7*density/k, requested[:, rays].T,
+                polarizations, ucl if useOpenCL else None, self.openCLWorkGroupSize)
+            roughness = self.surfaceRoughness or self.substRoughness
+            if roughness:
+                normalIndex = np.sqrt(ns**2 - sinAlpha**2).real
+                values *= np.exp(
+                    -2*(k*roughness)**2 * abs(sinAlpha)*normalIndex)[:, None, None]
+            amplitudes[:, :, rays] = values.transpose(1, 2, 0)
+            return result()
+
         cThickness = self.cThickness if self.coating is not None else 0.
         nc = np.broadcast_to(
             np.conj(self.coating.get_refractive_index(materialEnergy)) if cThickness else 1.,
-            E.shape).ravel()
+            rayEnergy.shape)
         permittivities = np.column_stack((ns**2, nc**2, ns**-2, nc**-2))
         roughness = self.surfaceRoughness if cThickness else (
             self.surfaceRoughness or self.substRoughness)
@@ -236,24 +298,16 @@ class Grating(Coated):
             tangents[1] = (-np.sin(antiblaze)*np.cos(antiblaze)*back +
                            np.sin(blaze)*np.cos(blaze)*front)
 
-        useOpenCL = bool(getattr(ucl, 'cl_program', ())) or getattr(ucl, 'useZMQ', False)
         geometry = laminar, cThickness, cotBlaze, cotAntiblaze, tangents
 
         # Set local wave vectors and groove dimensions in Å.
-        rays = np.flatnonzero(beamInDotNormal.ravel())
-        k = E.ravel()[rays] / CHBAR
-        density = rho.ravel()[rays]
         period = 1e7 / abs(density)
-        gamma0 = beamInDotNormal.ravel()[rays]
-        gammaG = beamInDotG.ravel()[rays]
-        norm = np.hypot(gamma0, gammaG)
-        cosAlpha, sinAlpha = abs(gamma0)/norm, gammaG/norm
         alpha = k[:, None]*sinAlpha[:, None] + (PI2/period[:, None])*modes
         kx = alpha / k[:, None]
         beta2 = k[:, None]**2 - alpha**2
         beta2[:, N] = (k*cosAlpha)**2
         beta = np.sqrt(beta2.astype(complex))
-        betaSub = np.sqrt((k*ns[rays])[:, None]**2 - alpha**2 + 0j)
+        betaSub = np.sqrt((k*ns)[:, None]**2 - alpha**2 + 0j)
         betaSub = np.where(betaSub.imag < 0, -betaSub, betaSub)
         cutoff = np.abs(beta) <= k[:, None]*np.sqrt(np.finfo(float).eps)
 
@@ -264,7 +318,7 @@ class Grating(Coated):
             gamma0[:, None]**2 - 2*gammaG[:, None]*orderLambda -
             orderLambda**2 > 0) & (betaOut > 0)
         if not np.any(propagating):
-            return amplitudes[0].reshape(shape), amplitudes[1].reshape(shape)
+            return result()
 
         if laminar:
             grooveDepth = np.full_like(period, depth * 1e7)
@@ -282,14 +336,14 @@ class Grating(Coated):
         onDevice = relevant & ~np.any(cutoff, axis=1) & useOpenCL
         onHost = relevant & ~onDevice
         if np.any(onDevice):
-            material = permittivities[:1] if calculator else permittivities[rays[onDevice]]
+            material = permittivities[:1] if calculator else permittivities[onDevice]
             chosen[:, onDevice] = self.get_amplitude_grating_opencl(
                 dimensions[onDevice], material, kx[onDevice], beta[onDevice],
                 betaSub[onDevice], *geometry, ucl=ucl, selected=selected[onDevice],
                 sharedMaterial=calculator, polarizations=polarizations)
         if np.any(onHost):
             reflected = self.get_amplitude_grating_numpy(
-                dimensions[onHost], permittivities[rays[onHost]], kx[onHost],
+                dimensions[onHost], permittivities[onHost], kx[onHost],
                 beta[onHost], betaSub[onHost], cutoff[onHost], *geometry,
                 polarizations=polarizations)
 
@@ -300,19 +354,14 @@ class Grating(Coated):
         phase = np.exp(-1j*(betaOut + normal[:, None])*cThickness)
         flux = np.sqrt(betaOut / normal[:, None])
         if roughness:
-            nSurface = nc[rays] if cThickness else ns[rays]
+            nSurface = nc if cThickness else ns
             normalIndex = np.sqrt(nSurface**2 - sinAlpha**2).real
             flux *= np.exp(
                 -2*(k*roughness)**2 * abs(sinAlpha)*normalIndex)[:, None]
         values = np.conj(chosen * phase * flux)
         values = np.where(propagating, values, 0).transpose(0, 2, 1)
-        if calculator:
-            # Incidence is constant, so all rays here have nonzero gamma0.
-            amplitudes = values[:, :, restore.ravel()]
-        else:
-            amplitudes[:, :, rays] = values
-
-        return amplitudes[0].reshape(shape), amplitudes[1].reshape(shape)
+        amplitudes[:, :, rays] = values
+        return result()
 
     def get_amplitude_grating_opencl(
             self, dimensions, permittivities, kx, beta, betaSub, laminar, cThickness,
@@ -386,14 +435,8 @@ class Grating(Coated):
     def get_amplitude_grating_numpy(
             self, dimensions, permittivities, kx, beta, betaSub, cutoff, laminar,
             cThickness, cotBlaze, cotAntiblaze, tangents, *, polarizations=(0, 1)):
-        """Propagate the selected polarizations on the CPU with SciPy."""
-        useExpm = getattr(self, 'numpySolver', 'solve_ivp') == 'expm'
-        if useExpm:
-            if not laminar:
-                raise ValueError("numpySolver='expm' requires a laminar profile")
-            from scipy.linalg import expm
-        else:
-            from scipy.integrate import solve_ivp
+        """Propagate the selected polarizations with RK45 on the CPU."""
+        from scipy.integrate import solve_ivp
 
         N = self.truncation
         modes = np.arange(-N, N + 1)
@@ -496,8 +539,6 @@ class Grating(Coated):
                         growth = np.abs(betai).max()
                     count = max(1, int(np.ceil((upper-lower)*growth/3)))
                     intervalThickness = (upper-lower)/count
-                    if useExpm:
-                        propagator = expm(intervalThickness*matrix)
                     vacuumTransfer = None
                     layers = np.linspace(lower, upper, count + 1)
                     for bottom, end in zip(layers[:-1], layers[1:]):
@@ -505,32 +546,29 @@ class Grating(Coated):
                             initial = np.block([
                                 [identity, identity],
                                 [-1j*np.diag(admittance), 1j*np.diag(admittance)]])
-                            if useExpm:
-                                fields = propagator @ initial
-                            else:
-                                lowerLimit = np.nextafter(bottom, end)
-                                upperLimit = np.nextafter(end, bottom)
-                                if lowerLimit > upperLimit:
-                                    lowerLimit = upperLimit = bottom
+                            lowerLimit = np.nextafter(bottom, end)
+                            upperLimit = np.nextafter(end, bottom)
+                            if lowerLimit > upperLimit:
+                                lowerLimit = upperLimit = bottom
 
-                                def rhs(height, state):
-                                    fields = state.reshape(2*nm, 2*nm)
-                                    if laminar:
-                                        field, companion = fields[:nm], fields[nm:]
-                                        return np.vstack((
-                                            matrix[:nm, nm:] @ companion,
-                                            matrix[nm:, :nm] @ field)).ravel()
-                                    height = min(max(height, lowerLimit), upperLimit)
-                                    return field_derivative(height, fields).ravel()
+                            def rhs(height, state):
+                                fields = state.reshape(2*nm, 2*nm)
+                                if laminar:
+                                    field, companion = fields[:nm], fields[nm:]
+                                    return np.vstack((
+                                        matrix[:nm, nm:] @ companion,
+                                        matrix[nm:, :nm] @ field)).ravel()
+                                height = min(max(height, lowerLimit), upperLimit)
+                                return field_derivative(height, fields).ravel()
 
-                                interval = (0., intervalThickness) if laminar else (bottom, end)
-                                step = solve_ivp(
-                                    rhs, interval, initial.ravel(), method='RK45',
-                                    t_eval=[interval[1]], rtol=tolerance, atol=tolerance)
-                                if not step.success:
-                                    raise RuntimeError(
-                                        'Grating integration failed: ' + step.message)
-                                fields = step.y[:, -1]
+                            interval = (0., intervalThickness) if laminar else (bottom, end)
+                            step = solve_ivp(
+                                rhs, interval, initial.ravel(), method='RK45',
+                                t_eval=[interval[1]], rtol=tolerance, atol=tolerance)
+                            if not step.success:
+                                raise RuntimeError(
+                                    'Grating integration failed: ' + step.message)
+                            fields = step.y[:, -1]
                             field, normal = fields.reshape(2, nm, 2*nm)
                             scaledNormal = normal / (1j*waveAdmittance[:, None])
                             down, up = (field - scaledNormal)/2, (field + scaledNormal)/2
