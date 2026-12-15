@@ -382,6 +382,9 @@ class ProfiledGrating(OE):
             gNormal[1])
         beamInDotG = (incoming[0]*gNormal[0] + incoming[1]*gNormal[1] +
                       incoming[2]*gNormal[2]) / rho
+        if getattr(material, 'reducedSolver', None) == '4+4':
+            # Only the smaller projection is restricted to TE.
+            geometry['polarization'] = ('s',)
         return material.get_amplitude_grating(
             E, beamInDotNormal, rho, order, beamInDotG=beamInDotG,
             perRay=True, ucl=self.ucl, **geometry)

@@ -5,6 +5,7 @@ import numpy as np
 
 from xrt.backends import raycing
 from xrt.backends.raycing import materials as rm, oes as roe
+from xrt.backends.raycing.physconsts import CHBAR
 from xrt.backends.raycing.sources import Beam
 from xrt.backends.raycing import myopencl as mcl
 
@@ -96,6 +97,26 @@ class GratingAmplitudeTests(unittest.TestCase):
                         self.material, 'get_amplitude_grating',
                         side_effect=AssertionError('The grating solver is rays-only')):
                     oe.reflect(beam)
+
+    def test_rk45_requires_finite_depth(self):
+        with self.assertRaisesRegex(ValueError, 'Infinite depth'):
+            self.material.get_amplitude(500., self.cosAlpha, rho=800., order=-1,
+                                        depth=np.inf, aspect=0.6)
+
+    def test_rk45_at_rayleigh_cutoff(self):
+        # Order +1 is at cutoff. The reference amplitudes for 0 and -1
+        # were computed by matrix exponentiation at truncation 4.
+        cosine = np.sqrt(1 - (1 - 2*np.pi*CHBAR*800./(500.*1e7))**2)
+        args = dict(E=500., beamInDotNormal=cosine, depth=85e-6,
+                    rho=800., order=[0, -1], aspect=0.6)
+        material = rm.Grating(substrate=rm.Material('Ni', rho=8.902),
+                              truncation=4, integrationTolerance=1e-8)
+        reference = [[0.12388001+0.45956062j, -0.32180751-0.01273899j],
+                     [0.11977922+0.45824477j, -0.32190571-0.01509672j]]
+        np.testing.assert_allclose(material.get_amplitude(**args), reference,
+                                   rtol=0, atol=2e-8)
+        material.substrate = rm.Material('Ni', refractiveIndex=1.)
+        np.testing.assert_allclose(material.get_amplitude(**args), 0., rtol=0, atol=1e-11)
 
 
 @unittest.skipUnless(mcl.isOpenCL, 'PyOpenCL is unavailable')
@@ -197,6 +218,93 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
                 self.assertEqual(sum(counts), 260)
                 self.assertLessEqual(max(counts), 127)
                 np.testing.assert_allclose(actual, expected, atol=self.atol, rtol=0)
+
+    def test_reduced_te_uses_shared_runners(self):
+        energies = np.linspace(100., 1000., 267)
+        normal = np.sin(np.deg2rad(np.linspace(1.8, 2.2, len(energies))))
+        orders = -(np.arange(len(energies)) % 4)
+        args = dict(rho=np.linspace(780., 820., len(energies)), order=orders,
+                    perRay=True, depth=np.inf, aspect=0.6, polarization=('s',))
+        for solver, size in [('4+4', 'auto'), ('4+4+4', 32)]:
+            material = rm.Grating(
+                substrate=rm.Material('Ni', rho=8.902), reducedSolver=solver,
+                openCLWorkGroupSize=size)
+            reference = material.get_amplitude(energies, normal, **args)
+            for runner in (self.ucl.run_parallel_max, self.ucl.run_parallel_desktop):
+                with self.subTest(solver=solver, runner=runner.__name__), \
+                        patch.object(self.ucl, 'run_parallel', wraps=runner) as run:
+                    actual = material.get_amplitude(energies, normal, ucl=self.ucl, **args)
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0], 'get_amplitude_grating_reduced_te')
+                self.assertIsInstance(run.call_args.args[1][-1], self.ucl.cl_precisionF)
+                self.assertEqual(run.call_args.args[4][0].shape, (len(energies), 1))
+                self.assertEqual(run.call_args.kwargs['workGroupSize'], size)
+                np.testing.assert_allclose(actual, reference, atol=self.atol, rtol=0)
+                np.testing.assert_array_equal(actual[0], actual[1])
+            # Request both signs, with multiple columns and repeated orders.
+            scan = dict(args, rho=-800., order=[1, -1, 2, 0, 1], perRay=False)
+            expected = material.get_amplitude(500., 0.12, **scan)
+            actual = material.get_amplitude(500., 0.12, ucl=self.ucl, **scan)
+            np.testing.assert_allclose(actual, expected, atol=self.atol, rtol=0)
+
+    def test_reduced_sp_shares_one_kernel(self):
+        material = rm.Grating(substrate=rm.Material('Au', rho=19.3),
+                              reducedSolver='4+4+4', openCLWorkGroupSize=32)
+        energies = np.linspace(100., 1000., 267)
+        normal = np.sin(np.deg2rad(np.linspace(1.8, 2.2, len(energies))))
+        args = dict(rho=np.linspace(780., 820., len(energies)), depth=np.inf,
+                    aspect=0.6, order=-(np.arange(len(energies)) % 4), perRay=True)
+        reference = material.get_amplitude(energies, normal, **args)
+        for runner in (self.ucl.run_parallel_max, self.ucl.run_parallel_desktop):
+            for pol in [('s', 'p'), ('p',)]:
+                with self.subTest(runner=runner.__name__, polarization=pol), \
+                        patch.object(self.ucl, 'run_parallel', wraps=runner) as run:
+                    actual = material.get_amplitude(
+                        energies, normal, ucl=self.ucl, polarization=pol, **args)
+                    run.assert_called_once()
+                    self.assertEqual(run.call_args.args[0], 'get_amplitude_grating_reduced_sp')
+                    self.assertEqual(run.call_args.args[4][0].shape, (len(energies), len(pol)))
+                    expected = reference if len(pol) == 2 else (reference[1],)*2
+                    np.testing.assert_allclose(actual, expected, atol=self.atol, rtol=0)
+        scan = dict(args, rho=[800., -800., 800.], order=[0, -1, 1, 2, -3, 1],
+                    perRay=False, calculator=True)
+        expected = material.get_amplitude(500., 0.12, **scan)
+        actual = material.get_amplitude(500., 0.12, ucl=self.ucl, **scan)
+        np.testing.assert_allclose(actual, expected, atol=self.atol, rtol=0)
+
+    def test_larger_reduced_bases_and_compact_workspace(self):
+        substrate = rm.Material('Ni', rho=8.902)
+        energies = np.linspace(180., 1000., 37)
+        normal = np.sin(np.deg2rad(np.linspace(1.8, 2.2, len(energies))))
+
+        def force_compact(kernel, scalars, *args, **kwargs):
+            fallback, scratch, size = kwargs.pop('localMemoryFallback')
+            self.assertLess(size, kwargs['localMemoryBytes'])
+            return self.ucl.run_parallel_max(
+                kernel, fallback, *args, **dict(kwargs, localMemoryBytes=size,
+                                                scratchBytesPerPoint=scratch))
+
+        for solver, count, physical in [('4+4+4', 4, 4), ('auto', 4, 8),
+                                        ('auto', 8, 8), ('auto', 16, 16)]:
+            g = rm.Grating(substrate=substrate, reducedSolver=solver, openCLWorkGroupSize=17)
+            args = dict(rho=800., depth=np.inf, aspect=0.6, order=-np.arange(count))
+            reference = np.array(g.get_amplitude(energies, normal, **args))
+            with self.subTest(count=count), \
+                    patch.object(self.ucl, 'run_parallel', wraps=self.ucl.run_parallel) as run:
+                actual = g.get_amplitude(energies, normal, ucl=self.ucl, **args)
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[1][:3], [physical+8, physical, 51])
+                np.testing.assert_allclose(actual, reference, atol=self.atol, rtol=0)
+            orders = np.arange(len(energies)) % count
+            for pol in [('s',), ('p',), ('s', 'p')]:
+                with self.subTest(count=count, polarization=pol), \
+                        patch.object(self.ucl, 'run_parallel', side_effect=force_compact):
+                    actual = g.get_amplitude(
+                        energies, normal, ucl=self.ucl, perRay=True, polarization=pol,
+                        **dict(args, order=-orders))
+                    selected = reference[:, orders, np.arange(len(energies))]
+                    expected = selected if len(pol) == 2 else (selected['sp'.index(pol[0])],)*2
+                    np.testing.assert_allclose(actual, expected, atol=self.atol, rtol=0)
 
     def test_variable_work_group_matches_explicit_size(self):
         materialArgs = dict(substrate=rm.Material('Au', rho=19.3),

@@ -3085,3 +3085,8 @@ __kernel void get_amplitude_grating_vertical_tm(
                       orders, permittivities, tangentBasis, weights, reflected, status,
                       workspace, localWork, norms);
 }
+
+// XRT_CL selects precision in this translation unit before expanding includes.
+typedef float reduced_real;
+typedef float2 reduced_complex;
+#include "grating_reduced.cl"
