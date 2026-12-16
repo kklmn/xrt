@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Reduced surface admittance of a semi-infinite rectangular grating.
+"""Reduced surface admittance for laminar and blazed gratings.
 
-Center the land to make the Fourier mask real and symmetric. The explicit
-orders couple to one or two blocks of four auxiliary fields. Both backends
-use the same outgoing TE square root and, when requested, two TM updates.
+Center the land or the antiblaze facet to make the Fourier mask real and
+symmetric. The explicit orders couple to one or two blocks of four auxiliary
+fields. Laminar propagation uses a TE square root and two TM updates.
+The blazed surface match is in grating_blazed.
 """
 
 from functools import lru_cache
@@ -216,11 +217,15 @@ def _opencl(rays, contrast, selected, count, mask, weights, polarizations, spect
 
 
 def solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
-                  norm, signedStep, orders, polarizations, ucl, groupSize):
-    """Return flux-normalized complex amplitudes for the requested orders."""
-    count, _ = _SIZES[solver]
-    mask, weights, _ = _projection(solver, truncation, aspect)
-    spectrum = _tm_projection(solver, truncation, aspect) if 1 in polarizations else None
+                  norm, signedStep, orders, polarizations, ucl, groupSize,
+                  blazeAngles=None):
+    """Return flux-normalized amplitudes and the rays requiring RK45."""
+    if blazeAngles is None:
+        count, _ = _SIZES[solver]
+        mask, weights, _ = _projection(solver, truncation, aspect)
+        spectrum = _tm_projection(solver, truncation, aspect) if 1 in polarizations else None
+    else:
+        from .grating_blazed import solve_blazed
     harmonic = orders*np.sign(signedStep[:, None]).astype(int)
     shift = orders*signedStep[:, None]
     exitSquared = normal[:, None]**2 - shift*(2*tangent[:, None] + shift)
@@ -228,8 +233,9 @@ def solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
     raw = (norm*normal)[:, None]**2 - shift*(2*(norm*tangent)[:, None] + shift)
     active = (exitSquared > 0) & (raw > 0) & (contrast[:, None] != 0)
     result = np.zeros((len(orders), len(polarizations), orders.shape[1]), complex)
+    retry = np.zeros(len(orders), dtype=bool)
 
-    # Mirror the centered profile for positive harmonics. Pair the specular
+    # Reverse the Fourier indices for positive harmonics. Pair the specular
     # wave with the orders on the side of decreasing tangential wave number.
     mirror = (harmonic > 0) | ((harmonic == 0) & (tangent[:, None] < 0))
     for reflected in (False, True):
@@ -240,20 +246,33 @@ def solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
         step = abs(signedStep[rows])
         if reflected:
             step = -step
-        # b_j^2 = normal^2 + linear*j + quadratic*j^2. Form this in
-        # grazing coordinates to avoid the float32 cancellation in 1-x_j^2.
-        geometry = normal[rows], -2*tangent[rows]*step, -step**2
-        if spectrum is not None:
-            geometry += (tangent[rows], step)
-        rays = np.column_stack(geometry)
-        selected = abs(harmonic[rows])
-        args = rays, contrast[rows], selected, count, mask, weights, polarizations, spectrum
-        values = _numpy(*args) if ucl is None else _opencl(*args, ucl, groupSize)
-        if not np.all(np.isfinite(values)):
-            raise FloatingPointError(f'Nonfinite amplitude in reduced solver {solver}')
+        selected = np.where(keep[rows], abs(harmonic[rows]), 0)
+        if blazeAngles is not None:
+            values, failed = solve_blazed(
+                solver, truncation, blazeAngles, normal[rows], tangent[rows],
+                step, contrast[rows], selected, polarizations, ucl, groupSize)
+            retry[rows] |= failed
+        else:
+            # Form beta squared in grazing coordinates to preserve float32 precision.
+            geometry = normal[rows], -2*tangent[rows]*step, -step**2
+            if spectrum is not None:
+                geometry += (tangent[rows], step)
+            rays = np.column_stack(geometry)
+            args = rays, contrast[rows], selected, count, mask, weights, polarizations, spectrum
+            values = _numpy(*args) if ucl is None else _opencl(*args, ucl, groupSize)
+            if not np.all(np.isfinite(values)):
+                raise FloatingPointError(f'Nonfinite amplitude in reduced solver {solver}')
         result[rows] += np.where(keep[rows, None, :], values, 0.)
 
     # Restore xrt's groove origin and outgoing phase convention.
-    phase = np.exp(1j*np.pi*aspect*harmonic)
+    if blazeAngles is None:
+        result *= np.exp(1j*np.pi*aspect*harmonic)[:, None, :]
     flux = np.sqrt(np.sqrt(np.maximum(exitSquared, 0.))/normal[:, None])
-    return np.conj(result*phase[:, None, :])*flux[:, None, :]
+    result = np.conj(result)*flux[:, None, :]
+    if blazeAngles is not None:
+        # A scan may request a given order multiple times. Per-ray calls
+        # have one column, otherwise the order list is common to all rays.
+        unique = np.unique(orders[0], return_index=True)[1]
+        power = (abs(result[:, :, unique])**2).sum(axis=2)
+        retry |= ~np.all(np.isfinite(power) & (power <= 1.00001), axis=1)
+    return result, retry

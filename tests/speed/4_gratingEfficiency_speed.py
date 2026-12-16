@@ -4,6 +4,7 @@ Run either geometry from the repository checkout.
 
     python tests/speed/4_gratingEfficiency_speed.py laminar
     python tests/speed/4_gratingEfficiency_speed.py blazed
+    python tests/speed/4_gratingEfficiency_speed.py blazed --reduced-solver auto
     python tests/speed/4_gratingEfficiency_speed.py laminar --rk45
     python tests/speed/4_gratingEfficiency_speed.py laminar --rk45 --numpy --depth-nm 85
     python tests/speed/4_gratingEfficiency_speed.py laminar --reduced-solver 4+4
@@ -18,9 +19,10 @@ endpoint in host:port form. Pass --numpy to force the CPU for one run.
 Timing covers one get_amplitude call for all requested orders and polarizations.
 Set substrateElement to an elemental symbol to use its tabulated density.
 
-Blazed gratings use RK45. For finite laminar grooves, set reducedSolver
-to None, pass --rk45 or specify a finite --depth-nm. For semi-infinite
-laminar gratings, 'auto' uses 8+4+4 through order magnitude 7 and 16+4+4
+Set reducedSolver to None or pass --rk45 to use the full solver.
+The reduced solvers use the C-method for blazed gratings and assume
+infinite depth for laminar gratings. A finite --depth-nm selects RK45.
+'auto' uses 8+4+4 through order magnitude 7 and 16+4+4
 through 15. RK45 and '4+4' default to s polarization in this benchmark.
 The other reduced solvers default to both polarizations.
 The script then plots the diffraction efficiencies versus photon energy.
@@ -42,15 +44,16 @@ from xrt.backends.raycing.materials.grating_reduced import (  # noqa: E402
 
 targetOpenCL = (0, 0)  # None for NumPy, or select an exact device name or (platform, device).
 precisionOpenCL = 'float32'
-reducedSolver = 'auto'  # None, 'auto', '4+4', '4+4+4', '8+4+4' or '16+4+4'.
+reducedSolver = None  # None, 'auto', '4+4', '4+4+4', '8+4+4' or '16+4+4'.
 gratingGeometry = 'laminar'
 truncation = None  # Use the material default of 25 for reduced solvers and 15 otherwise.
 integrationTolerance = 1e-5
 polarization = None  # Override with ('s',), ('p',) or ('s', 'p').
-substrateElement = 'Ni'
+substrateElement = 'Au'
 lineDensity = 800.  # lines/mm
 grazingAngle = 2.  # degrees
-orders = (0, -1, -2, -3)
+orders = (0, -1, -2, -3, -4, -5, -6 , -7)
+energies = np.linspace(100., 1000., 100_000)
 geometries = {
     'laminar': dict(depth=85e-6, aspect=0.6),  # 85 nm depth, as in calc_grating.py
     'blazed': dict(blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.)),
@@ -66,7 +69,7 @@ def main():
     solver.add_argument('--rk45', action='store_true',
                         help='Use RK45 for the full Fourier system.')
     solver.add_argument('--reduced-solver', choices=REDUCED_SOLVERS,
-                        help='Use the semi-infinite laminar approximation.')
+                        help='Use the reduced laminar or blazed solver.')
     parser.add_argument('--max-order', type=int,
                         help='Scan from order 0 to the negative of this magnitude.')
     parser.add_argument('--truncation', type=int, default=truncation)
@@ -86,10 +89,10 @@ def main():
         if not args.depth_nm > 0:
             parser.error('--depth-nm must be positive')
         geometry['depth'] = args.depth_nm*1e-6
-    if args.geometry == 'laminar' and not args.rk45 and args.depth_nm in (None, np.inf):
+    if not args.rk45 and args.depth_nm in (None, np.inf):
         args.reduced_solver = args.reduced_solver or reducedSolver
-    if args.reduced_solver:
-        if args.geometry != 'laminar' or args.depth_nm not in (None, np.inf):
+    if args.reduced_solver and args.geometry == 'laminar':
+        if args.depth_nm not in (None, np.inf):
             parser.error('Reduced solvers require semi-infinite laminar geometry')
         geometry['depth'] = np.inf
     elif args.geometry == 'laminar' and not np.isfinite(geometry['depth']):
@@ -136,7 +139,6 @@ def main():
             raise RuntimeError(ucl.lastOpenCLError or
                                f'Could not initialize OpenCL on {targetOpenCL!r}')
 
-    energies = np.linspace(100., 1000., 9001)
     if args.reduced_solver:
         choice = 'auto -> ' if args.reduced_solver == 'auto' else ''
         backend += f' ({choice}{selected} reduced)'

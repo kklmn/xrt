@@ -68,9 +68,10 @@ class Grating(Coated):
             laminar and blazed gratings.
 
         *reducedSolver*: None, '4+4', '4+4+4', '8+4+4', '16+4+4' or 'auto'
-            Experimental approximation for an uncoated laminar grating
-            with ``depth=np.inf`` on NumPy or OpenCL. None keeps the full
-            Fourier solver. The first number counts the explicit orders
+            Experimental approximation for uncoated semi-infinite laminar
+            gratings (``depth=np.inf``) and uncoated blazed gratings with
+            finite facet slopes. None keeps the full RK45 solver.
+            The first number counts the explicit orders
             including order zero. The remaining blocks are auxiliary fields.
 
             'auto' selects '8+4+4' for maximum absolute orders 0–7 and
@@ -79,8 +80,11 @@ class Grating(Coated):
             calls with different order sets. The smaller '4+4+4' is
             available explicitly for orders up to magnitude 3.
             '4+4+4', '8+4+4' and '16+4+4' require Fourier truncations of
-            at least 6, 8 and 15 respectively. They use the TE admittance
-            as the starting point for two TM updates.
+            at least 6, 8 and 15 respectively. Laminar gratings use the TE
+            admittance as the starting point for two TM updates. Blazed
+            gratings use the same C-method propagation for both polarizations.
+            Rays failing the mode count or power check use RK45.
+            Check against RK45 for steep facets and near Rayleigh cutoffs.
 
             '4+4' requires ``polarization=('s',)`` and truncation >= 4.
             It returns s in both channels, including during ray tracing.
@@ -203,9 +207,12 @@ class Grating(Coated):
             raise ValueError('Diffraction orders must be integers within truncation')
         order = order.astype(int)
         if self.reducedSolver is not None:
-            if not laminar or not np.isinf(depth) or self.cThickness:
-                raise ValueError('Reduced solvers require an uncoated laminar grating '
-                                 'with depth=np.inf')
+            if self.cThickness:
+                raise ValueError('Reduced solvers require an uncoated grating')
+            if laminar and not np.isinf(depth):
+                raise ValueError('Reduced laminar solvers require depth=np.inf')
+            if blazed and (not cotBlaze or not cotAntiblaze):
+                raise ValueError('Vertical facets require RK45 (reducedSolver=None)')
             if self.reducedSolver == '4+4' and polarizations != (0,):
                 raise ValueError("4+4 requires polarization=('s',). Use 4+4+4 for TM.")
             solver = select_reduced_solver(self.reducedSolver, order, self.truncation)
@@ -266,17 +273,28 @@ class Grating(Coated):
         norm = np.hypot(gamma0, gammaG)
         cosAlpha, sinAlpha = abs(gamma0)/norm, gammaG/norm
         if self.reducedSolver is not None:
-            values = solve_reduced(
+            values, retry = solve_reduced(
                 solver, self.truncation, aspect, ns**2 - 1,
                 cosAlpha, sinAlpha, norm, PI2*1e-7*density/k, requested[:, rays].T,
-                polarizations, ucl if useOpenCL else None, self.openCLWorkGroupSize)
+                polarizations, ucl if useOpenCL else None, self.openCLWorkGroupSize,
+                blazeAngles=(blaze, antiblaze) if blazed else None)
             roughness = self.surfaceRoughness or self.substRoughness
             if roughness:
                 normalIndex = np.sqrt(ns**2 - sinAlpha**2).real
                 values *= np.exp(
                     -2*(k*roughness)**2 * abs(sinAlpha)*normalIndex)[:, None, None]
-            amplitudes[:, :, rays] = values.transpose(1, 2, 0)
-            return result()
+            if not retry.any():
+                amplitudes[:, :, rays] = values.transpose(1, 2, 0)
+                return result()
+
+            # Retain successful C-method rays. The usual RK45 dispatch,
+            # including device selection and cutoff handling, does the rest.
+            amplitudes[:, :, rays[~retry]] = values[~retry].transpose(1, 2, 0)
+            rays = rays[retry]
+            rayEnergy, ns, k, density = (v[retry] for v in (rayEnergy, ns, k, density))
+            gamma0, gammaG = gamma0[retry], gammaG[retry]
+            cosAlpha, sinAlpha = cosAlpha[retry], sinAlpha[retry]
+            materialEnergy = rayEnergy[:1] if calculator else rayEnergy
 
         cThickness = self.cThickness if self.coating is not None else 0.
         nc = np.broadcast_to(
