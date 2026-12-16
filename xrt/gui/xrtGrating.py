@@ -70,6 +70,7 @@ class Scan:
         self.values = values
         self.axis = axis
         self.cancelled = Event()
+        self.elapsed = None
         self.polarization = tuple(
             pol for pol in ('s', 'p') if pol in curves or 'Δφ' in curves)
         try:
@@ -171,6 +172,7 @@ class ScanWorker(qt.QObject):
     def calculate(self, scan):
         if scan.cancelled.is_set():
             return
+        scan_start = perf_counter()
         try:
             material = scan.material()
             if scan.cancelled.is_set():
@@ -197,8 +199,10 @@ class ScanWorker(qt.QObject):
                 elapsed = perf_counter() - start
                 if not np.all(np.isfinite(amplitudes)):
                     raise ValueError('The solver returned nonfinite amplitudes.')
-                self.progress.emit(scan, part, amplitudes)
                 offset += part.size
+                if offset == n:
+                    scan.elapsed = perf_counter() - scan_start
+                self.progress.emit(scan, part, amplitudes)
                 seconds_per_point = max(elapsed/part.size, seconds_per_point/2, 1e-6)
                 size = max(1, min(size * 4, round(0.2/seconds_per_point)))
         except Exception as error:
@@ -519,7 +523,10 @@ class PlotWidget(CurvePlotWidget):
             self.progressBar.setValue(0)
         else:
             percent = 100 * np.count_nonzero(scan.done) / scan.x.size
-            self.statusUpdate.emit((root.status.text(), percent))
+            message = root.status.text()
+            if percent == 100:
+                message = f'Ready in {scan.elapsed:.3f} s'
+            self.statusUpdate.emit((message, percent))
 
     def rebuild_lines(self, root):
         lines = self.plot_lines[root.number]

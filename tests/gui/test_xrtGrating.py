@@ -73,6 +73,8 @@ class TestGratingCalculator(unittest.TestCase):
         self.assertTrue(any(0 < percent < 100 for percent in progress))
         self.assertEqual(w.progressBar.value(), 100)
         scan = self.root.scan
+        self.assertGreater(scan.elapsed, 0)
+        self.assertEqual(w.progressBar.text(), f'Ready in {scan.elapsed:.3f} s')
         material = gui.rm.Grating(substrate=gui.elemental.Au(), reducedSolver='auto')
         x = np.linspace(100., 1000., 41)
         s, p = material.get_amplitude(
@@ -102,8 +104,10 @@ class TestGratingCalculator(unittest.TestCase):
         w = self.window
         self.wait()
         original = self.root.scan
+        original_status = w.progressBar.text()
         w.clone_button.click()
         clone = w.selected_plot()
+        self.assertEqual(w.progressBar.text(), original_status)
         self.assertIsNot(clone, self.root)
         self.assertNotEqual(self.root.values['Curve Color'].text(),
                             clone.values['Curve Color'].text())
@@ -114,7 +118,9 @@ class TestGratingCalculator(unittest.TestCase):
         self.assertEqual(line.get_color(), 'tab:red')
         self.assertIn('Comparison', line.get_label())
         self.widget('Geometry', clone).setCurrentText('Blazed')
+        self.assertNotIn('Ready', w.progressBar.text())
         self.wait()
+        self.assertEqual(w.progressBar.text(), f'Ready in {clone.scan.elapsed:.3f} s')
         self.assertIs(self.root.scan, original)
         self.assertEqual(clone.scan.geometry, dict(
             blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.)))
