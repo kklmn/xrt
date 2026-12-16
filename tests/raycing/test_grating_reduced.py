@@ -235,17 +235,120 @@ class ReducedGratingTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'polarization'):
                         material.get_amplitude(
                             500., self.normal, **dict(self.args, polarization=pol))
-            for options in [dict(depth=1e-6), dict(order=-4),
+            for options in [dict(depth=-1e-6), dict(order=-4),
                             dict(depth=None, aspect=None, blaze=0.02, antiblaze=np.pi/2)]:
                 with self.assertRaises(ValueError):
                     material.get_amplitude(500., self.normal, **dict(self.args, **options))
             material.truncation = small
             with self.assertRaisesRegex(ValueError, 'truncation'):
                 material.get_amplitude(500., self.normal, **self.args)
-            film = rm.Grating(substrate=self.substrate, reducedSolver=solver,
-                              coating=elemental.Au(), cThickness=20.)
-            with self.assertRaisesRegex(ValueError, 'uncoated'):
-                film.get_amplitude(500., self.normal, **self.args)
+
+    def test_laminar_layers_against_rk45(self):
+        # Check the three possible orderings of the two interior interfaces.
+        args = dict(self.args, E=[200., 500., 900.], beamInDotNormal=self.normal,
+                    polarization=('s', 'p'), order=(0, -1, -3, -7))
+        for depth, film in ((85, 0), (85, 20), (20, 20), (10, 20)):
+            materials = dict(substrate=elemental.Si(), coating=elemental.Au(),
+                             cThickness=10*film, truncation=25)
+            full = rm.Grating(**materials, integrationTolerance=1e-7)
+            reduced = rm.Grating(**materials, reducedSolver='16+4+4')
+            args['depth'] = depth*1e-6
+            with self.subTest(depth=depth, film=film), patch.object(
+                    reduced, 'get_amplitude_grating_numpy',
+                    side_effect=AssertionError('unexpected RK45 fallback')):
+                actual = reduced.get_amplitude(**args)
+                expected = full.get_amplitude(**args)
+                np.testing.assert_allclose(actual, expected, atol=5e-4, rtol=0)
+
+    def test_coated_blaze_against_rk45(self):
+        materials = dict(substrate=elemental.Si(), coating=elemental.Au(),
+                         cThickness=50.)
+        args = dict(E=[200., 500., 1000.], beamInDotNormal=self.normal,
+                    blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.),
+                    rho=800., order=(0, -1, -2, -3))
+        # The full RK45 efficiency itself changes by 0.00071 between
+        # these truncations. Compare like bases and check convergence.
+        errors = []
+        for n in (18, 25):
+            full = rm.Grating(**materials, truncation=n, integrationTolerance=1e-7)
+            reduced = rm.Grating(**materials, truncation=n, reducedSolver='16+4+4')
+            with patch.object(reduced, 'get_amplitude_grating_numpy',
+                              side_effect=AssertionError('unexpected RK45 fallback')):
+                actual = np.array(reduced.get_amplitude(**args))
+            expected = np.array(full.get_amplitude(**args))
+            np.testing.assert_allclose(actual, expected, atol=0.002, rtol=0)
+            errors.append(np.max(abs(abs(actual)**2 - abs(expected)**2)))
+        self.assertLess(errors[0], 0.0008)
+        self.assertLess(errors[1], 0.0003)
+        self.assertLess(errors[1], errors[0])
+
+    def test_flat_limit_matches_fresnel_film(self):
+        energy = np.array([200., 500., 900.])
+        k = energy/CHBAR
+        film = elemental.Au()
+        substrate = self.substrate.get_refractive_index(energy).conj()**2
+        coating = film.get_refractive_index(energy).conj()**2
+        normal = self.normal
+        b = np.sqrt(normal**2 + coating - 1)
+        c = np.sqrt(normal**2 + substrate - 1)
+        for thickness in (0., 200.):
+            g = rm.Grating(substrate=self.substrate, coating=film,
+                           cThickness=thickness, reducedSolver='auto')
+            values = g.get_amplitude(energy, normal, rho=800., order=[0, -1, -2],
+                                     aspect=0.6, depth=0.)
+            for result, y, z in zip(values, (b, b/coating), (c, c/substrate)):
+                top = (normal-y)/(normal+y)
+                bottom = (y-z)/(y+z)*np.exp(2j*k*b*thickness)
+                amplitude = (top+bottom)/(1+top*bottom)
+                reference = np.conj(amplitude*np.exp(-2j*k*normal*thickness))
+                np.testing.assert_allclose(result[0], reference, atol=2e-11, rtol=0)
+                np.testing.assert_allclose(result[1:], 0., atol=1e-12)
+
+    def test_film_phase_and_zero_contrast(self):
+        # Identical materials move the profile by t, with no new interface.
+        energy = np.array([200., 500., 900.])
+        orders = np.array([0, -1, -2])
+        t = 120.
+        bare = rm.Grating(substrate=self.substrate, reducedSolver='auto')
+        coated = rm.Grating(substrate=self.substrate, coating=self.substrate,
+                            cThickness=t, reducedSolver='auto')
+        shift = orders[:, None]*2*np.pi*800e-7*CHBAR/energy
+        tangent = np.sqrt(1-self.normal**2)
+        beta = np.sqrt(self.normal**2 - shift*(2*tangent + shift))
+        phase = np.exp(1j*(beta+self.normal)*energy*t/CHBAR)
+        for profile in (dict(depth=85e-6, aspect=0.6), dict(depth=np.inf, aspect=0.6),
+                        dict(blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.))):
+            args = dict(E=energy, beamInDotNormal=self.normal, rho=800., order=orders,
+                        **profile)
+            expected = np.array(bare.get_amplitude(**args))
+            actual = coated.get_amplitude(**args)
+            np.testing.assert_allclose(actual, expected*phase, atol=1e-12, rtol=0)
+        vacuum = rm.Material('Ni', refractiveIndex=1.)
+        coated.coating = vacuum
+        np.testing.assert_allclose(coated.get_amplitude(**args), expected, atol=1e-12)
+        coated.substrate, coated.coating = vacuum, self.substrate
+        self.assertGreater(abs(coated.get_amplitude(**args)[0]).max(), 0.1)
+
+    def test_layer_order_selection_and_polarizations(self):
+        for profile in (dict(depth=85e-6, aspect=0.6), dict(depth=np.inf, aspect=0.6),
+                        dict(blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.))):
+            m = rm.Grating(substrate=self.substrate, coating=elemental.Au(),
+                           cThickness=70., reducedSolver='auto')
+            args = dict(E=500., beamInDotNormal=self.normal, **profile)
+            scan = np.array(m.get_amplitude(rho=800., order=-np.arange(8), **args))
+            selected = dict(order=[0, -2, 3, -7, -2], rho=[800., 800., -800., 800., 800.],
+                            perRay=True, calculator=True)
+            for pol, expected in zip(('s', 'p'), scan):
+                actual = m.get_amplitude(**args, **selected, polarization=(pol,))
+                np.testing.assert_allclose(actual, (expected[[0, 2, 3, 7, 2]],)*2,
+                                           atol=1e-11, rtol=0)
+        # The infinite coated profile has one finite layer above the
+        # original half-space and approaches it as thickness tends to zero.
+        bare = rm.Grating(substrate=self.substrate, reducedSolver='auto')
+        m.cThickness = 1e-7
+        np.testing.assert_allclose(m.get_amplitude(500., self.normal, **self.args),
+                                   bare.get_amplitude(500., self.normal, **self.args),
+                                   atol=1e-8, rtol=0)
 
     def test_blazed_amplitudes_against_rk45(self):
         energies = np.array([200., 500., 1000.])

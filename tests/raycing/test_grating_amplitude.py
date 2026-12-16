@@ -135,6 +135,7 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
         ip, idv, device = next(
             (entry for entry in devices if entry[2].double_fp_config), devices[0])
         precision = 'float64' if device.double_fp_config else 'float32'
+        cls.deviceIndex = (ip, idv)
         cls.atol = 2e-7 if precision == 'float64' else 5e-5
         cls.ucl = mcl.XRT_CL(
             'materials.cl', targetOpenCL=(ip, idv), precisionOpenCL=precision)
@@ -338,6 +339,63 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
                                              perRay=True, polarization=(pol,), **args)
                     ref = expected['sp'.index(pol), choice, np.arange(len(choice))]
                     np.testing.assert_allclose(actual, (ref, ref), atol=self.atol, rtol=0)
+
+    def test_coated_reduced_profiles_and_compact_workspace(self):
+        def force_compact(kernel, scalars, *args, **kwargs):
+            fallback, scratch, size = kwargs.pop('localMemoryFallback')
+            self.assertLess(size, kwargs['localMemoryBytes'])
+            return self.ucl.run_parallel_max(
+                kernel, fallback, *args, **dict(kwargs, localMemoryBytes=size,
+                                                scratchBytesPerPoint=scratch))
+
+        energies = np.array([200., 500., 517., 735., 937., 980.])
+        normal = np.sin(np.deg2rad(2.))
+        for solver, depth, thickness in [('4+4', 85., 0.), ('8+4+4', 85., 5.),
+                                         ('8+4+4', 0., 10.), ('4+4+4', 20., 20.),
+                                         ('16+4+4', 10., 20.), ('8+4+4', np.inf, 5.),
+                                         ('8+4+4', None, 5.), ('16+4+4', None, 20.)]:
+            g = rm.Grating(substrate=rm.Material('Si', rho=2.33),
+                            coating=rm.Material('Au', rho=19.3),
+                            cThickness=10*thickness, reducedSolver=solver,
+                            openCLWorkGroupSize=17)
+            if depth is None:
+                shape = dict(blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.))
+                kernel = 'get_amplitude_grating_blazed_coated'
+            else:
+                shape = dict(depth=depth*1e-6, aspect=0.6)
+                kernel = 'get_amplitude_grating_layers'
+            pols = ('s',) if solver == '4+4' else ('s', 'p')
+            args = dict(rho=800., order=-np.arange(4), polarization=pols, **shape)
+            with self.subTest(solver=solver, depth=depth, thickness=thickness):
+                expected = np.array(g.get_amplitude(energies, normal, **args))
+                with patch.object(self.ucl, 'run_parallel', wraps=self.ucl.run_parallel) as run:
+                    actual = g.get_amplitude(energies, normal, ucl=self.ucl, **args)
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0], kernel)
+                np.testing.assert_allclose(actual, expected, atol=self.atol, rtol=0)
+                choice = np.arange(len(energies)) % 4
+                for pol in pols:
+                    with patch.object(self.ucl, 'run_parallel', side_effect=force_compact):
+                        actual = g.get_amplitude(
+                            energies, normal, ucl=self.ucl, perRay=True,
+                            **dict(args, order=-choice, polarization=(pol,)))
+                    ref = expected['sp'.index(pol), choice, np.arange(len(choice))]
+                    np.testing.assert_allclose(actual, (ref, ref), atol=self.atol, rtol=0)
+
+    def test_single_precision_near_layer_resonances(self):
+        # Doubling the middle layer crosses a cotangent pole near these
+        # energies. Check the complex phase as well as the power.
+        ucl = mcl.XRT_CL('materials.cl', targetOpenCL=self.deviceIndex,
+                         precisionOpenCL='float32')
+        args = dict(E=[517., 790., 937., 965.], beamInDotNormal=np.sin(np.deg2rad(2.)),
+                    rho=800., depth=85e-6, aspect=0.6, order=-np.arange(8))
+        for solver in ('8+4+4', '16+4+4'):
+            g = rm.Grating(substrate=rm.Material('Si', rho=2.33),
+                           coating=rm.Material('Au', rho=19.3), cThickness=50.,
+                           reducedSolver=solver)
+            expected = g.get_amplitude(**args)
+            actual = g.get_amplitude(**args, ucl=ucl)
+            np.testing.assert_allclose(actual, expected, atol=5e-5, rtol=0)
 
     def test_blazed_reduced_mixed_rk45_retry(self):
         g = rm.Grating(substrate=rm.Material('Ni', rho=8.902), reducedSolver='auto')

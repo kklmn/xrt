@@ -3,8 +3,9 @@
 
 Center the land or the antiblaze facet to make the Fourier mask real and
 symmetric. The explicit orders couple to one or two blocks of four auxiliary
-fields. Laminar propagation uses a TE square root and two TM updates.
-The blazed surface match is in grating_blazed.
+fields. The semi-infinite laminar substrate uses a TE square root and two
+TM updates. See grating_layers for finite layers and grating_blazed for
+the C-method surface match.
 """
 
 from functools import lru_cache
@@ -218,8 +219,13 @@ def _opencl(rays, contrast, selected, count, mask, weights, polarizations, spect
 
 def solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
                   norm, signedStep, orders, polarizations, ucl, groupSize,
-                  blazeAngles=None):
+                  *, k, depth, thickness, coating, blazeAngles=None):
     """Return flux-normalized amplitudes and the rays requiring RK45."""
+    # A film of the same material simply translates the whole grating.
+    # Keep its phase shift, but skip propagation through an artificial interface.
+    if thickness and not np.any(coating):
+        thickness = 0.
+    film = thickness if thickness and not np.array_equal(contrast, coating) else 0.
     if blazeAngles is None:
         count, _ = _SIZES[solver]
         mask, weights, _ = _projection(solver, truncation, aspect)
@@ -231,7 +237,10 @@ def solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
     exitSquared = normal[:, None]**2 - shift*(2*tangent[:, None] + shift)
     # Conical incidence also requires a propagating ray before projection.
     raw = (norm*normal)[:, None]**2 - shift*(2*(norm*tangent)[:, None] + shift)
-    active = (exitSquared > 0) & (raw > 0) & (contrast[:, None] != 0)
+    reflecting = contrast != 0
+    if film:
+        reflecting |= coating != 0
+    active = (exitSquared > 0) & (raw > 0) & reflecting[:, None]
     result = np.zeros((len(orders), len(polarizations), orders.shape[1]), complex)
     retry = np.zeros(len(orders), dtype=bool)
 
@@ -247,19 +256,26 @@ def solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
         if reflected:
             step = -step
         selected = np.where(keep[rows], abs(harmonic[rows]), 0)
+        coat = coating[rows] if film else None
         if blazeAngles is not None:
             values, failed = solve_blazed(
                 solver, truncation, blazeAngles, normal[rows], tangent[rows],
-                step, contrast[rows], selected, polarizations, ucl, groupSize)
+                step, contrast[rows], selected, polarizations, ucl, groupSize,
+                coat, k[rows]*film if film else None)
             retry[rows] |= failed
         else:
             # Form beta squared in grazing coordinates to preserve float32 precision.
             geometry = normal[rows], -2*tangent[rows]*step, -step**2
-            if spectrum is not None:
+            layers = np.isfinite(depth) or film > 0
+            if spectrum is not None or layers:
                 geometry += (tangent[rows], step)
             rays = np.column_stack(geometry)
             args = rays, contrast[rows], selected, count, mask, weights, polarizations, spectrum
-            values = _numpy(*args) if ucl is None else _opencl(*args, ucl, groupSize)
+            if layers:
+                from .grating_layers import solve_layers
+                values = solve_layers(*args, k[rows], depth, film, coat, ucl, groupSize)
+            else:
+                values = _numpy(*args) if ucl is None else _opencl(*args, ucl, groupSize)
             if not np.all(np.isfinite(values)):
                 raise FloatingPointError(f'Nonfinite amplitude in reduced solver {solver}')
         result[rows] += np.where(keep[rows, None, :], values, 0.)
@@ -267,6 +283,10 @@ def solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
     # Restore xrt's groove origin and outgoing phase convention.
     if blazeAngles is None:
         result *= np.exp(1j*np.pi*aspect*harmonic)[:, None, :]
+    if thickness:
+        distance = k[:, None]*thickness
+        phase = distance*(normal[:, None] + np.sqrt(np.maximum(exitSquared, 0.)))
+        result *= np.exp(-1j*phase)[:, None, :]
     flux = np.sqrt(np.sqrt(np.maximum(exitSquared, 0.))/normal[:, None])
     result = np.conj(result)*flux[:, None, :]
     if blazeAngles is not None:

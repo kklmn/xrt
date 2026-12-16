@@ -5,6 +5,8 @@ Run either geometry from the repository checkout.
     python tests/speed/4_gratingEfficiency_speed.py laminar
     python tests/speed/4_gratingEfficiency_speed.py blazed
     python tests/speed/4_gratingEfficiency_speed.py blazed --reduced-solver auto
+    python tests/speed/4_gratingEfficiency_speed.py laminar --reduced-solver auto --depth-nm inf
+    python tests/speed/4_gratingEfficiency_speed.py laminar --reduced-solver auto --substrate Si --coating Au --coating-nm 20
     python tests/speed/4_gratingEfficiency_speed.py laminar --rk45
     python tests/speed/4_gratingEfficiency_speed.py laminar --rk45 --numpy --depth-nm 85
     python tests/speed/4_gratingEfficiency_speed.py laminar --reduced-solver 4+4
@@ -17,11 +19,12 @@ Run either geometry from the repository checkout.
 Set targetOpenCL below to choose NumPy, a local OpenCL device or a ZMQ
 endpoint in host:port form. Pass --numpy to force the CPU for one run.
 Timing covers one get_amplitude call for all requested orders and polarizations.
-Set substrateElement to an elemental symbol to use its tabulated density.
+Set substrateElement and optional coatingElement to elemental symbols
+to use their tabulated densities. Set coatingThicknessNm in nm.
 
 Set reducedSolver to None or pass --rk45 to use the full solver.
-The reduced solvers use the C-method for blazed gratings and assume
-infinite depth for laminar gratings. A finite --depth-nm selects RK45.
+The reduced solvers support finite and infinite laminar depths and use
+the C-method for blazed gratings. Use --depth-nm inf for infinite depth.
 'auto' uses 8+4+4 through order magnitude 7 and 16+4+4
 through 15. RK45 and '4+4' default to s polarization in this benchmark.
 The other reduced solvers default to both polarizations.
@@ -50,6 +53,8 @@ truncation = None  # Use the material default of 25 for reduced solvers and 15 o
 integrationTolerance = 1e-5
 polarization = None  # Override with ('s',), ('p',) or ('s', 'p').
 substrateElement = 'Au'
+coatingElement = None
+coatingThicknessNm = 0.
 lineDensity = 800.  # lines/mm
 grazingAngle = 2.  # degrees
 orders = (0, -1, -2, -3, -4, -5, -6 , -7)
@@ -78,7 +83,11 @@ def main():
     parser.add_argument('--polarization', choices=('s', 'p', 'sp'),
                         help='Time s, p or both polarizations.')
     parser.add_argument('--depth-nm', type=float,
-                        help='Set the laminar groove depth in nm. Finite depths use RK45.')
+                        help='Laminar depth in nm, or inf for a semi-infinite grating.')
+    parser.add_argument('--substrate', default=substrateElement, help='Substrate element.')
+    parser.add_argument('--coating', default=coatingElement, help='Coating element.')
+    parser.add_argument('--coating-nm', type=float, default=coatingThicknessNm,
+                        help='Vertical thickness of the coating in nm.')
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error('--repeat must be positive')
@@ -86,28 +95,34 @@ def main():
     if args.depth_nm is not None:
         if args.geometry != 'laminar':
             parser.error('--depth-nm requires a laminar grating')
-        if not args.depth_nm > 0:
-            parser.error('--depth-nm must be positive')
+        if not args.depth_nm >= 0:
+            parser.error('--depth-nm must be nonnegative')
         geometry['depth'] = args.depth_nm*1e-6
-    if not args.rk45 and args.depth_nm in (None, np.inf):
-        args.reduced_solver = args.reduced_solver or reducedSolver
-    if args.reduced_solver and args.geometry == 'laminar':
-        if args.depth_nm not in (None, np.inf):
-            parser.error('Reduced solvers require semi-infinite laminar geometry')
-        geometry['depth'] = np.inf
-    elif args.geometry == 'laminar' and not np.isfinite(geometry['depth']):
-        parser.error('RK45 requires finite depth')
+    args.reduced_solver = None if args.rk45 else (args.reduced_solver or reducedSolver)
+    if (not args.reduced_solver and args.geometry == 'laminar'
+            and not 0 < geometry['depth'] < np.inf):
+        parser.error('RK45 requires positive finite depth')
 
     pols = tuple(args.polarization) if args.polarization else polarization
     if pols is None:
         pols = ('s',) if args.reduced_solver in (None, '4+4') else ('s', 'p')
     if args.reduced_solver == '4+4' and pols != ('s',):
         parser.error('4+4 supports only s polarization')
-    if substrateElement not in elemental.__all__:
-        parser.error(f'{substrateElement!r} has no predefined elemental material')
-    substrate = getattr(elemental, substrateElement)()
+    for symbol in (args.substrate, args.coating):
+        if symbol is not None and symbol not in elemental.__all__:
+            parser.error(f'{symbol!r} has no predefined elemental material')
+    if not np.isfinite(args.coating_nm) or args.coating_nm < 0:
+        parser.error('--coating-nm must be nonnegative and finite')
+    if args.coating_nm and not args.coating:
+        parser.error('Set --coating when using a positive coating thickness')
+    substrate = getattr(elemental, args.substrate)()
+    coating = getattr(elemental, args.coating)() if args.coating else None
+    composition = args.substrate
+    if args.coating_nm:
+        composition = f'{args.coating_nm:g} nm {args.coating} on {composition}'
 
-    material = rm.Grating(substrate=substrate, truncation=args.truncation,
+    material = rm.Grating(substrate=substrate, coating=coating, cThickness=10*args.coating_nm,
+                          truncation=args.truncation,
                           integrationTolerance=integrationTolerance,
                           reducedSolver=args.reduced_solver)
     if args.max_order is not None and not 0 <= args.max_order <= material.truncation:
@@ -144,7 +159,7 @@ def main():
         backend += f' ({choice}{selected} reduced)'
     else:
         backend += ' (RK45)'
-    print(f'{args.geometry.capitalize()} {substrateElement} grating, {lineDensity:g} lines/mm, '
+    print(f'{args.geometry.capitalize()} {composition} grating, {lineDensity:g} lines/mm, '
           f'{grazingAngle:g} degrees grazing, Fourier truncation {material.truncation}')
     if args.geometry == 'laminar':
         print(f"Groove depth {geometry['depth']*1e6:g} nm, land fraction {geometry['aspect']:g}")
@@ -170,7 +185,7 @@ def main():
         len(pols), 1, sharex=True, sharey=True, squeeze=False,
         figsize=(8, 3*len(pols)), constrained_layout=True)
     axes = axes[:, 0]
-    fig.suptitle(f'{args.geometry.capitalize()} {substrateElement} grating '
+    fig.suptitle(f'{args.geometry.capitalize()} {composition} grating '
                  f'at {grazingAngle:g}° grazing')
     for ax, pol, scan in zip(axes, pols, amplitudes):
         if len(scanOrders) > 10:
