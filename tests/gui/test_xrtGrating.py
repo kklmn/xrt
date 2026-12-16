@@ -46,6 +46,23 @@ class TestGratingCalculator(unittest.TestCase):
         item = (root or self.root).values[name]
         return self.window.tree_view.indexWidget(item.index())
 
+    def test_peg_material_choices(self):
+        materials = ['Al', 'Au', 'C', 'Cr', 'Ir', 'MgF2', 'Mo', 'Ni',
+                     'Ni2O3', 'NiO', 'Pt', 'Rh', 'Si', 'SiO2']
+        for field, expected in [('Substrate', materials),
+                                ('Coating', ['None', *materials])]:
+            menu = self.widget(field)
+            self.assertEqual([menu.itemText(i) for i in range(menu.count())],
+                             expected)
+
+        for substrate, coating in [('SiO2', 'NiO'), ('MgF2', 'Ni2O3')]:
+            self.widget('Substrate').setCurrentText(substrate)
+            self.widget('Coating').setCurrentText(coating)
+            self.wait()
+            material = self.root.scan.material()
+            self.assertEqual(material.substrate.name, substrate)
+            self.assertEqual(material.coating.name, coating)
+
     def test_progress_and_export(self):
         w = self.window
         self.root.values['Orders'].setText('0, -1')

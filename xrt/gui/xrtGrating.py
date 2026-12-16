@@ -19,6 +19,7 @@ visible curves and parameters as tab-separated text.
 
 import re
 import sys
+from functools import partial
 from pathlib import Path
 from threading import Event
 from time import perf_counter
@@ -29,7 +30,7 @@ if __name__ == '__main__' and not globals().get('__package__'):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from xrt.backends.raycing import materials as rm, myopencl as mcl
-from xrt.backends.raycing.materials import elemental
+from xrt.backends.raycing.materials import compounds, elemental
 from xrt.backends.raycing.materials.grating_reduced import REDUCED_SOLVERS
 from xrt.gui.commons import qt
 from xrt.gui.commons.curveplot import CurvePlotWidget
@@ -39,6 +40,27 @@ ENERGY = 'Photon energy (eV)'
 ANGLE = 'Grazing angle (°)'
 BACKENDS = {'NumPy': None, 'OpenCL FP32': 'float32', 'OpenCL FP64': 'float64'}
 CURVES = {'s': '-', 'p': '--', 'Δφ': ':'}
+
+# Match https://github.com/yxrmz/peg/tree/master/materialDatabase while
+# keeping xrt's optical tables. Construct only the selected materials.
+MATERIALS = {
+    'Al': elemental.Al,
+    'Au': elemental.Au,
+    'C': elemental.C,
+    'Cr': elemental.Cr,
+    'Ir': elemental.Ir,
+    'MgF2': compounds.MagnesiumFluoride,
+    'Mo': elemental.Mo,
+    'Ni': elemental.Ni,
+    # Effective density (g/cm³) inferred from PEG's Ni2O3.idx with Henke data.
+    'Ni2O3': partial(rm.Material, name='Ni2O3', elements=['Ni', 'O'],
+                     quantities=[2, 3], rho=8.902),
+    'NiO': compounds.NickelOxide,
+    'Pt': elemental.Pt,
+    'Rh': elemental.Rh,
+    'Si': elemental.Si,
+    'SiO2': compounds.Silica,
+}
 
 
 class Scan:
@@ -97,8 +119,8 @@ class Scan:
             raise ValueError('RMS roughness must be nonnegative and finite.')
         truncation = v['Fourier truncation']
         return rm.Grating(
-            substrate=getattr(elemental, v['Substrate'])(),
-            coating=getattr(elemental, coating)() if coating != 'None' else None,
+            substrate=MATERIALS[v['Substrate']](),
+            coating=MATERIALS[coating]() if coating != 'None' else None,
             cThickness=10*float(v.get('Coating (nm)', 0)),
             surfaceRoughness=10*roughness,
             truncation=None if truncation == 'auto' else int(truncation),
@@ -189,8 +211,8 @@ class PlotWidget(CurvePlotWidget):
     fields = [
         ('Grating',),
         ('Geometry', 'Laminar', ['Laminar', 'Blazed']),
-        ('Substrate', 'Au', list(elemental.__all__)),
-        ('Coating', 'None', ['None', *elemental.__all__]),
+        ('Substrate', 'Au', list(MATERIALS)),
+        ('Coating', 'None', ['None', *MATERIALS]),
         ('Coating (nm)', '20'),
         ('RMS roughness (nm)', '0'),
         ('Lines/mm', '800'),
