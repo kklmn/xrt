@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Reduced C-method for uncoated triangular gratings in classical incidence.
+"""Reduced C-method for triangular gratings in classical incidence.
 
 Translate the height coordinate by the surface profile. The same propagation
 operator then describes s and p in each homogeneous half-space. Only the
@@ -45,13 +45,12 @@ def _geometry(solver, truncation, blaze, antiblaze):
     return a, height, basis, coeffs
 
 
-def _admittance(coeffs, normal, tangent, step, chi, sign):
-    """Select the outgoing field and its scaled normal derivative.
+def _norm(m):
+    return np.linalg.norm(m, axis=(1, 2), keepdims=True)
 
-    For X = tangent I + step P, the first order C-method operator is
-    Z = [[B X, C], [epsilon I - X C X, X B]]. Its two outgoing subspaces
-    are selected with (I +/- sign(Z))/2, one in each medium.
-    """
+
+def _operator(coeffs, normal, tangent, step, chi):
+    """Balance the blocks of Z = [[B X, C], [epsilon I - X C X, X B]]."""
     c, b, bp, bs, pc, pcp = coeffs
     n = len(c)
     eye = np.eye(n)
@@ -59,26 +58,63 @@ def _admittance(coeffs, normal, tangent, step, chi, sign):
     a = x*b + g*bp
     d = (normal**2+chi)[:, None, None]*eye + x*x*bs - x*g*pc - g*g*pcp
 
-    def norm(m):
-        return np.linalg.norm(m, axis=(1, 2), keepdims=True)
-
-    scale = np.sqrt(norm(d)/np.linalg.norm(c))
+    scale = np.sqrt(_norm(d)/np.linalg.norm(c))
     z = np.empty((len(normal), 2*n, 2*n), complex)
     z[:, :n, :n] = a
     z[:, n:, n:] = a.transpose(0, 2, 1)
     z[:, :n, n:] = scale*c
     z[:, n:, :n] = d/scale
+    return z, scale
+
+
+def _admittance(coeffs, normal, tangent, step, chi, sign):
+    """Select the outgoing subspace with (I +/- sign(Z))/2."""
+    z, scale = _operator(coeffs, normal, tangent, step, chi)
+    n = z.shape[-1]//2
     z *= _ROTATION
     for _ in range(7):
         inverse = np.linalg.inv(z)
-        gain = np.sqrt(norm(inverse)/norm(z))
+        gain = np.sqrt(_norm(inverse)/_norm(z))
         z = 0.5*(gain*z + inverse/gain)
 
     # Solve for W/U using the right block column of the outgoing projector.
     failed = abs(np.trace(z, axis1=1, axis2=2)) > _TRACE_TOLERANCE
     y = np.linalg.solve(z[:, :n, n:].transpose(0, 2, 1),
-                        z[:, n:, n:].transpose(0, 2, 1) + sign*eye)
+                        z[:, n:, n:].transpose(0, 2, 1) + sign*np.eye(n))
     return scale*y.transpose(0, 2, 1), failed
+
+
+def _film(coeffs, normal, tangent, step, chi, length):
+    """Compute C = coth(i k t Z/2) once for both polarizations.
+
+    In the translated coordinate the two interfaces are parallel. Use
+    the continued fraction of coth on a thin film, then double thickness
+    with coth(2x) = (coth(x) + coth(x)^-1)/2 to avoid growing exponentials.
+    """
+    z, scale = _operator(coeffs, normal, tangent, step, chi)
+    arg = 0.5j*length[:, None, None]*z
+    steps = int(np.ceil(np.log2(max(1., np.max(_norm(arg))/0.045))))
+    x = arg/(2**steps)
+    inverse = np.linalg.inv(x)
+    c = inverse + np.linalg.inv(3*inverse + x/5)
+    for _ in range(steps):
+        c = 0.5*(c + np.linalg.inv(c))
+    return c, scale
+
+
+def _film_match(film, top, bottom, rhs, epsilon):
+    """Match (C-I) field_top = (C+I) field_bottom across the film."""
+    c, scale = film
+    n = top.shape[-1]
+    upper = c - np.eye(2*n)
+    lower = c + np.eye(2*n)
+    # The derivative inside the film is scaled by epsilon for TM.
+    derivative = upper[:, :, n:]*(epsilon/scale)
+    matrix = np.empty_like(c)
+    matrix[:, :, :n] = upper[:, :, :n] + derivative @ top
+    matrix[:, :, n:] = -lower[:, :, :n] - lower[:, :, n:] @ (bottom*(epsilon/scale))
+    field = np.linalg.solve(matrix, derivative @ rhs)[:, :n]
+    return field, top @ field - rhs
 
 
 def _facets(q, t, a, height):
@@ -92,7 +128,7 @@ def _facets(q, t, a, height):
     return a*back + (1-a)*front, height*(front-back)
 
 
-def _numpy(rays, contrast, selected, geometry, polarizations):
+def _numpy(rays, contrast, selected, geometry, polarizations, coating, length):
     a, height, basis, coeffs = geometry
     modes = np.arange(len(basis)) - len(basis)//2
     n = basis.shape[1]
@@ -107,6 +143,8 @@ def _numpy(rays, contrast, selected, geometry, polarizations):
         try:
             top, badTop = _admittance(coeffs, normal, tangent, step, 0., 1)
             sub, badSub = _admittance(coeffs, normal, tangent, step, chi, -1)
+            if coating is not None:
+                film = _film(coeffs, normal, tangent, step, coating[block], length[block])
         except np.linalg.LinAlgError:
             failed[block] = True
             result[block] = 0.
@@ -125,13 +163,18 @@ def _numpy(rays, contrast, selected, geometry, polarizations):
         for ipol, pol in enumerate(polarizations):
             y = sub / (1+chi[:, None, None]) if pol else sub
             try:
-                field = np.linalg.solve(top-y, rhs[:, :, None])
+                if coating is None:
+                    field = np.linalg.solve(top-y, rhs[:, :, None])
+                    companion = y @ field
+                else:
+                    epsilon = 1 + coating[block, None, None] if pol else 1.
+                    field, companion = _film_match(film, top, y, rhs[:, :, None], epsilon)
             except np.linalg.LinAlgError:
                 failed[block] = True
                 result[block] = 0.
                 break
             u = field[:, :, 0] @ basis.T
-            w = (y @ field)[:, :, 0] @ basis.T
+            w = companion[:, :, 0] @ basis.T
             for j, order in enumerate(selected[block].T):
                 shift = -order*step
                 beta = np.sqrt(normal**2 - shift*(2*tangent+shift))
@@ -144,7 +187,8 @@ def _numpy(rays, contrast, selected, geometry, polarizations):
     return result, failed
 
 
-def _opencl(rays, contrast, selected, geometry, polarizations, ucl, groupSize):
+def _opencl(rays, contrast, selected, geometry, polarizations, coating, length,
+            ucl, groupSize):
     real, cmplx = ucl.cl_precisionF, ucl.cl_precisionC
     a, height, basis, coeffs = geometry
     modes, n = basis.shape
@@ -154,13 +198,25 @@ def _opencl(rays, contrast, selected, geometry, polarizations, ucl, groupSize):
     sweep = packed + 16*n + 16
     match = n*(n+1) + 2 + 2*n + 3*modes
     surfaces = 2*n*n
+    kernel = 'get_amplitude_grating_blazed_reduced'
+    compactMatch, saved = match, packed
+    if coating is not None:
+        kernel = 'get_amplitude_grating_blazed_coated'
+        rays = np.column_stack((rays, length))
+        contrast = np.column_stack((contrast, coating))
+        # The film couples two sets of n boundary fields. In compact mode
+        # the augmented system reuses the sign iteration's device scratch.
+        system = 2*n*(2*n+1)
+        match = packed + system + 2 + 2*n + 3*modes
+        compactMatch = packed + (2*n+3) + 2*n + 3*modes
+        saved = system
     dims = [np.int32(i) for i in (n, modes, orders, polarizations[0], len(polarizations))]
     constants = [real(v) for v in (a, height, np.linalg.norm(coeffs[0]),
                                    _ROTATION.real, _ROTATION.imag, _TRACE_TOLERANCE)]
     output = np.zeros((len(rays), len(polarizations), orders), dtype=cmplx)
     status = np.zeros(len(rays), np.int32)
     reply = ucl.run_parallel(
-        'get_amplitude_grating_blazed_reduced', dims + [np.int32(0)] + constants,
+        kernel, dims + [np.int32(0)] + constants,
         [np.ascontiguousarray(rays, dtype=real),
          np.ascontiguousarray(contrast, dtype=cmplx),
          np.ascontiguousarray(selected, dtype=np.int32)],
@@ -170,18 +226,18 @@ def _opencl(rays, contrast, selected, geometry, polarizations, ucl, groupSize):
         scratchBytesPerPoint=surfaces*size,
         localMemoryBytes=max(sweep+packed, match)*size,
         localMemoryFallback=(dims + [np.int32(1)] + constants,
-                             (surfaces+packed)*size, max(sweep, match)*size))
+                             (surfaces+saved)*size, max(sweep, compactMatch)*size))
     if isinstance(reply[0], str) and reply[0] == 'ERROR':
         raise RuntimeError(reply[1])
     return reply[0].reshape(output.shape), reply[1] != 0
 
 
 def solve_blazed(solver, truncation, angles, normal, tangent, step, contrast,
-                 selected, polarizations, ucl, groupSize):
+                 selected, polarizations, ucl, groupSize, coating, length):
     geometry = _geometry(solver, truncation, *angles)
     a, height = geometry[:2]
     rays = np.column_stack((normal, tangent, step))
-    args = rays, contrast, selected, geometry, polarizations
+    args = rays, contrast, selected, geometry, polarizations, coating, length
     values, failed = _numpy(*args) if ucl is None else _opencl(*args, ucl, groupSize)
     shift = -selected*step[:, None]
     beta = np.sqrt(normal[:, None]**2 - shift*(2*tangent[:, None]+shift))

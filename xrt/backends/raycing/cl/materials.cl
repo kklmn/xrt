@@ -3090,4 +3090,5 @@ __kernel void get_amplitude_grating_vertical_tm(
 typedef float reduced_real;
 typedef float2 reduced_complex;
 #include "grating_reduced.cl"
+#include "grating_layers.cl"
 #include "grating_blazed.cl"

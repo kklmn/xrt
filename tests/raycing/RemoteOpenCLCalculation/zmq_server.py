@@ -108,6 +108,7 @@ materialsKernels = ['get_amplitude', 'get_amplitude_multilayer',
                     'estimate_bent_width', 'get_amplitudes_pytte',
                     'get_amplitude_grating_laminar_te', 'get_amplitude_grating_laminar_tm',
                     'get_amplitude_grating_reduced_te', 'get_amplitude_grating_reduced_sp',
+                    'get_amplitude_grating_layers', 'get_amplitude_grating_blazed_coated',
                     'get_amplitude_grating_blazed_reduced',
                     'get_amplitude_grating_blazed_te', 'get_amplitude_grating_blazed_tm',
                     'get_amplitude_grating_vertical_tm']

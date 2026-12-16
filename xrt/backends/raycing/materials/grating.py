@@ -55,7 +55,9 @@ class Grating(Coated):
             Groove coating (optional) and substrate.
 
         *cThickness*, *surfaceRoughness*, *substRoughness*: float
-            Coating thickness and RMS roughnesses in Å. The diffraction
+            Vertical coating thickness and RMS roughnesses in Å. The coating
+            follows a vertically translated copy of the substrate profile.
+            On a laminar grating the land width stays fixed. The diffraction
             solver applies roughness at the exposed surface. The flat-surface
             calculation also uses the substrate roughness beneath a coating.
 
@@ -68,9 +70,9 @@ class Grating(Coated):
             laminar and blazed gratings.
 
         *reducedSolver*: None, '4+4', '4+4+4', '8+4+4', '16+4+4' or 'auto'
-            Experimental approximation for uncoated semi-infinite laminar
-            gratings (``depth=np.inf``) and uncoated blazed gratings with
-            finite facet slopes. None keeps the full RK45 solver.
+            Experimental approximation for finite or semi-infinite laminar
+            gratings and blazed gratings with finite facet slopes. Both
+            profiles support a coating. None keeps the full RK45 solver.
             The first number counts the explicit orders
             including order zero. The remaining blocks are auxiliary fields.
 
@@ -80,8 +82,9 @@ class Grating(Coated):
             calls with different order sets. The smaller '4+4+4' is
             available explicitly for orders up to magnitude 3.
             '4+4+4', '8+4+4' and '16+4+4' require Fourier truncations of
-            at least 6, 8 and 15 respectively. Laminar gratings use the TE
-            admittance as the starting point for two TM updates. Blazed
+            at least 6, 8 and 15 respectively. Semi-infinite laminar gratings
+            use the TE admittance to start two TM updates. Finite layers use
+            matrix doubling from the substrate towards vacuum. Blazed
             gratings use the same C-method propagation for both polarizations.
             Rays failing the mode count or power check use RK45.
             Check against RK45 for steep facets and near Rayleigh cutoffs.
@@ -125,8 +128,9 @@ class Grating(Coated):
 
         Supply *rho* in lines/mm and a laminar geometry (*depth* in mm and
         *aspect*) or a blazed geometry (*blaze* and *antiblaze* in radians).
-        For a semi-infinite laminar grating use ``depth=np.inf`` with a
-        *reducedSolver*. RK45 requires a finite groove depth.
+        With a *reducedSolver*, use ``depth=np.inf`` for a semi-infinite
+        laminar grating or ``depth=0`` for its flat limit. RK45 requires
+        a positive finite groove depth.
         *E*, *beamInDotNormal* and *rho* broadcast over scan points. A sequence
         of diffraction *order*s adds a leading axis to each amplitude array.
         The squared magnitude is the power fraction in that reflected order.
@@ -177,8 +181,10 @@ class Grating(Coated):
         useOpenCL = bool(getattr(ucl, 'cl_program', ())) or getattr(ucl, 'useZMQ', False)
         cotBlaze = cotAntiblaze = 0.
         if laminar and blaze is None and antiblaze is None:
-            if not (depth > 0 and 0 < aspect < 1):
-                raise ValueError('Laminar gratings require depth > 0 and 0 < aspect < 1')
+            if not (depth >= 0 and 0 < aspect < 1):
+                raise ValueError('Laminar gratings require depth >= 0 and 0 < aspect < 1')
+            if self.reducedSolver is None and depth == 0:
+                raise ValueError('RK45 requires positive groove depth')
             if self.reducedSolver is None and np.isinf(depth):
                 raise ValueError('Infinite depth requires a reducedSolver')
         elif blazed and depth is None and aspect is None:
@@ -207,10 +213,6 @@ class Grating(Coated):
             raise ValueError('Diffraction orders must be integers within truncation')
         order = order.astype(int)
         if self.reducedSolver is not None:
-            if self.cThickness:
-                raise ValueError('Reduced solvers require an uncoated grating')
-            if laminar and not np.isinf(depth):
-                raise ValueError('Reduced laminar solvers require depth=np.inf')
             if blazed and (not cotBlaze or not cotAntiblaze):
                 raise ValueError('Vertical facets require RK45 (reducedSolver=None)')
             if self.reducedSolver == '4+4' and polarizations != (0,):
@@ -266,6 +268,12 @@ class Grating(Coated):
         materialEnergy = rayEnergy[:1] if calculator else rayEnergy
         ns = np.broadcast_to(
             np.conj(self.substrate.get_refractive_index(materialEnergy)), rayEnergy.shape)
+        cThickness = self.cThickness if self.coating is not None else 0.
+        nc = np.broadcast_to(
+            np.conj(self.coating.get_refractive_index(materialEnergy)) if cThickness else 1.,
+            rayEnergy.shape)
+        roughness = self.surfaceRoughness if cThickness else (
+            self.surfaceRoughness or self.substRoughness)
         k = rayEnergy / CHBAR
         density = rho.ravel()[rays]
         gamma0 = beamInDotNormal.ravel()[rays]
@@ -277,10 +285,12 @@ class Grating(Coated):
                 solver, self.truncation, aspect, ns**2 - 1,
                 cosAlpha, sinAlpha, norm, PI2*1e-7*density/k, requested[:, rays].T,
                 polarizations, ucl if useOpenCL else None, self.openCLWorkGroupSize,
-                blazeAngles=(blaze, antiblaze) if blazed else None)
-            roughness = self.surfaceRoughness or self.substRoughness
+                blazeAngles=(blaze, antiblaze) if blazed else None,
+                k=k, depth=depth*1e7 if laminar else None, thickness=cThickness,
+                coating=nc**2-1 if cThickness else None)
             if roughness:
-                normalIndex = np.sqrt(ns**2 - sinAlpha**2).real
+                nSurface = nc if cThickness else ns
+                normalIndex = np.sqrt(nSurface**2 - sinAlpha**2).real
                 values *= np.exp(
                     -2*(k*roughness)**2 * abs(sinAlpha)*normalIndex)[:, None, None]
             if not retry.any():
@@ -291,18 +301,10 @@ class Grating(Coated):
             # including device selection and cutoff handling, does the rest.
             amplitudes[:, :, rays[~retry]] = values[~retry].transpose(1, 2, 0)
             rays = rays[retry]
-            rayEnergy, ns, k, density = (v[retry] for v in (rayEnergy, ns, k, density))
+            ns, nc, k, density = (v[retry] for v in (ns, nc, k, density))
             gamma0, gammaG = gamma0[retry], gammaG[retry]
             cosAlpha, sinAlpha = cosAlpha[retry], sinAlpha[retry]
-            materialEnergy = rayEnergy[:1] if calculator else rayEnergy
-
-        cThickness = self.cThickness if self.coating is not None else 0.
-        nc = np.broadcast_to(
-            np.conj(self.coating.get_refractive_index(materialEnergy)) if cThickness else 1.,
-            rayEnergy.shape)
         permittivities = np.column_stack((ns**2, nc**2, ns**-2, nc**-2))
-        roughness = self.surfaceRoughness if cThickness else (
-            self.surfaceRoughness or self.substRoughness)
 
         N = self.truncation
         modes = np.arange(-N, N + 1)

@@ -172,6 +172,44 @@ static inline void reduced_tm_updates(
     }
 }
 
+static inline void reduced_root(
+        int n, reduced_real gain,
+        __local reduced_complex *a, __local reduced_complex *y,
+        __local reduced_complex *first, __local reduced_complex *second,
+        __local reduced_complex *adj, __local reduced_complex *column)
+{
+    int lane = get_local_id(0), lanes = get_local_size(0);
+    // Frobenius scaling and outgoing square root, as in _admittance.
+    for (int i = lane; i < n; i += lanes) {
+        reduced_real sum = 0;
+        for (int j = 0; j < n; ++j)
+            sum += abs_c2(a[i*n+j]);
+        first[i] = r2cmp(sum);
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    reduced_real norm2 = 0;
+    for (int i = 0; i < n; ++i)
+        norm2 += first[i].x;
+    reduced_complex w = (cmp1+cmpi1)*sqrt(sqrt(norm2)/40);
+    for (int p = lane; p < n*n; p += lanes)
+        y[p] = HALF*(div_c(a[p], w) + (p/n == p%n ? w : cmp0));
+    barrier(CLK_LOCAL_MEM_FENCE);
+
+    for (int step = 0; step < 4; ++step) {
+        __local reduced_complex *inv = reduced_negative_inverse(
+            y, n, first, second, adj, column);
+        for (int p = lane; p < n*n; p += lanes) {
+            int i = p/n, j = p%n;
+            reduced_complex sum = cmp0;
+            for (int k = 0; k < n; ++k)
+                sum += prod_c(inv[i*n+k], a[k*n+j]) + prod_c(inv[j*n+k], a[k*n+i]);
+            y[p] = HALF*(gain*y[p] - (HALF/gain)*sum);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        gain = ONE;
+    }
+}
+
 static inline void reduced_amplitudes(
         int n, int physicalCount, int modeCount, int orderCount, int compact, reduced_real gain,
         __global const reduced_real *rays, reduced_complex chi,
@@ -229,35 +267,7 @@ static inline void reduced_amplitudes(
     }
     barrier(CLK_LOCAL_MEM_FENCE);
 
-    // Frobenius scaling and outgoing square root, as in _admittance.
-    for (int i = lane; i < n; i += lanes) {
-        reduced_real sum = 0;
-        for (int j = 0; j < n; ++j)
-            sum += abs_c2(a[i*n+j]);
-        first[i] = r2cmp(sum);
-    }
-    barrier(CLK_LOCAL_MEM_FENCE);
-    reduced_real norm2 = 0;
-    for (int i = 0; i < n; ++i)
-        norm2 += first[i].x;
-    reduced_complex w = (cmp1+cmpi1)*sqrt(sqrt(norm2)/40);
-    for (int p = lane; p < n*n; p += lanes)
-        y[p] = HALF*(div_c(a[p], w) + (p/n == p%n ? w : cmp0));
-    barrier(CLK_LOCAL_MEM_FENCE);
-
-    for (int step = 0; step < 4; ++step) {
-        __local reduced_complex *inv = reduced_negative_inverse(
-            y, n, first, second, adj, column);
-        for (int p = lane; p < n*n; p += lanes) {
-            int i = p/n, j = p%n;
-            reduced_complex sum = cmp0;
-            for (int k = 0; k < n; ++k)
-                sum += prod_c(inv[i*n+k], a[k*n+j]) + prod_c(inv[j*n+k], a[k*n+i]);
-            y[p] = HALF*(gain*y[p] - (HALF/gain)*sum);
-        }
-        barrier(CLK_LOCAL_MEM_FENCE);
-        gain = ONE;
-    }
+    reduced_root(n, gain, a, y, first, second, adj, column);
 
     if (outputTE) {
         reduced_match(n, physicalCount, orderCount, normal, y, vacuum,
