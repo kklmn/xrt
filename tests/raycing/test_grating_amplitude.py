@@ -306,6 +306,50 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
                     expected = selected if len(pol) == 2 else (selected['sp'.index(pol[0])],)*2
                     np.testing.assert_allclose(actual, expected, atol=self.atol, rtol=0)
 
+    def test_blazed_reduced_matches_numpy(self):
+        energy = np.linspace(100., 1000., 23)
+        normal = np.sin(np.deg2rad(np.linspace(1.9, 2.1, len(energy))))
+        args = dict(rho=np.linspace(790., 810., len(energy)),
+                    blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.))
+
+        def force_compact(kernel, scalars, *args, **kwargs):
+            fallback, scratch, size = kwargs.pop('localMemoryFallback')
+            return self.ucl.run_parallel_max(
+                kernel, fallback, *args, **dict(kwargs, localMemoryBytes=size,
+                                                scratchBytesPerPoint=scratch))
+
+        for solver, count in [('4+4+4', 4), ('auto', 8), ('auto', 16)]:
+            g = rm.Grating(substrate=rm.Material('Ni', rho=8.902),
+                           reducedSolver=solver, openCLWorkGroupSize=17)
+            orders = -np.arange(count)
+            with self.subTest(solver=solver, count=count), patch.object(
+                    self.ucl, 'run_parallel', wraps=self.ucl.run_parallel) as launch:
+                expected = np.array(g.get_amplitude(energy, normal, order=orders, **args))
+                actual = g.get_amplitude(energy, normal, order=orders, ucl=self.ucl, **args)
+                launch.assert_called_once()
+                self.assertEqual(launch.call_args.args[0],
+                                 'get_amplitude_grating_blazed_reduced')
+                np.testing.assert_allclose(actual, expected, atol=self.atol, rtol=0)
+            choice = np.arange(len(energy)) % count
+            for pol in ('s', 'p'):
+                with self.subTest(count=count, pol=pol), patch.object(
+                        self.ucl, 'run_parallel', side_effect=force_compact):
+                    actual = g.get_amplitude(energy, normal, ucl=self.ucl, order=-choice,
+                                             perRay=True, polarization=(pol,), **args)
+                    ref = expected['sp'.index(pol), choice, np.arange(len(choice))]
+                    np.testing.assert_allclose(actual, (ref, ref), atol=self.atol, rtol=0)
+
+    def test_blazed_reduced_mixed_rk45_retry(self):
+        g = rm.Grating(substrate=rm.Material('Ni', rho=8.902), reducedSolver='auto')
+        args = dict(rho=800., order=-1, blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.))
+        normal = np.sin(np.deg2rad([2., 5.]))
+        with patch.object(self.ucl, 'run_parallel', wraps=self.ucl.run_parallel) as run:
+            actual = np.array(g.get_amplitude([200., 750.], normal, ucl=self.ucl, **args))
+        self.assertEqual([call.kwargs['dimension'] for call in run.call_args_list], [2, 1])
+        full = rm.Grating(substrate=g.substrate, truncation=g.truncation)
+        expected = full.get_amplitude(750., normal[1], ucl=self.ucl, **args)
+        np.testing.assert_allclose(actual[:, 1], expected, rtol=0, atol=self.atol)
+
     def test_variable_work_group_matches_explicit_size(self):
         materialArgs = dict(substrate=rm.Material('Au', rho=19.3),
                             coating=rm.Material('Ni', rho=8.902),

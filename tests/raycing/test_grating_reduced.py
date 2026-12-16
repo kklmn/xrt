@@ -1,4 +1,4 @@
-"""Checks of the projected semi-infinite grating solvers."""
+"""Checks of the projected laminar and blazed grating solvers."""
 
 from pathlib import Path
 import unittest
@@ -236,7 +236,7 @@ class ReducedGratingTests(unittest.TestCase):
                         material.get_amplitude(
                             500., self.normal, **dict(self.args, polarization=pol))
             for options in [dict(depth=1e-6), dict(order=-4),
-                            dict(depth=None, aspect=None, blaze=0.02, antiblaze=0.1)]:
+                            dict(depth=None, aspect=None, blaze=0.02, antiblaze=np.pi/2)]:
                 with self.assertRaises(ValueError):
                     material.get_amplitude(500., self.normal, **dict(self.args, **options))
             material.truncation = small
@@ -246,6 +246,59 @@ class ReducedGratingTests(unittest.TestCase):
                               coating=elemental.Au(), cThickness=20.)
             with self.assertRaisesRegex(ValueError, 'uncoated'):
                 film.get_amplitude(500., self.normal, **self.args)
+
+    def test_blazed_amplitudes_against_rk45(self):
+        energies = np.array([200., 500., 1000.])
+        material = rm.Grating(substrate=self.substrate, reducedSolver='auto')
+        full = rm.Grating(substrate=self.substrate, truncation=18, integrationTolerance=1e-7)
+        for blaze, back in [(1.5, 6.), (6., 1.5)]:
+            args = dict(E=energies, beamInDotNormal=self.normal, rho=800.,
+                        blaze=np.deg2rad(blaze), antiblaze=np.deg2rad(back),
+                        order=(0, -1, -2, -3))
+            with self.subTest(blaze=blaze), patch.object(
+                    material, 'get_amplitude_grating_numpy',
+                    side_effect=AssertionError('unexpected RK45 fallback')):
+                actual = np.array(material.get_amplitude(**args))
+                expected = np.array(full.get_amplitude(**args))
+                np.testing.assert_allclose(actual, expected, atol=0.003, rtol=0)
+                np.testing.assert_allclose(abs(actual)**2, abs(expected)**2,
+                                           atol=0.0007, rtol=0)
+
+    def test_blazed_per_ray_order_and_incidence_reversal(self):
+        angles = dict(blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.))
+        g = rm.Grating(substrate=self.substrate, reducedSolver='auto')
+        args = dict(E=500., beamInDotNormal=self.normal, **angles)
+        scan = np.array(g.get_amplitude(rho=800., order=-np.arange(8), **args))
+        selected = dict(order=[0, -2, 3, -7, -2], rho=[800., 800., -800., 800., 800.],
+                        perRay=True, calculator=True)
+        for pol, expected in zip(('s', 'p'), scan):
+            actual = g.get_amplitude(**args, **selected, polarization=(pol,))
+            np.testing.assert_allclose(actual, (expected[[0, 2, 3, 7, 2]],)*2,
+                                       atol=1e-11, rtol=0)
+        # Reversing the incident direction and orders is equivalent to
+        # exchanging the two facets, including their phases at the crest.
+        reversedBeam = g.get_amplitude(
+            rho=800., order=np.arange(4), beamInDotG=-np.sqrt(1-self.normal**2), **args)
+        reversedProfile = g.get_amplitude(
+            500., self.normal, rho=800., order=-np.arange(4),
+            blaze=angles['antiblaze'], antiblaze=angles['blaze'])
+        np.testing.assert_allclose(reversedBeam, reversedProfile, atol=0.003, rtol=0)
+        self.assertGreater(abs(reversedBeam[0][1]-scan[0, 1]), 0.1)
+
+    def test_blazed_retry_only_failed_rays(self):
+        g = rm.Grating(substrate=self.substrate, reducedSolver='auto')
+        args = dict(rho=800., order=-1, blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.))
+        # At 5 degrees and 750 eV the rotated sign picks the wrong mode count.
+        # Substitute known amplitudes to check the subset and scatter operation.
+        expected = g.get_amplitude(200., self.normal, **args)
+        with patch.object(g, 'get_amplitude_grating_numpy',
+                          return_value=np.zeros((2, 1, 51), complex)) as solve:
+            actual = g.get_amplitude([200., 750.], [self.normal, np.sin(np.deg2rad(5.))],
+                                     **args)
+        solve.assert_called_once()
+        np.testing.assert_allclose(solve.call_args.args[0][:, 0]*CHBAR, [750.])
+        np.testing.assert_allclose(np.array(actual)[:, 0], expected, atol=1e-12)
+        np.testing.assert_array_equal(np.array(actual)[:, 1], 0.)
 
     def test_reduced_ray_tracing(self):
         beam = Beam(nrays=3)
@@ -258,15 +311,18 @@ class ReducedGratingTests(unittest.TestCase):
         for solver, pol, order in [('4+4', ('s',), -1), ('4+4+4', ('s', 'p'), -1),
                                    ('auto', ('s', 'p'), -7), ('auto', ('s', 'p'), -15)]:
             material = rm.Grating(substrate=self.substrate, reducedSolver=solver)
-            oe = roe.LaminarGrating(
-                bl=raycing.BeamLine(), rho=800., aspect=0.6, depth=np.inf,
-                order=order, propagationMode='rays', material=material)
-            reflected, _ = oe.reflect(beam)
-            s, p = material.get_amplitude(
-                beam.E, self.normal, **dict(self.args, order=order, polarization=pol))
-            self.assertTrue(np.all(abs(p) > 0))
-            np.testing.assert_allclose(reflected.Jss, 0.5*abs(s)**2, atol=1e-12)
-            np.testing.assert_allclose(reflected.Jpp, 0.5*abs(p)**2, atol=1e-12)
+            for cls, shape in (
+                    (roe.LaminarGrating, dict(aspect=0.6, depth=np.inf)),
+                    (roe.BlazedGrating, dict(blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.)))):
+                with self.subTest(solver=solver, order=order, grating=cls.__name__):
+                    oe = cls(bl=raycing.BeamLine(), rho=800., order=order,
+                             propagationMode='rays', material=material, **shape)
+                    reflected, _ = oe.reflect(beam)
+                    s, p = material.get_amplitude(
+                        beam.E, self.normal, rho=800., order=order, polarization=pol, **shape)
+                    self.assertTrue(np.all(abs(p) > 0))
+                    np.testing.assert_allclose(reflected.Jss, 0.5*abs(s)**2, atol=1e-12)
+                    np.testing.assert_allclose(reflected.Jpp, 0.5*abs(p)**2, atol=1e-12)
 
     def test_strong_coupling_and_vacuum(self):
         for solver in ('4+4', '4+4+4'):

@@ -1,0 +1,327 @@
+// Reduced C-method for a triangular profile, one work-group per ray.
+// In the centered basis the blocks of Z are [A, B; D, transpose(A)].
+// Interchanging the block rows gives a complex symmetric matrix M = J Z.
+// Store its lower triangle and use J Z^-1 = J M^-1 J for the sign iteration.
+
+static inline int blaze_index(int i, int j)
+{
+    int row = max(i, j);
+    return row*(row+1)/2 + min(i, j);
+}
+
+// Pair a short row of the triangle with a long one.
+static inline int2 blaze_entry(int p, int size)
+{
+    int i = p/(size+1), j = p%(size+1);
+    return j <= i ? (int2)(i, j) : (int2)(size-1-i, size-j);
+}
+
+// Same four-column symmetric sweep as reduced_negative_inverse, in place.
+// Sweeping just the bottom half gives the admittance in the off-diagonal block.
+static void blaze_sweep(int size, int stop, __local reduced_complex *matrix)
+{
+    int lane = get_local_id(0), lanes = get_local_size(0);
+    int packed = size*(size+1)/2;
+    __local reduced_complex *rows = matrix + packed;
+    __local reduced_complex *columns = rows + 4*size;
+    __local reduced_complex *adj = columns + 4*size;
+    for (int k = size-4; k >= stop; k -= 4) {
+        for (int p = lane; p < 4*size; p += lanes)
+            rows[p] = matrix[blaze_index(k+p/size, p%size)];
+        barrier(CLK_LOCAL_MEM_FENCE);
+        for (int p = lane; p < 16; p += lanes)
+            adj[p] = reduced_adjugate(rows+k, size, p/4, p%4);
+        barrier(CLK_LOCAL_MEM_FENCE);
+        for (int p = lane; p < 4*size; p += lanes) {
+            int i = p/4, j = p%4;
+            reduced_complex det = cmp0, entry = cmp0;
+            for (int l = 0; l < 4; ++l) {
+                det += prod_c(rows[k+l], adj[4*l]);
+                entry += prod_c(rows[l*size+i], adj[4*l+j]);
+            }
+            if (i >= k && i < k+4)
+                entry = -adj[4*(i-k)+j];
+            columns[p] = div_c(entry, det);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        for (int p = lane; p < packed; p += lanes) {
+            int2 ij = blaze_entry(p, size);
+            int i = ij.x, j = ij.y, pos = blaze_index(i, j);
+            if (j >= k && j < k+4)
+                matrix[pos] = columns[4*i+j-k];
+            else if (i >= k && i < k+4)
+                matrix[pos] = columns[4*j+i-k];
+            else {
+                reduced_complex entry = matrix[pos];
+                for (int l = 0; l < 4; ++l)
+                    entry -= prod_c(columns[4*i+l], rows[l*size+j]);
+                matrix[pos] = entry;
+            }
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+}
+
+static inline reduced_real blaze_norm(int size, __local reduced_complex *matrix)
+{
+    int lane = get_local_id(0), lanes = get_local_size(0);
+    __local reduced_complex *sums = matrix + size*(size+1)/2;
+    for (int i = lane; i < size; i += lanes) {
+        reduced_real sum = 0;
+        for (int j = 0; j < size; ++j)
+            sum += abs_c2(matrix[blaze_index(i, j)]);
+        sums[i] = r2cmp(sum);
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    reduced_real norm2 = 0;
+    for (int i = 0; i < size; ++i)
+        norm2 += sums[i].x;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    return sqrt(norm2);
+}
+
+static int blaze_admittance(
+        int n, int compact, int sign, reduced_real normal, reduced_real tangent,
+        reduced_real step, reduced_complex chi, reduced_complex rotation,
+        reduced_real normC, reduced_real traceTolerance, __global const reduced_real *coeff,
+        __global reduced_complex *result, __global reduced_complex *saved,
+        __local reduced_complex *matrix)
+{
+    int lane = get_local_id(0), lanes = get_local_size(0);
+    int size = 2*n, nn = n*n, packed = size*(size+1)/2;
+    __local reduced_complex *sums = matrix + packed;
+    __local reduced_complex *previous = compact ? matrix : sums + 8*size+16;
+
+    // Start with D = epsilon I - X C X in grazing coordinates.
+    for (int i = lane; i < n; i += lanes) {
+        reduced_real sum = 0;
+        for (int j = 0; j < n; ++j) {
+            int p = i*n+j;
+            reduced_complex d = r2cmp(
+                tangent*tangent*coeff[3*nn+p] - tangent*step*coeff[4*nn+p]
+                - step*step*coeff[5*nn+p]);
+            if (i == j)
+                d += chi + r2cmp(normal*normal);
+            if (i >= j)
+                matrix[blaze_index(i, j)] = d;
+            sum += abs_c2(d);
+        }
+        sums[i] = r2cmp(sum);
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    reduced_real norm2 = 0;
+    for (int i = 0; i < n; ++i)
+        norm2 += sums[i].x;
+    reduced_real scale = sqrt(sqrt(norm2)/normC);
+    for (int p = lane; p < nn; p += lanes) {
+        int i = p/n, j = p%n;
+        matrix[blaze_index(n+i,j)] = rotation*(tangent*coeff[nn+p]+step*coeff[2*nn+p]);
+        if (i >= j) {
+            int pos = blaze_index(i,j);
+            matrix[pos] = prod_c(rotation, matrix[pos])/scale;
+            matrix[blaze_index(n+i,n+j)] = rotation*(scale*coeff[p]);
+        }
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+
+    for (int iter = 0; iter < 7; ++iter) {
+        for (int p = lane; p < packed; p += lanes) {
+            if (compact)
+                saved[p] = matrix[p];
+            else
+                previous[p] = matrix[p];
+        }
+        if (compact)
+            barrier(CLK_GLOBAL_MEM_FENCE);
+        reduced_real norm = blaze_norm(size, matrix);
+        blaze_sweep(size, 0, matrix);
+        reduced_real gain = sqrt(blaze_norm(size, matrix)/norm);
+        // Each lane updates both entries related by the J permutation.
+        // The sweep has computed the negative inverse.
+        for (int p = lane; p < packed; p += lanes) {
+            int2 ij = blaze_entry(p, size);
+            int u = blaze_index(ij.x, ij.y);
+            int v = blaze_index((ij.x+n)%size, (ij.y+n)%size);
+            if (u > v)
+                continue;
+            reduced_complex oldU = compact ? saved[u] : previous[u];
+            reduced_complex oldV = compact ? saved[v] : previous[v];
+            reduced_complex invU = matrix[u], invV = matrix[v];
+            matrix[u] = HALF*(gain*oldU - invV/gain);
+            matrix[v] = HALF*(gain*oldV - invU/gain);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE);
+    }
+
+    // The two diagonal blocks of Z are transposes. Their combined trace
+    // should vanish when the sign selects n modes in each direction.
+    if (lane == 0) {
+        reduced_complex trace = cmp0;
+        for (int i = 0; i < n; ++i)
+            trace += matrix[blaze_index(i, n+i)];
+        sums[0] = trace;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    int failed = !(2*abs_c(sums[0]) <= traceTolerance);
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (failed)
+        return 0;
+
+    // W/U = scale (Z22 + sign I) Z12^-1.
+    for (int i = lane; i < n; i += lanes)
+        matrix[blaze_index(i, n+i)] += cmp1*(reduced_real)sign;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    blaze_sweep(size, n, matrix);
+    for (int p = lane; p < nn; p += lanes)
+        result[p] = scale*matrix[blaze_index(p/n, n+p%n)];
+    barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE);
+    return 1;
+}
+
+// Eliminate a single right hand side with partial pivoting. The two
+// admittances need not be symmetric even though J Z is symmetric.
+static void blaze_solve(int n, __local reduced_complex *mat)
+{
+    int lane = get_local_id(0), lanes = get_local_size(0), stride = n+1;
+    __local reduced_complex *pivot = mat+n*stride;
+    for (int k = 0; k < n; ++k) {
+        if (lane == 0) {
+            int best = k;
+            for (int i = k+1; i < n; ++i)
+                if (abs_c2(mat[i*stride+k]) > abs_c2(mat[best*stride+k]))
+                    best = i;
+            pivot[0] = r2cmp((reduced_real)best);
+            pivot[1] = mat[best*stride+k];
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        int row = (int)pivot[0].x;
+        for (int j = k+lane; j <= n; j += lanes) {
+            reduced_complex old = mat[k*stride+j];
+            mat[k*stride+j] = div_c(mat[row*stride+j], pivot[1]);
+            if (row != k)
+                mat[row*stride+j] = old;
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        for (int p = lane; p < n*(n-k); p += lanes) {
+            int i = p/(n-k), j = k+1+p%(n-k);
+            if (i != k)
+                mat[i*stride+j] -= prod_c(mat[i*stride+k], mat[k*stride+j]);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+}
+
+// Both facet integrals have one common phase (restored in solve_blazed).
+// Their sinc numerators coincide apart from the parity of the order.
+static inline reduced_complex blaze_facets(
+        int q, reduced_real t, reduced_real a, reduced_real height)
+{
+    reduced_real u = t-a*q, v = t+(1-a)*q;
+    // Evaluate the sine next to the smaller denominator. Computing it
+    // beside the other end loses precision near a facet's specular order.
+    reduced_real sine = (fabs(u) <= fabs(v) ? sinpi(u) :
+                         ((q&1) ? -sinpi(v) : sinpi(v)))/PI;
+    reduced_real back = fabs(u) < (reduced_real)1.e-6 ? 1 : sine/u;
+    reduced_real front = fabs(v) < (reduced_real)1.e-6 ? ((q&1) ? -1 : 1) : sine/v;
+    return (reduced_complex)(a*back+(1-a)*front, height*(front-back));
+}
+
+__kernel void get_amplitude_grating_blazed_reduced(
+        int n, int modes, int orders, int firstPol, int pols, int compact,
+        reduced_real a, reduced_real height, reduced_real normC,
+        reduced_real rotationX, reduced_real rotationY, reduced_real traceTolerance,
+        __global const reduced_real *rays, __global const reduced_complex *contrast,
+        __global const int *selected, __global const reduced_real *coeff,
+        __global const reduced_real *basis, __global reduced_complex *output,
+        __global int *status,
+        __global reduced_complex *scratch, __local reduced_complex *work)
+{
+    int ray = get_group_id(0), lane = get_local_id(0), lanes = get_local_size(0);
+    reduced_real normal = rays[3*ray], tangent = rays[3*ray+1], step = rays[3*ray+2];
+    int direction = step < 0 ? -1 : 1;
+    reduced_complex chi = contrast[ray];
+    reduced_complex rotation = (reduced_complex)(rotationX, rotationY);
+    // Save both surface admittances once. The device selects whether the
+    // previous sign iterate can stay in local memory.
+    int packed = n*(2*n+1);
+    __global reduced_complex *top = scratch + (size_t)ray*(2*n*n+compact*packed);
+    __global reduced_complex *sub = top+n*n;
+    if (!blaze_admittance(n, compact, 1, normal, tangent, step, cmp0, rotation,
+                          normC, traceTolerance, coeff, top, sub+n*n, work) ||
+        !blaze_admittance(n, compact, -1, normal, tangent, step, chi, rotation,
+                          normC, traceTolerance, coeff, sub, sub+n*n, work)) {
+        if (lane == 0)
+            status[ray] = 1;
+        return;
+    }
+
+    __local reduced_complex *mat = work;
+    __local reduced_complex *inc = mat + n*(n+1)+2;
+    __local reduced_complex *rhs = inc+n;
+    __local reduced_complex *u = rhs+n;
+    __local reduced_complex *w = u+modes;
+    __local reduced_complex *terms = w+modes;
+    reduced_real h = height/fabs(step);
+    for (int j = lane; j < modes; j += lanes)
+        terms[j] = blaze_facets(direction*(j-modes/2), h*normal, a, height);
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (int i = lane; i < n; i += lanes) {
+        reduced_complex integral = cmp0;
+        for (int j = 0; j < modes; ++j)
+            integral += basis[j*n+i]*terms[j];
+        inc[i] = integral;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (int i = lane; i < n; i += lanes) {
+        reduced_complex value = r2cmp(normal*inc[i].x+tangent*inc[i].y);
+        for (int j = 0; j < n; ++j)
+            value += top[i*n+j]*inc[j].x;
+        rhs[i] = value;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (int pol = 0; pol < pols; ++pol) {
+        reduced_complex factor = firstPol+pol ? rec_c(cmp1+chi) : cmp1;
+        for (int p = lane; p < n*(n+1); p += lanes) {
+            int i = p/(n+1), j = p%(n+1);
+            mat[p] = j == n ? rhs[i] : top[i*n+j] - prod_c(factor, sub[i*n+j]);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        blaze_solve(n, mat);
+        for (int i = lane; i < n; i += lanes) {
+            reduced_complex derivative = cmp0;
+            for (int j = 0; j < n; ++j)
+                derivative += prod_c(sub[i*n+j], mat[j*(n+1)+n]);
+            inc[i] = prod_c(factor, derivative);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        for (int j = lane; j < modes; j += lanes) {
+            reduced_complex field = cmp0, derivative = cmp0;
+            for (int i = 0; i < n; ++i) {
+                reduced_real weight = basis[j*n+i];
+                field += weight*mat[i*(n+1)+n];
+                derivative += weight*inc[i];
+            }
+            u[j] = field;
+            w[j] = derivative;
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        for (int j = 0; j < orders; ++j) {
+            int order = selected[ray*orders+j];
+            reduced_real shift = -order*step;
+            reduced_real beta = sqrt(normal*normal - shift*(2*tangent+shift));
+            for (int l = lane; l < modes; l += lanes) {
+                int q = -direction*(order+l-modes/2);
+                reduced_complex fs = blaze_facets(q, h*beta, a, height);
+                terms[l] = fs.x*w[l] + (beta*fs.x-(tangent+shift)*fs.y)*u[l];
+            }
+            barrier(CLK_LOCAL_MEM_FENCE);
+            if (lane == 0) {
+                reduced_complex sum = cmp0;
+                for (int l = 0; l < modes; ++l)
+                    sum += terms[l];
+                output[(ray*pols+pol)*orders+j] = sum/(2*beta);
+            }
+            barrier(CLK_LOCAL_MEM_FENCE);
+        }
+    }
+}
