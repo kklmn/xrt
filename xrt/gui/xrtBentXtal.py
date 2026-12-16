@@ -50,18 +50,9 @@ from datetime import datetime
 # from scipy.interpolate import UnivariateSpline
 from scipy.interpolate import make_interp_spline, PPoly
 
-try:  # RTFD compatibility
-    from xrt.gui.commons import qt, config  # analysis:ignore
-except ImportError:
-    sys.path.append('commons')  # analysis:ignore
-    import qt, config  # analysis:ignore
-
-import matplotlib as mpl
-#from matplotlib.backend_tools import ToolBase
-
-from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
-import matplotlib.colors as mcolors
+from xrt.gui.commons import qt
+from xrt.gui.commons.curveplot import CurvePlotWidget
 
 from xrt.backends.raycing.pyTTE_x.elastic_tensors import CRYSTALS
 from xrt.backends.raycing.pyTTE_x import TTcrystal, TTscan, Quantity
@@ -122,18 +113,14 @@ def raise_warning(text, infoText):
         return False
 
 
-class PlotWidget(qt.QWidget):
-    statusUpdate = qt.Signal(tuple)
+class PlotWidget(CurvePlotWidget):
 
     allCrystals = []
     for ck in CRYSTALS.keys():
         if ck in rxtl.__all__:
             allCrystals.append(ck)
 
-    allColors = []
-    for color in mcolors.TABLEAU_COLORS.keys():
-        colorName = color.split(":")[-1]
-        allColors.append(colorName)
+    allColors = CurvePlotWidget.allColors
 
     allGeometries = ['Bragg reflected', 'Bragg transmitted',
                      'Laue reflected', 'Laue transmitted']
@@ -181,99 +168,9 @@ class PlotWidget(qt.QWidget):
     def __init__(self):
         super().__init__()
 
-        try:
-            self.setWindowIcon(qt.QIcon(
-                os.path.join('xrtQook', '_icons', 'xbcc.png')))
-        except Exception:
-            # icon not found. who cares?
-            pass
-        self.statusUpdate.connect(self.update_progress_bar)
-        self.layout = qt.QHBoxLayout()
-        self.mainSplitter = qt.QSplitter(qt.Qt.Horizontal, self)
-
-        self.proc_nr = max(multiprocessing.cpu_count()-2, 1)
-
-        # Create a QVBoxLayout for the plot and the toolbar
-        plot_widget = qt.QWidget(self)
-        self.plot_layout = qt.QVBoxLayout()
-
-        self.allIcons = {}
-        for colorName, colorCode in zip(
-                self.allColors, mcolors.TABLEAU_COLORS.values()):
-            self.allIcons[colorName] = self.create_colored_icon(colorCode)
-
-        self.poolsDict = {}
-
-        self.figure = Figure()
-        self.canvas = qt.FigCanvas(self.figure)
-        self.axes = self.figure.add_subplot(111)
-        self.ax2 = self.axes.twinx()
-        self.axes.set_ylabel('|Amplitude|²', color='k')
-        self.axes.tick_params(axis='y', labelcolor='k')
-        self.ax2.set_ylabel('Phase', color='b')
-        self.ax2.tick_params(axis='y', labelcolor='b')
-        self.figure.tight_layout()
-
-        self.plot_lines = {}
-
-        # Add the Matplotlib toolbar to the QVBoxLayout
-        self.toolbar = qt.NavigationToolbar(self.canvas, self)
-        self.plot_layout.addWidget(self.toolbar)
-        self.aboutButton = qt.QToolButton(self)
-        icon = qt.QIcon()
-        icon.addPixmap(qt.QPixmap(os.path.join(os.path.dirname(mpl.__file__),
-                                  'mpl-data', 'images', 'help_large.png')),
-                       qt.QIcon.Normal, qt.QIcon.Off)
-        # adding icon to the toolbutton
-        self.aboutButton.setIcon(icon)
-        self.aboutButton.clicked.connect(self.about)
-        self.toolbar.addWidget(self.aboutButton)
-
-        # Add the canvas to the QVBoxLayout
-        self.plot_layout.addWidget(self.canvas)
-
-        plot_widget.setLayout(self.plot_layout)
-        self.mainSplitter.addWidget(plot_widget)
-
-        tree_widget = qt.QWidget(self)
-        self.tree_layout = qt.QVBoxLayout()
-        self.model = qt.QStandardItemModel()
-        self.model.itemChanged.connect(self.on_tree_item_changed)
-
-        self.tree_view = qt.QTreeView(self)
-        self.tree_view.setModel(self.model)
-
-        # self.model.setHorizontalHeaderLabels(["Name", "Value"])
-        # self.model.setHorizontalHeaderLabels(["", ""])
-        self.tree_view.setHeaderHidden(True)
-
-        self.tree_view.setAlternatingRowColors(True)
-        self.tree_view.setContextMenuPolicy(qt.Qt.CustomContextMenu)
-        self.tree_view.customContextMenuRequested.connect(
-                self.show_context_menu)
         self.tree_view.clicked.connect(self.on_item_clicked)
-
-        self.add_plot_button = qt.QPushButton("Add curve")
-        self.add_plot_button.clicked.connect(self.add_plot)
-
-        self.export_button = qt.QPushButton("Export curve")
-        self.export_button.clicked.connect(self.export_curve)
-
-        self.buttons_layout = qt.QHBoxLayout()
-        self.buttons_layout.addWidget(self.add_plot_button)
-        self.buttons_layout.addWidget(self.export_button)
-        self.tree_layout.addLayout(self.buttons_layout)
-        self.tree_layout.addWidget(self.tree_view)
-        self.progressBar = qt.QProgressBar()
-        self.progressBar.setTextVisible(True)
-        self.progressBar.setRange(0, 100)
-        self.progressBar.setAlignment(qt.Qt.AlignCenter)
-        self.tree_layout.addWidget(self.progressBar)
-
-        tree_widget.setLayout(self.tree_layout)
-        self.mainSplitter.addWidget(tree_widget)
-        self.layout.addWidget(self.mainSplitter)
-        self.setLayout(self.layout)
+        self.proc_nr = max(multiprocessing.cpu_count()-2, 1)
+        self.poolsDict = {}
 
         self.xlabel_base_angle = r'$\theta-\theta_B$'
         self.xlabel_base_e = r'$E - E_B$'
@@ -351,31 +248,6 @@ class PlotWidget(qt.QWidget):
         msg.setWindowTitle(title)
         msg.exec_()
 
-    def create_colored_icon(self, color):
-        pixmap = qt.QPixmap(16, 16)
-        pixmap.fill(qt.QColor(color))
-        return qt.QIcon(pixmap)
-
-    def add_legend(self):
-        if self.axes.get_legend() is not None:
-            self.axes.get_legend().remove()
-        lgs = []
-        lns = []
-        showPhase = False
-        for plots in self.plot_lines.values():
-            for line in plots:
-                if line.get_visible():
-                    lns.append(line)
-                    if line.axes is self.ax2:
-                        showPhase = True
-                    lgs.append(line.get_label())
-        leg = self.axes.legend(lns, lgs)
-        for text in leg.get_texts():
-            if 'Δφ' in text.get_text():
-                text.set_color('b')
-
-        self.ax2.set_visible(showPhase)
-
     def add_plot(self):
         plot_uuid = uuid.uuid4()
         plots = []
@@ -429,54 +301,7 @@ class PlotWidget(qt.QWidget):
                         else:
                             ival = self.allColors[prevIndex+1]
 
-            if iname.startswith("Separator"):
-                sep_item = qt.QStandardItem()
-                sep_item.setText(ival)
-                sep_item.setFlags(qt.Qt.NoItemFlags)
-                sep_item.setBackground(qt.QBrush(qt.QColor(idata)))
-                sep_item2 = qt.QStandardItem()
-                sep_item2.setFlags(qt.Qt.NoItemFlags)
-                sep_item2.setBackground(qt.QBrush(qt.QColor(idata)))
-                plot_item.appendRow([sep_item, sep_item2])
-                lab = qt.QLabel()
-                self.tree_view.setIndexWidget(sep_item2.index(), lab)
-            else:
-                item_name = qt.QStandardItem(iname)
-                item_name.setFlags(item_name.flags() & ~qt.Qt.ItemIsEditable)
-                if iname.startswith("Curves"):
-                    item_value = qt.QStandardItem()
-                    item_value.setFlags(item_value.flags())
-                    w = qt.StateButtons(self.tree_view, list(idata.keys()), ival)
-                    w.statesActive.connect(partial(
-                        self.on_tree_item_changed, item_value))
-                    plot_item.appendRow([item_name, item_value])
-                    self.tree_view.setIndexWidget(item_value.index(), w)
-                else:
-                    item_value = qt.QStandardItem(str(ival))
-                    item_value.setFlags(item_value.flags() |
-                                        qt.Qt.ItemIsEditable)
-                    item_value.prevValue = str(ival)
-                    plot_item.appendRow([item_name, item_value])
-
-            if isinstance(idata, list):
-                cb = qt.QComboBox()
-                cb.setMaxVisibleItems(25)
-                if iname == "Curve Color":
-                    model = qt.QStandardItemModel()
-                    cb.setModel(model)
-                    for color in idata:
-                        item = qt.QStandardItem(color)
-                        item.setIcon(self.allIcons[color])
-                        model.appendRow(item)
-                    plot_item.setIcon(self.allIcons[str(ival)])
-                else:
-                    cb.addItems(idata)
-                cb.setCurrentText(ival)
-                self.tree_view.setIndexWidget(item_value.index(), cb)
-                # cb.currentTextChanged.connect(
-                #         lambda text, item=item_value: item.setText(text))
-                cb.currentTextChanged.connect(partial(
-                    self.setItemData, iname, item_value))
+            item_value = self.add_parameter(plot_item, iname, ival, idata)
 
             if iname == "Crystal":
                 plot_name = ival
@@ -793,27 +618,12 @@ class PlotWidget(qt.QWidget):
 
         self.canvas.draw()
 
-    def rescale_axes(self):
-        self.axes.set_autoscalex_on(True)
-        self.axes.set_autoscaley_on(True)
-        self.ax2.set_autoscalex_on(True)
-        self.ax2.set_autoscaley_on(True)
-        self.axes.relim()
-        self.axes.autoscale_view()
-        self.ax2.relim()
-        self.ax2.autoscale_view()
-
     def export_curve(self):
-        selected_indexes = self.tree_view.selectedIndexes()
-        if not selected_indexes:
+        root_item = self.selected_plot()
+        if root_item is None:
             qt.QMessageBox.warning(
                 self, "Warning", "No plot selected for export")
             return
-
-        selected_index = selected_indexes[0]
-        while selected_index.parent().isValid():
-            selected_index = selected_index.parent()
-        root_item = self.model.itemFromIndex(selected_index)
 
         ind = self.findIndexFromText("Crystal")
         crystal = root_item.child(ind, 1).text()
@@ -842,40 +652,26 @@ class PlotWidget(qt.QWidget):
 
         theta = root_item.curves[0]
 
-        fileName = re.sub(r'[^a-zA-Z0-9_\-.]+', '_', root_item.text())
-
-        options = qt.QFileDialog.Options()
-        options |= qt.QFileDialog.ReadOnly
-        section, opt = 'xrtBentXtal', 'export'
-        if config.configPaths.has_option(section, opt):
-            fileName = '/'.join([config.path(section, opt), fileName])
-        file_name, _ = qt.QFileDialog.getSaveFileName(
-                self, "Save File", fileName,
-                "Text Files (*.txt);;All Files (*)", options=options)
-        if file_name:
-            lines = self.plot_lines[root_item.plot_index]
-            names = self.allCurves.keys()
-            outLines, outNames = [theta/convFactor], [f"{xaxis}({units})"]
-            for line, name in zip(lines, names):
-                if line.get_visible():
-                    outLines.append(line.get_ydata())
-                    outNames.append(name)
-            what = "Transmittivity" if geometry.endswith("mitted") else \
-                "Reflectivity"
-            now = datetime.now()
-            nowStr = now.strftime("%d/%m/%Y %H:%M:%S")
-            header = \
-                f"{what} calculated by xrtBentXtal on {nowStr}\n"\
-                f"Crystal: {crystal}[{hkl}]\tThickness: {thck:.8g}mm\n"\
-                f"Asymmetry: {asymmetry:.8g}°\tIn-plane rotation: {ipr:.8g}°\n"\
-                f"Rm: {RmStr}\tRs: {RsStr}\n"\
-                f"Energy: {energy}eV\tθ_B: {thetaB:.8g}°\n"\
-                f"Geometry: {geometry}\n"
-            header += "\t".join(outNames)
-            np.savetxt(file_name, np.array(outLines).T, fmt='%#.7g',
-                       delimiter='\t', header=header, encoding='utf-8')
-            config.put(config.configPaths, section, opt, file_name)
-            config.write_configs()
+        lines = self.plot_lines[root_item.plot_index]
+        names = self.allCurves.keys()
+        outLines, outNames = [theta/convFactor], [f"{xaxis}({units})"]
+        for line, name in zip(lines, names):
+            if line.get_visible():
+                outLines.append(line.get_ydata())
+                outNames.append(name)
+        what = "Transmittivity" if geometry.endswith("mitted") else \
+            "Reflectivity"
+        now = datetime.now()
+        nowStr = now.strftime("%d/%m/%Y %H:%M:%S")
+        header = \
+            f"{what} calculated by xrtBentXtal on {nowStr}\n"\
+            f"Crystal: {crystal}[{hkl}]\tThickness: {thck:.8g}mm\n"\
+            f"Asymmetry: {asymmetry:.8g}°\tIn-plane rotation: {ipr:.8g}°\n"\
+            f"Rm: {RmStr}\tRs: {RsStr}\n"\
+            f"Energy: {energy}eV\tθ_B: {thetaB:.8g}°\n"\
+            f"Geometry: {geometry}\n"
+        header += "\t".join(outNames)
+        self.save_curve('xrtBentXtal', root_item.text(), outLines, header)
 
     def calculate_amplitudes(self, crystal, geometry, hkl, thickness,
                              asymmetry,  radius, energy, npoints, limits,
@@ -1263,14 +1059,6 @@ class PlotWidget(qt.QWidget):
         modelIndex = self.model.indexFromItem(item.child(ind, 1))
         self.tree_view.indexWidget(modelIndex).setText(
             '&nbsp;θ<sub>B</sub> = {0:.3f}°'.format(np.degrees(item.thetaB)))
-
-    def update_progress_bar(self, dataTuple):
-        if int(dataTuple[1]) < 100:
-            updStr = r"{0}, {1}% done".format(dataTuple[0], int(dataTuple[1]))
-        else:
-            updStr = r"{}".format(dataTuple[0])
-        self.progressBar.setValue(int(dataTuple[1]))
-        self.progressBar.setFormat(updStr)
 
 
 class AmpCalculator(qt.QThread):

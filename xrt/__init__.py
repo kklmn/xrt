@@ -41,6 +41,9 @@ GUIs
    .. tab:: xrtBentXtal
        .. automodule:: xrt.gui.xrtBentXtal
 
+   .. tab:: xrtGrating
+       .. automodule:: xrt.gui.xrtGrating
+
 Features of xrt
 ---------------
 
