@@ -76,6 +76,7 @@ Documentation = "http://xrt.readthedocs.io"
 
 
 [project.scripts]
+xrtGrating = "xrt.gui.xrtGrating:main"
 xrtQook = "xrt.gui.xrtQookStart:main"
 
 
