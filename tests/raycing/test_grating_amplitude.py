@@ -140,6 +140,46 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
         cls.ucl = mcl.XRT_CL(
             'materials.cl', targetOpenCL=(ip, idv), precisionOpenCL=precision)
 
+    def test_multilayer_gratings(self):
+        energy = np.array([2950., 3000., 3020.])
+        normal = np.sin(np.deg2rad([0.85, 1.44, 2.]))
+        args = dict(rho=[1200., 1210., 1190.], order=[-1, 0, 1],
+                    aspect=0.26, depth=7.5e-6)
+        for precision in ('float32', 'float64'):
+            dev = self.ucl
+            if dev.cl_precisionF != np.dtype(precision):
+                if precision == 'float64':
+                    continue
+                dev = mcl.XRT_CL('materials.cl', targetOpenCL=self.deviceIndex,
+                                 precisionOpenCL=precision)
+            atol = 2e-9 if precision == 'float64' else 5e-4
+            for preset in ('coated', 'etched', 'checkerboard', 'custom'):
+                custom = preset == 'custom'
+                mg = rm.MultilayerGrating(
+                    'Si', [('Cr', 52.5), ('C', 52.5)], preset=preset,
+                    groove=[(None, 15.), ('C', 55.)] if custom else None,
+                    repeats=(9, 12) if custom else 50, openCLWorkGroupSize=17)
+                with self.subTest(preset=preset, precision=precision):
+                    expected = mg.get_amplitude(energy, normal, **args)
+                    actual = mg.get_amplitude(energy, normal, ucl=dev, **args)
+                    np.testing.assert_allclose(actual, expected, rtol=0, atol=atol)
+
+            # Force the global workspace on devices with ample local memory.
+            run = dev.run_parallel
+
+            def small_local_memory(kernel, scalars, *args, **kwargs):
+                # The ZMQ worker looks for a floating-point scalar to select
+                # a program. Integer-only arguments would always select FP64.
+                self.assertTrue(any(isinstance(x, dev.cl_precisionF) for x in scalars))
+                kwargs['localMemoryBytes'] = 2**40
+                return run(kernel, scalars, *args, **kwargs)
+
+            with patch.object(dev, 'run_parallel', small_local_memory):
+                result = mg.get_amplitude_grating(
+                    energy, normal, ucl=dev, polarization=('p',), perRay=True, **args)
+            np.testing.assert_allclose(result, [expected[1].diagonal()]*2,
+                                       atol=atol, rtol=0)
+
     def test_single_ray_uses_shared_runners(self):
         material = rm.Grating(
             substrate=rm.Material('Au', rho=19.3), truncation=4)
