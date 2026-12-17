@@ -1,0 +1,294 @@
+// Compiled for both local and global workspace by grating_multilayer.cl.
+// One group per ray. All products are row-major. Transposes never conjugate.
+static inline void MG(product)(int n, MG_MEM const reduced_complex *a,
+                               MG_MEM const reduced_complex *b,
+                               MG_MEM reduced_complex *out,
+                               int transposeA, int transposeB, int complement)
+{
+    for (int p = get_local_id(0); p < n*n; p += get_local_size(0)) {
+        int i = p/n, j = p%n;
+        reduced_complex s = cmp0;
+        for (int k = 0; k < n; ++k)
+            s += prod_c(a[transposeA ? k*n+i : i*n+k], b[transposeB ? j*n+k : k*n+j]);
+        out[p] = complement ? (i == j ? cmp1 : cmp0) - s : s;
+    }
+    barrier(MG_FENCE);
+}
+
+// In-place Gauss-Jordan sweep with partial pivoting. Save the pivot row
+// and column before each update, then undo row exchanges on inverse columns.
+static inline void MG(invert)(int n, MG_MEM reduced_complex *a,
+                              MG_MEM reduced_complex *scratch)
+{
+    int lane = get_local_id(0), lanes = get_local_size(0);
+    MG_MEM reduced_complex *row = scratch, *col = row+n, *swaps = col+n;
+    for (int k = 0; k < n; ++k) {
+        if (lane == 0) {
+            int pivot = k;
+            reduced_real biggest = abs_c2(a[k*n+k]);
+            for (int i = k+1; i < n; ++i) {
+                reduced_real size = abs_c2(a[i*n+k]);
+                if (size > biggest) {
+                    biggest = size;
+                    pivot = i;
+                }
+            }
+            swaps[k] = r2cmp((reduced_real)pivot);
+        }
+        barrier(MG_FENCE);
+        int pivot = (int)swaps[k].x;
+        for (int j = lane; j < n; j += lanes) {
+            row[j] = a[pivot*n+j];
+            col[j] = a[(j == pivot ? k : j)*n+k];
+        }
+        barrier(MG_FENCE);
+        reduced_complex reciprocal = rec_c(row[k]);
+        for (int p = lane; p < n*n; p += lanes) {
+            int i = p/n, j = p%n;
+            reduced_complex v = prod_c(col[i], reciprocal);
+            if (i == k) {
+                // Preserve the old kth row until the exchange is complete.
+                if (pivot != k && j != k)
+                    a[pivot*n+j] = a[p] - prod_c(col[pivot], prod_c(row[j], reciprocal));
+                a[p] = j == k ? reciprocal : prod_c(row[j], reciprocal);
+            } else if (j == k)
+                a[p] = -v;
+            else if (i != pivot)
+                a[p] -= prod_c(v, row[j]);
+        }
+        barrier(MG_FENCE);
+    }
+    for (int i = lane; i < n; i += lanes)
+        for (int k = n-1; k >= 0; --k) {
+            int pivot = (int)swaps[k].x;
+            reduced_complex v = a[i*n+k];
+            a[i*n+k] = a[i*n+pivot];
+            a[i*n+pivot] = v;
+        }
+    barrier(MG_FENCE);
+}
+
+// Join an upper slab (a,b,c) to a lower cell (d,e,f), overwriting the
+// lower cell. All three inputs can alias the outputs during cell doubling.
+static void MG(join)(int n, MG_MEM const reduced_complex *a,
+                     MG_MEM const reduced_complex *b, MG_MEM const reduced_complex *c,
+                     MG_MEM reduced_complex *d, MG_MEM reduced_complex *e,
+                     MG_MEM reduced_complex *f, MG_MEM reduced_complex *work)
+{
+    int nn = n*n;
+    MG_MEM reduced_complex *u = work, *v = u+nn, *w = v+nn, *x = w+nn;
+    MG(product)(n, d, c, u, 0, 0, 1);
+    MG(invert)(n, u, x+nn);
+    MG(product)(n, b, u, v, 0, 0, 0);
+    MG(product)(n, v, d, w, 0, 0, 0);
+    MG(product)(n, w, b, x, 0, 1, 0);
+    MG(product)(n, u, e, v, 0, 0, 0);
+    MG(product)(n, c, v, w, 0, 0, 0);
+    MG(product)(n, e, w, u, 1, 0, 0);
+    MG(product)(n, b, v, w, 0, 0, 0);
+    for (int p = get_local_id(0); p < nn; p += get_local_size(0)) {
+        int q = (p%n)*n+p/n;
+        d[p] = a[p] + HALF*(x[p]+x[q]);
+        e[p] = w[p];
+        f[p] += HALF*(u[p]+u[q]);
+    }
+    barrier(MG_FENCE);
+}
+
+static void MG(load)(int n, MG_MEM reduced_complex *y, MG_MEM const reduced_complex *a,
+                     MG_MEM const reduced_complex *b, MG_MEM const reduced_complex *c,
+                     MG_MEM reduced_complex *work)
+{
+    int nn = n*n;
+    MG_MEM reduced_complex *u = work, *v = u+nn, *w = v+nn;
+    MG(product)(n, y, c, u, 0, 0, 1);
+    MG(invert)(n, u, work+4*nn);
+    MG(product)(n, b, u, v, 0, 0, 0);
+    MG(product)(n, v, y, w, 0, 0, 0);
+    MG(product)(n, w, b, v, 0, 1, 0);
+    for (int p = get_local_id(0); p < nn; p += get_local_size(0))
+        y[p] = a[p] + HALF*(v[p]+v[(p%n)*n+p/n]);
+    barrier(MG_FENCE);
+}
+
+// Symmetric slab, as in grating_multilayer._slice. The four temporary
+// matrices hold H, U=M^-1, x^2 U H and the thin-layer tangent series.
+static void MG(slice)(int n, int tm, reduced_real length, reduced_real ref,
+                      reduced_complex land, reduced_complex groove,
+                      __global const reduced_real *ray, __global const reduced_real *mask,
+                      __global const reduced_real *spectrum,
+                      MG_MEM reduced_complex *a, MG_MEM reduced_complex *b,
+                      MG_MEM reduced_complex *work)
+{
+    int lane = get_local_id(0), lanes = get_local_size(0), nn = n*n;
+    MG_MEM reduced_complex *h = work, *u = h+nn, *z = u+nn, *k = z+nn;
+    MG_MEM reduced_complex *aux = k+nn;
+    reduced_complex delta = land-groove;
+    if (tm) {
+        // Store the eigenvalues of I-epsilon^-1 and U-I without subtracting
+        // nearly equal permittivities. The real eigenvectors follow them.
+        for (int i = lane; i < n; i += lanes) {
+            reduced_complex f = groove + spectrum[i]*delta;
+            aux[i] = div_c(f, cmp1+f);
+            aux[n+i] = div_c(f + prod_c(land, groove), cmp1+land-spectrum[i]*delta);
+        }
+        barrier(MG_FENCE);
+    }
+    for (int p = lane; p < nn; p += lanes) {
+        int i = p/n, j = p%n;
+        reduced_complex v = i == j ? r2cmp(mg_beta2(ray, i-n/2)) : cmp0;
+        if (tm) {
+            reduced_complex s = cmp0, t = cmp0;
+            for (int m = 0; m < n; ++m) {
+                reduced_real weight = spectrum[n+i*n+m]*spectrum[n+j*n+m];
+                s += weight*aux[m];
+                t += weight*aux[n+m];
+            }
+            v += (ray[1]+ray[2]*(i-n/2))*(ray[1]+ray[2]*(j-n/2))*s;
+            u[p] = (i == j ? cmp1 : cmp0) + t;
+        } else
+            v += (i == j ? groove : cmp0) + mask[p]*delta;
+        h[p] = v;
+    }
+    barrier(MG_FENCE);
+    if (tm)
+        MG(product)(n, u, h, z, 0, 0, 0);
+    else {
+        for (int p = lane; p < nn; p += lanes)
+            z[p] = h[p];
+        barrier(MG_FENCE);
+    }
+    for (int i = lane; i < n; i += lanes) {
+        reduced_real sum = 0;
+        for (int j = 0; j < n; ++j)
+            sum += abs_c(z[i*n+j]);
+        aux[i] = r2cmp(sum);
+    }
+    barrier(MG_FENCE);
+    reduced_real norm = 0;
+    for (int i = 0; i < n; ++i)
+        norm = fmax(norm, aux[i].x);
+    reduced_real limit = sizeof(reduced_real) == 4 ? (reduced_real)1 : (reduced_real)0.3;
+    int steps = (int)ceil(log2(fmax(ONE, length*sqrt(norm)/limit)));
+    reduced_real x = ldexp(length, -steps);
+    for (int p = lane; p < nn; p += lanes) {
+        z[p] *= x*x;
+        k[p] = z[p]*mg_tangent[7];
+    }
+    barrier(MG_FENCE);
+    for (int j = 6; j >= 1; --j) {
+        MG_MEM reduced_complex *src = (j & 1) ? a : k;
+        MG_MEM reduced_complex *dst = (j & 1) ? k : a;
+        MG(product)(n, z, src, dst, 0, 0, 0);
+        for (int p = lane; p < nn; p += lanes)
+            dst[p] += z[p]*mg_tangent[j];
+        barrier(MG_FENCE);
+    }
+    for (int i = lane; i < n; i += lanes)
+        k[i*n+i] += cmp1;
+    barrier(MG_FENCE);
+    MG(product)(n, h, k, a, 0, 0, 0);
+    if (tm)
+        MG(product)(n, k, u, b, 0, 0, 0);
+    for (int p = lane; p < nn; p += lanes) {
+        reduced_complex id = p/n == p%n ? cmp1 : cmp0;
+        a[p] = id - prod_c(cmpi1*(HALF*x/ref), a[p]);
+        b[p] = id - prod_c(cmpi1*(HALF*x*ref), tm ? b[p] : k[p]);
+    }
+    barrier(MG_FENCE);
+    MG(invert)(n, a, aux);
+    MG(invert)(n, b, aux);
+    for (int p = lane; p < nn; p += lanes) {
+        reduced_complex even = a[p], odd = b[p];
+        a[p] = even-odd;
+        b[p] = even+odd - (p/n == p%n ? cmp1 : cmp0);
+    }
+    barrier(MG_FENCE);
+    for (int step = 0; step < steps; ++step) {
+        MG(product)(n, a, a, h, 0, 0, 1);
+        MG(invert)(n, h, aux);
+        MG(product)(n, b, h, u, 0, 0, 0);
+        MG(product)(n, u, a, z, 0, 0, 0);
+        MG(product)(n, z, b, h, 0, 0, 0);
+        MG(product)(n, u, b, k, 0, 0, 0);
+        for (int p = lane; p < nn; p += lanes) {
+            int q = (p%n)*n+p/n;
+            a[p] += HALF*(h[p]+h[q]);
+            b[p] = HALF*(k[p]+k[q]);
+        }
+        barrier(MG_FENCE);
+    }
+}
+
+static void MG(solve)(
+        int n, int layers, int orders, int firstPol, int pols,
+        __global const reduced_real *ray, __global const reduced_complex *chi,
+        __global const int *selected, __global const reduced_real *widths,
+        __global const int *plan, __global const reduced_real *mask,
+        __global const reduced_real *spectrum, __global reduced_complex *output,
+        MG_MEM reduced_complex *y)
+{
+    int nn = n*n, lane = get_local_id(0), lanes = get_local_size(0);
+    MG_MEM reduced_complex *a = y+nn, *b = a+nn, *c = b+nn;
+    MG_MEM reduced_complex *r = c+nn, *t = r+nn, *work = t+nn;
+    reduced_real ref = ray[4];
+    for (int pol = 0; pol < pols; ++pol) {
+        int tm = firstPol+pol;
+        for (int p = lane; p < nn; p += lanes) {
+            reduced_complex entry = cmp0;
+            if (p/n == p%n) {
+                reduced_complex sub = sqrt_c(chi[1]+r2cmp(mg_beta2(ray, p/n-n/2)));
+                if (sub.y < 0)
+                    sub = -sub;
+                if (tm)
+                    sub = div_c(sub, cmp1+chi[1]);
+                entry = div_c(r2cmp(ref)-sub, r2cmp(ref)+sub);
+            }
+            y[p] = entry;
+        }
+        barrier(MG_FENCE);
+        int newCell = 1;
+        for (int j = 0; j < layers; ++j) {
+            MG(slice)(n, tm, widths[j]*ray[3], ref, chi[plan[3*j]], chi[plan[3*j+1]],
+                      ray, mask, spectrum, r, t, work);
+            if (newCell) {
+                for (int p = lane; p < nn; p += lanes) {
+                    a[p] = c[p] = r[p];
+                    b[p] = t[p];
+                }
+                barrier(MG_FENCE);
+            } else
+                MG(join)(n, r, t, r, a, b, c, work);
+
+            int repeat = plan[3*j+2];
+            newCell = repeat != 0;
+            while (repeat) {
+                if (repeat & 1)
+                    MG(load)(n, y, a, b, c, work);
+                repeat >>= 1;
+                if (repeat)
+                    MG(join)(n, a, b, c, a, b, c, work);
+            }
+        }
+
+        // Illuminate the central harmonic. Only return requested orders.
+        for (int p = lane; p < nn; p += lanes) {
+            int i = p/n;
+            reduced_real b2 = mg_beta2(ray, i-n/2);
+            reduced_complex beta = sqrt(fabs(b2))*(b2 < 0 ? cmpi1 : cmp1);
+            a[p] = prod_c(beta-r2cmp(ref), y[p]);
+            if (i == p%n)
+                a[p] += beta+r2cmp(ref);
+        }
+        barrier(MG_FENCE);
+        MG(invert)(n, a, work);
+        for (int j = lane; j < orders; j += lanes) {
+            int i = selected[j];
+            reduced_complex v = a[i*n+n/2];
+            for (int k = 0; k < n; ++k)
+                v += prod_c(y[i*n+k], a[k*n+n/2]);
+            output[pol*orders+j] = (2*ray[0])*v - (i == n/2 ? cmp1 : cmp0);
+        }
+        barrier(MG_FENCE);
+    }
+}
