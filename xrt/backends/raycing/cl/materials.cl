@@ -660,7 +660,8 @@ float4 get_amplitude_graded_multilayer_internal_tran(
     tj_s = tsv_si;
     tj_p = tsv_pi;
 
-    for (i=2*npairs;i>0;i--)
+    // Include the vacuum-to-top interface (i == 0) in the transmission.
+    for (i=2*npairs;i>=0;i--)
     {
         if (i%2 == 0) {
             if (i == 0) {  // topmost layer
