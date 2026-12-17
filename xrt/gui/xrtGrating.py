@@ -5,11 +5,26 @@ xrtGrating -- a GUI for grating efficiency calculations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Run ``python xrtGrating.py`` from the checkout or open this file directly
-to compare laminar, multilayer and blazed gratings. Choose photon energy
-or incident grazing angle as the common horizontal axis. Each configuration
-can hold the other variable fixed or follow a fixed cff. In fixed cff mode,
+to compare laminar, multilayer and blazed gratings and zone plates in
+reflection or transmission. Choose photon energy or incident grazing angle
+as the common horizontal axis. Hold the other variable fixed or, for
+gratings, follow a fixed cff. In fixed cff mode,
 switching axes converts the scan endpoints and resamples the chosen axis
 uniformly. One reference order sets the incidence for all plotted orders.
+
+For zone plates, Local uses one period (a material zone and a gap).
+Whole plate averages diffracted power over a uniformly illuminated
+annulus at normal incidence. The central stop is excluded from the area.
+The paraxial model uses twice the outer zone width as the rim period
+and scales line density with r/R. Scan normalized radius at fixed energy
+to see local s and p or the mean of each ring. Angle scans are local.
+At normal incidence s is along the zone and p across it.
+
+For gratings, the base is the substrate below the
+groove bottoms. Auto means a semi-infinite base in reflection and no
+base in transmission. Enter a finite thickness to compare both beams
+of the same structure.
+
 Double-click values in the tree to edit them, or a configuration title to
 rename it. Each configuration has its own range, materials, diffraction
 orders, solver and backend. The plot fills in as the calculation proceeds.
@@ -28,6 +43,7 @@ from threading import Event
 from time import perf_counter
 
 import numpy as np
+from scipy.special import roots_legendre
 
 if __name__ == '__main__' and not globals().get('__package__'):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -42,10 +58,14 @@ from xrt.gui.commons.curveplot import CurvePlotWidget
 
 ENERGY = 'Photon energy (eV)'
 ANGLE = 'Grazing angle (°)'
-FIXED = {ENERGY: 'Fixed angle', ANGLE: 'Fixed energy'}
+RADIUS = 'Normalized radius (r/R)'
+FIXED = {ENERGY: 'Fixed angle', ANGLE: 'Fixed energy', RADIUS: 'Fixed energy'}
+RANGES = {ENERGY: 'Energy range (eV)', ANGLE: 'Grazing range (°)',
+          RADIUS: 'Radius range (r/R)'}
 FIXED_CFF = 'Fixed cff'
+WHOLE = 'Whole plate'
 BACKENDS = {'NumPy': None, 'OpenCL FP32': 'float32', 'OpenCL FP64': 'float64'}
-CURVES = {'s': '-', 'p': '--', 'Δφ': ':'}
+CURVES = {'s': '-', 'p': '--', 'Δφ': ':', 'η': '-'}
 
 # Match https://github.com/yxrmz/peg/tree/master/materialDatabase while
 # keeping xrt's optical tables. Construct only the selected materials.
@@ -147,8 +167,9 @@ class Scan:
         self.axis = axis
         self.cancelled = Event()
         self.elapsed = None
+        self.whole = values.get('Calculation mode') == WHOLE
         self.polarization = tuple(
-            pol for pol in ('s', 'p') if pol in curves or 'Δφ' in curves)
+            pol for pol in ('s', 'p') if self.whole or pol in curves or 'Δφ' in curves)
         try:
             self.orders = tuple(map(int, re.split(r'[,\s]+', values['Orders'])))
         except ValueError:
@@ -159,10 +180,21 @@ class Scan:
         if n < 2:
             raise ValueError('Use at least two scan points.')
         start, stop = scan_limits(values['Scan range'])
-        self.rho = float(values['Lines/mm'])
-        if not 0 < self.rho < np.inf:
-            raise ValueError('Line density must be positive and finite.')
         self.x = np.linspace(start, stop, n)
+        self.weights = None
+        if self.whole or axis == RADIUS:
+            if values['Geometry'] != 'Zone plate' or axis == ANGLE:
+                raise ValueError('Use a zone plate at normal incidence for radial calculations.')
+            self.set_radii(values)
+        elif values['Geometry'] == 'Zone plate':
+            period = float(values['Local period (nm)'])
+            if not 0 < period < np.inf:
+                raise ValueError('Local period must be positive and finite.')
+            self.rho = 1e6 / period  # complete zone pairs per mm
+        else:
+            self.rho = float(values['Lines/mm'])
+            if not 0 < self.rho < np.inf:
+                raise ValueError('Line density must be positive and finite.')
         self.other_axis = ANGLE if axis == ENERGY else ENERGY
         self.fixed_cff = values.get('Scan mode') == FIXED_CFF
         if self.fixed_cff:
@@ -171,10 +203,14 @@ class Scan:
             except ValueError:
                 raise ValueError('Enter a numeric cff and an integer cff order.') from None
             self.other = fixed_cff(axis, self.x, self.rho, cff, order)
+        elif self.whole and axis == ENERGY:
+            self.other = np.full_like(self.x, 90.)
         else:
             self.other = np.full_like(self.x, float(values[self.other_axis]))
         self.energy, angle = ((self.x, self.other) if axis == ENERGY else
                               (self.other, self.x))
+        if axis == RADIUS:
+            angle = np.full_like(self.x, 90.)
         if not np.all((self.energy > 0) & np.isfinite(self.energy)):
             raise ValueError('Photon energy must be positive and finite.')
         if not np.all((angle >= 0) & (angle <= 90)):
@@ -183,13 +219,44 @@ class Scan:
         if values['Geometry'] in ('Laminar', 'Multilayer'):
             self.geometry = dict(depth=float(values.get('Depth (nm)', 0))*1e-6,
                                  aspect=float(values['Land / period']))
-        else:
+        elif values['Geometry'] == 'Blazed':
             self.geometry = dict(
                 blaze=np.deg2rad(float(values['Blaze (°)'])),
                 antiblaze=np.deg2rad(float(values['Antiblaze (°)'])))
+        else:
+            self.geometry = {}  # ZonePlate stores the height and fill fraction.
         self.done = np.zeros(n, dtype=bool)
-        self.data = {pol: np.empty((len(self.orders), n), complex)
-                     for pol in self.polarization}
+        shape = len(self.orders), n
+        if self.whole:
+            self.data = {'η': np.empty(shape)}
+        else:
+            self.data = {pol: np.empty(shape, complex) for pol in self.polarization}
+
+    def set_radii(self, values):
+        """Map normalized radius to zone pairs/mm in the paraxial limit."""
+        width = float(values['Outer zone width (nm)'])
+        if not 0 < width < np.inf:
+            raise ValueError('Outer zone width must be positive and finite.')
+        rim = 1e6 / (2*width)
+        if self.whole:
+            self.stop = float(values['Central stop / diameter'])
+            if not 0 <= self.stop < 1:
+                raise ValueError('Central stop / diameter must be at least 0 and below 1.')
+        if self.axis == RADIUS:
+            if self.x[0] < 0 or self.x[-1] > 1:
+                raise ValueError('Normalized radius must be between 0 and 1.')
+            self.rho = rim*self.x
+            return
+
+        count = int(values['Radial points'])
+        if count < 1:
+            raise ValueError('Use at least one radial integration point.')
+        # Area is uniform in u = (r/R)^2. Map [-1, 1] to [stop^2, 1]
+        # and normalize by the illuminated area, so the weights sum to one.
+        nodes, weights = roots_legendre(count)
+        u = self.stop**2 + (1-self.stop**2)*(nodes+1)/2
+        self.rho = rim*np.sqrt(u)
+        self.weights = weights/2
 
     def converted_range(self, previous):
         """Keep the original limits on a round trip through the other axis."""
@@ -205,37 +272,79 @@ class Scan:
         v = self.values
         truncation = v['Fourier truncation']
         truncation = None if truncation == 'auto' else int(truncation)
+        geom = v['Output beam'].lower()
+        if v['Geometry'] == 'Zone plate':
+            support = v['Support']
+            thickness = None
+            if support != 'None':
+                thickness = 10*float(v['Support (nm)'])
+                if not thickness > 0 or (geom == 'transmitted' and np.isinf(thickness)):
+                    raise ValueError('Use a positive support thickness, finite for transmission.')
+            height = float(v['Zone height (nm)'])
+            fraction = float(v['Zone / period'])
+            if not 0 <= height < np.inf:
+                raise ValueError('Zone height must be nonnegative and finite.')
+            if not 0 < fraction < 1:
+                raise ValueError('Zone / period must be between 0 and 1, exclusive.')
+            return rm.ZonePlate(
+                coating=MATERIALS[v['Zone material']](), cThickness=10*height,
+                substrate=MATERIALS[support]() if support != 'None' else None,
+                substThickness=thickness, aspect=fraction, geom=geom,
+                truncation=7 if truncation is None else truncation)
+
+        base = float(v['Base (nm)'])
+        if not base >= 0 or (geom == 'transmitted' and np.isinf(base)):
+            raise ValueError('Use a nonnegative base thickness, finite for transmission.')
+        common = dict(substrate=MATERIALS[v['Substrate']](), geom=geom,
+                      substThickness=10*base, truncation=truncation)
         if v['Geometry'] == 'Multilayer':
             preset = v['Stack preset'].lower()
             counts = tuple(map(int, re.split(r'[,\s]+', v['Repeats'])))
             if len(counts) != 1 and not (preset == 'custom' and len(counts) == 2):
                 raise ValueError('Use one repeat count, or two for custom stacks.')
             return rm.MultilayerGrating(
-                substrate=MATERIALS[v['Substrate']](), preset=preset,
+                preset=preset,
                 ridge=parse_stack(v['Ridge stack (nm)']),
                 groove=parse_stack(v['Groove stack (nm)']) if preset == 'custom' else None,
-                repeats=counts[0] if len(counts) == 1 else counts,
-                truncation=truncation)
+                repeats=counts[0] if len(counts) == 1 else counts, **common)
         coating = v['Coating']
-        roughness = float(v['RMS roughness (nm)'])
+        roughness = float(v.get('RMS roughness (nm)', 0))
         if not 0 <= roughness < np.inf:
             raise ValueError('RMS roughness must be nonnegative and finite.')
         return rm.Grating(
-            substrate=MATERIALS[v['Substrate']](),
             coating=MATERIALS[coating]() if coating != 'None' else None,
             cThickness=10*float(v.get('Coating (nm)', 0)),
             surfaceRoughness=10*roughness,
-            truncation=truncation,
             reducedSolver=v.get('Basis'),
-            integrationTolerance=float(v.get('RK45 tolerance', 1e-5)))
+            integrationTolerance=float(v.get('RK45 tolerance', 1e-5)), **common)
 
-    def amplitudes(self, material, ucl, indices):
-        return material.get_amplitude(
-            self.energy[indices], self.normal[indices], rho=self.rho,
-            order=self.orders, ucl=ucl,
-            polarization=self.polarization, **self.geometry)
+    def evaluate(self, material, ucl, indices):
+        energy, normal, rho = self.energy[indices], self.normal[indices], self.rho
+        if self.weights is not None:
+            # Broadcast the energy batch against every quadrature radius.
+            energy, normal = energy[:, None], normal[:, None]
+        elif self.axis == RADIUS:
+            rho = rho[indices]
+        s, p = material.get_amplitude(
+            energy, normal, rho=rho, order=self.orders, ucl=ucl,
+            polarization=self.polarization, calculator=self.axis == RADIUS,
+            **self.geometry)
+        if not self.whole:
+            return {pol: field for pol, field in (('s', s), ('p', p))
+                    if pol in self.polarization}
+
+        # The local polarization axes rotate around a ring. Integrate power
+        # after averaging the two projections over azimuth.
+        power = (np.abs(s)**2 + np.abs(p)**2)/2
+        if self.weights is not None:
+            power = power @ self.weights
+        else:
+            power[:, self.x[indices] < self.stop] = 0.
+        return {'η': power}
 
     def curve(self, i, name):
+        if name == 'η':
+            return self.data[name][i, self.done]
         if name == 'Δφ':
             s, p = (self.data[pol][i, self.done] for pol in ('s', 'p'))
             return np.angle(s * p.conj())
@@ -289,20 +398,20 @@ class ScanWorker(qt.QObject):
 
             # Aim for updates every 0.2 s. run_parallel handles device
             # allocation and work-group sizing within each update.
-            size = 1 if scan.values.get('Solver') == 'RK45' else 16
+            size = 1 if 'RK45 tolerance' in scan.values else 16
             offset = 0
             seconds_per_point = 0.
             while offset < n and not scan.cancelled.is_set():
                 part = indices[offset:offset+size]
                 start = perf_counter()
-                amplitudes = scan.amplitudes(material, ucl, part)
+                results = scan.evaluate(material, ucl, part)
                 elapsed = perf_counter() - start
-                if not np.all(np.isfinite(amplitudes)):
-                    raise ValueError('The solver returned nonfinite amplitudes.')
+                if not all(np.all(np.isfinite(v)) for v in results.values()):
+                    raise ValueError('The solver returned nonfinite values.')
                 offset += part.size
                 if offset == n:
                     scan.elapsed = perf_counter() - scan_start
-                self.progress.emit(scan, part, amplitudes)
+                self.progress.emit(scan, part, results)
                 seconds_per_point = max(elapsed/part.size, seconds_per_point/2, 1e-6)
                 size = max(1, min(size * 4, round(0.2/seconds_per_point)))
         except Exception as error:
@@ -313,9 +422,20 @@ class PlotWidget(CurvePlotWidget):
     request = qt.Signal(object)
     legend_options = dict(fontsize='small', ncol=2)
     fields = [
-        ('Grating',),
-        ('Geometry', 'Laminar', ['Laminar', 'Blazed', 'Multilayer']),
+        ('Optic',),
+        ('Geometry', 'Laminar', ['Laminar', 'Blazed', 'Multilayer', 'Zone plate']),
+        ('Output beam', 'Reflected', ['Reflected', 'Transmitted']),
+        ('Calculation mode', 'Local', ['Local', WHOLE]),
+        ('Zone material', 'Au', list(MATERIALS)),
+        ('Zone height (nm)', '100'),
+        ('Local period (nm)', '60'),
+        ('Outer zone width (nm)', '30'),
+        ('Zone / period', '0.5'),
+        ('Central stop / diameter', '0'),
+        ('Support', 'None', ['None', *MATERIALS]),
+        ('Support (nm)', '100'),
         ('Substrate', 'Au', list(MATERIALS)),
+        ('Base (nm)', 'auto'),
         ('Stack preset', 'Coated', ['Coated', 'Etched', 'Checkerboard', 'Custom']),
         ('Ridge stack (nm)', 'Cr 5.25, C 5.25'),
         ('Groove stack (nm)', 'C 5.25, Cr 5.25'),
@@ -342,18 +462,19 @@ class PlotWidget(CurvePlotWidget):
         ('Basis', 'auto', list(REDUCED_SOLVERS)),
         ('RK45 tolerance', '1e-5'),
         ('Fourier truncation', 'auto'),
+        ('Radial points', '32'),
         ('Backend', 'NumPy', list(BACKENDS)),
         ('OpenCL target', 'auto', ['auto'] + [
             name for name in mcl.ALL_CL_DEVICES if name not in ('None', 'auto')]),
         ('Plot',),
         ('Curve Color', 'blue', CurvePlotWidget.allColors),
-        ('Curves', ['s', 'p'], CURVES),
+        ('Curves', ['s', 'p', 'η'], CURVES),
     ]
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('xrt Grating efficiency calculator')
-        self.axes.set_ylabel('Diffraction efficiency')
+        self.setWindowTitle('xrt Grating and zone plate efficiency calculator')
+        self.amplitude_label = self.axes.get_ylabel()
         self.axes.set_xlabel(ENERGY)
         self.axes.grid(alpha=0.25)
         self.ax2.set_ylabel('Δφ (rad)', color='b')
@@ -368,10 +489,12 @@ class PlotWidget(CurvePlotWidget):
         axis_layout = qt.QHBoxLayout()
         axis_layout.addWidget(qt.QLabel('Scan axis'))
         self.axis = qt.QComboBox()
-        self.axis.addItems([ENERGY, ANGLE])
+        self.axis.addItems([ENERGY, ANGLE, RADIUS])
+        self.axis.model().item(2).setEnabled(False)
         self.axis.setToolTip(
             'Shared horizontal axis. Fixed cff converts the limits when switching axes. '
-            'Other scans remember separate energy and angle ranges.')
+            'Normalized radius is available for zone plates at fixed energy and '
+            'normal incidence. Gratings are hidden on this axis.')
         self.axis.currentTextChanged.connect(self.set_axis)
         axis_layout.addWidget(self.axis, 1)
         self.tree_layout.insertLayout(1, axis_layout)
@@ -396,14 +519,14 @@ class PlotWidget(CurvePlotWidget):
         self.worker_thread.start()
         self.resize(1150, 720)
         self.mainSplitter.setSizes([730, 420])
-        self.tree_view.resizeColumnToContents(0)
 
     def about(self):
         qt.QMessageBox.about(self, 'xrtGrating', __doc__.split('\n\n', 1)[1] +
             '\nEnter orders separated by commas. Use inf for a semi-infinite '
             'laminar grating with a reduced solver. The automatic Fourier '
-            'truncation is 25 for reduced solvers, 15 for RK45 and 7 for '
-            'multilayers. For multilayers enter one repeat from the '
+            'truncation is 25 for reduced solvers, 15 for RK45 and finite-base '
+            'laminar gratings, and 7 for multilayers and zone plates. '
+            'For multilayers enter one repeat from the '
             'substrate to vacuum, e.g. Cr 5, C 5 in nm. '
             'Δφ is the phase of s relative to p, in radians.')
 
@@ -419,9 +542,13 @@ class PlotWidget(CurvePlotWidget):
             root.scan = source.scan
             root.status.setText('Ready')
         root.error = ''
-        root.ranges = {ENERGY: '100, 1000', ANGLE: '0.1, 5'}
+        root.ranges = {ENERGY: '100, 1000', ANGLE: '0.1, 5', RADIUS: '0, 1'}
+        # Remember incidence, order and output separately for plates and gratings.
+        root.alternate = {ANGLE: '90', 'Angle range': '85, 90',
+                          'Orders': '1', 'Output beam': 'Transmitted'}
         if source is not None:
             root.ranges.update(source.ranges)
+            root.alternate = source.alternate.copy()
         color = next((c for c in self.allColors if c not in used),
                      self.allColors[root.row() % len(self.allColors)])
         axis = self.axis.currentText()
@@ -429,17 +556,24 @@ class PlotWidget(CurvePlotWidget):
         for name, *params in self.fields:
             if not params:
                 self.add_parameter(root, 'Separator', name, '#dddddd')
+                cell = root.child(root.rowCount()-1, 1)
+                summary = self.tree_view.indexWidget(cell.index())
                 if name == 'Scan':
-                    cell = root.child(root.rowCount()-1, 1)
-                    root.scan_summary = self.tree_view.indexWidget(cell.index())
+                    root.scan_summary = summary
+                elif name == 'Calculation':
+                    root.calculation_summary = summary
+                elif name == 'Optic':
+                    root.optic_summary = summary
                 continue
             value, *choices = params
             if name == 'Scan mode':
                 value = FIXED[axis]
                 choices = [[value, FIXED_CFF]]
             if source is not None:
-                value = (self.active(source) if name == 'Curves' else
-                         source.values[name].text())
+                if name == 'Curves':
+                    value = self.tree_view.indexWidget(source.values[name].index()).getActive()
+                else:
+                    value = source.values[name].text()
             elif name == 'Scan range':
                 value = root.ranges[axis]
             if name == 'Curve Color':
@@ -448,6 +582,33 @@ class PlotWidget(CurvePlotWidget):
                 root, name, value, *choices, editable=name == 'OpenCL target')
         target = self.tree_view.indexWidget(values['OpenCL target'].index())
         target.setToolTip('Select a local device or enter a ZMQ host:port.')
+        self.tree_view.indexWidget(values['Output beam'].index()).setToolTip(
+            'Select reflected or transmitted diffraction orders in vacuum.')
+        self.tree_view.indexWidget(values['Calculation mode'].index()).setToolTip(
+            'Local shows the two polarizations. Whole plate averages power over '
+            'the illuminated annulus at normal incidence. On the radius axis '
+            'it shows the azimuthal mean of each ring.')
+        values['Base (nm)'].setToolTip(
+            'Substrate thickness below the grooves, excluding the relief and layers. '
+            'Auto uses inf for reflection and 0 for transmission. Enter the same '
+            'finite value for both beams to compare them on one optic.')
+        values['Local period (nm)'].setToolTip(
+            'Width of one material zone plus one gap at the radius of interest. '
+            'For equal 30 nm zones and gaps, enter 60. Efficiency is local.')
+        values['Outer zone width (nm)'].setToolTip(
+            'Half the outermost period. A width of 30 nm gives a 60 nm rim '
+            'period. Line density increases linearly with normalized radius.')
+        values['Central stop / diameter'].setToolTip(
+            'Stop diameter divided by plate diameter, from 0 to less than 1. '
+            'Whole-plate efficiency is relative to power incident outside the stop.')
+        values['Radial points'].setToolTip(
+            'Number of Gauss–Legendre points in squared radius for each energy.')
+        values['Zone / period'].setToolTip(
+            'Fraction of the local period occupied by the zone material.')
+        values['Support (nm)'].setToolTip(
+            'Uniform membrane thickness under the zones. For reflection, '
+            'enter inf for a semi-infinite support.')
+        values[ANGLE].setToolTip('Measured from the surface. Use 90° for normal incidence.')
         self.tree_view.indexWidget(values['Scan mode'].index()).setToolTip(
             'Fixed cff varies energy and incidence together according to the '
             'grating equation. The Scan header shows the other variable’s range.')
@@ -460,7 +621,8 @@ class PlotWidget(CurvePlotWidget):
         values['Orders'].setToolTip('Comma-separated integers, e.g. 0, -1, -2, -3')
         values['Depth (nm)'].setToolTip('Enter inf for a semi-infinite grating.')
         values['Fourier truncation'].setToolTip(
-            'auto uses 25 for Reduced, 15 for RK45 and ±7 for Multilayer.')
+            'Auto uses 25 for Reduced, 15 for RK45 and finite-base laminar '
+            'gratings, and 7 for multilayers and zone plates.')
         for side in ('Ridge', 'Groove'):
             values[side+' stack (nm)'].setToolTip(
                 'Bottom to top, e.g. Cr 5, C 5. Use None for an empty stack. '
@@ -472,26 +634,39 @@ class PlotWidget(CurvePlotWidget):
             'Custom uses independent stacks on the ridge and groove.')
         buttons = self.tree_view.indexWidget(values['Curves'].index())
         buttons.layout().setContentsMargins(0, 3, 0, 3)
+        buttons.buttons[-1].setToolTip('Azimuthally averaged diffraction efficiency')
+        buttons.buttons[-1].hide()
         for button in buttons.buttons:
             button.setFixedWidth(max(36, button.width()))
         values['Curves'].setSizeHint(buttons.sizeHint())
         root.number = self.number
+        root.zone_plate = values['Geometry'].text() == 'Zone plate'
         root.auto_name = self.default_name(root, values)
         root.setText(source.text() + ' copy' if source is not None and
                      source.text() != source.auto_name else root.auto_name)
         root.values = values
         self.plot_lines[root.number] = []
         self.tree_view.expand(root.index())
+        if self.number == 1:
+            # Include labels that the initial laminar configuration hides.
+            self.tree_view.resizeColumnToContents(0)
         self.tree_view.setCurrentIndex(root.index())
         self.tree_view.scrollTo(root.index(), qt.QAbstractItemView.PositionAtTop)
-        self.recalculate(root)
+        if source is None and axis == RADIUS:
+            self.tree_view.indexWidget(values['Geometry'].index()).setCurrentText('Zone plate')
+        else:
+            self.recalculate(root)
 
     def default_name(self, root, values):
-        return '{} · {} {}'.format(root.number, values['Substrate'].text(),
-                                   values['Geometry'].text().lower())
+        medium = 'Zone material' if root.zone_plate else 'Substrate'
+        return '{} · {} · {} {}'.format(
+            root.number, values['Output beam'].text()[0], values[medium].text(),
+            values['Geometry'].text().lower())
 
     def active(self, root):
-        return self.tree_view.indexWidget(root.values['Curves'].index()).getActive()
+        buttons = self.tree_view.indexWidget(root.values['Curves'].index())
+        return [name for name, button in zip(buttons.names, buttons.buttons)
+                if button.isChecked() and not button.isHidden()]
 
     def clone_plot(self):
         source = self.selected_plot()
@@ -506,8 +681,9 @@ class PlotWidget(CurvePlotWidget):
         for line in self.plot_lines.pop(root.number):
             line.remove()
         self.model.removeRow(root.row())
+        self.update_radius_axis()
         self.update_status()
-        self.add_legend()
+        self.update_plot_labels()
         self.rescale_axes()
         self.canvas.draw_idle()
 
@@ -527,19 +703,46 @@ class PlotWidget(CurvePlotWidget):
         for row in range(self.model.rowCount()):
             yield self.model.item(row)
 
+    def update_radius_axis(self):
+        available = any(root.zone_plate for root in self.roots())
+        if not available and self.axis.currentText() == RADIUS:
+            self.axis.setCurrentText(ENERGY)
+        self.axis.model().item(2).setEnabled(available)
+
     def set_axis(self, axis):
         self.axes.set_xlabel(axis)
         for root in self.roots():
             # Change the mode label and limits together before recalculating.
             mode = self.tree_view.indexWidget(root.values['Scan mode'].index())
-            limits = root.ranges[axis]
             if root.scan and root.scan.fixed_cff:
-                limits = root.scan.converted_range(limits)
+                other = root.scan.other_axis
+                root.ranges[other] = root.scan.converted_range(root.ranges[other])
             with qt.QSignalBlocker(self.model):
                 mode.setItemText(0, FIXED[axis])
-                root.values['Scan range'].setText(limits)
+                root.values['Scan range'].setText(root.ranges[axis])
             self.recalculate(root)
         self.canvas.draw_idle()
+
+    def switch_profile(self, root):
+        fields = root.values
+        plate = fields['Geometry'].text() == 'Zone plate'
+        if plate == root.zone_plate:
+            return
+        root.zone_plate = plate
+        # Swap the profile-specific defaults in one edit, without starting
+        # intermediate calculations. Energy and its scan range stay shared.
+        saved = root.alternate
+        root.alternate = {key: fields[key].text() for key in
+                          (ANGLE, 'Orders', 'Output beam')}
+        root.alternate['Angle range'] = root.ranges[ANGLE]
+        root.ranges[ANGLE] = saved['Angle range']
+        with qt.QSignalBlocker(self.model):
+            for key in (ANGLE, 'Orders'):
+                fields[key].setText(saved[key])
+            beam = self.tree_view.indexWidget(fields['Output beam'].index())
+            beam.setCurrentText(saved['Output beam'])
+            if self.axis.currentText() == ANGLE:
+                fields['Scan range'].setText(root.ranges[ANGLE])
 
     def on_tree_item_changed(self, item):
         root = item.parent()
@@ -555,7 +758,11 @@ class PlotWidget(CurvePlotWidget):
         if name == 'Curve Color':
             root.setIcon(self.allIcons[item.text()])
             return
-        if name in ('Geometry', 'Substrate') and root.text() == root.auto_name:
+        if name == 'Geometry':
+            self.switch_profile(root)
+            self.update_radius_axis()
+        if name in ('Geometry', 'Substrate', 'Zone material', 'Output beam') and \
+                root.text() == root.auto_name:
             root.auto_name = self.default_name(root, root.values)
             root.setText(root.auto_name)
         self.recalculate(root)
@@ -563,44 +770,85 @@ class PlotWidget(CurvePlotWidget):
     def settings(self, root):
         """Use the same active fields for calculation and export."""
         fields = root.values
-        multilayer = fields['Geometry'].text() == 'Multilayer'
-        preset = fields['Stack preset'].text()
-        laminar = fields['Geometry'].text() == 'Laminar'
-        reduced = not multilayer and fields['Solver'].text() == 'Reduced'
+        values = {name: item.text().strip() for name, item in fields.items()}
+        axis = self.axis.currentText()
+        radial = axis == RADIUS
+        plate = root.zone_plate
+        whole = plate and axis != ANGLE and values['Calculation mode'] == WHOLE
+        multilayer = values['Geometry'] == 'Multilayer'
+        preset = values['Stack preset']
+        laminar = values['Geometry'] == 'Laminar'
+        blazed = values['Geometry'] == 'Blazed'
+        reflected = values['Output beam'] == 'Reflected'
+        auto_base = values['Base (nm)'].lower() == 'auto'
+        if auto_base:
+            values['Base (nm)'] = 'inf' if reflected else '0'
+        try:
+            finite = np.isfinite(float(values['Base (nm)']))
+        except ValueError:
+            finite = False  # Scan.material will report the invalid input.
+        if plate:
+            if whole:
+                root.optic_summary.setText('Ring mean' if radial else 'Area mean')
+            else:
+                root.optic_summary.setText('Local efficiency')
+        elif auto_base:
+            root.optic_summary.setText('Semi-infinite base' if reflected else 'No base')
+        else:
+            root.optic_summary.clear()
+
+        # A finite base needs both faces of the slab. The reduced reflection
+        # solver applies only to a semi-infinite substrate.
+        selectable = (laminar or blazed) and reflected and not finite
+        reduced = selectable and values['Solver'] == 'Reduced'
+        rk45 = (blazed or selectable) and not reduced
+        root.calculation_summary.setText(
+            '' if selectable else 'RK45' if rk45 else 'Fourier slab')
         buttons = self.tree_view.indexWidget(fields['Curves'].index())
-        s_only = reduced and fields['Basis'].text() == '4+4'
+        s_only = reduced and values['Basis'] == '4+4'
         if s_only and buttons.buttons[1].isEnabled():
             root.previous_curves = buttons.getActive()
-            buttons.setActive(['s'])
+            buttons.setActive(['s', 'η'])
         elif not s_only and not buttons.buttons[1].isEnabled():
             buttons.setActive(root.previous_curves)
-        for button in buttons.buttons[1:]:
+        for button in buttons.buttons[1:3]:
             button.setEnabled(not s_only)
             button.setToolTip('4+4 supports s only' if s_only else '')
-        axis = self.axis.currentText()
-        fixed_cff = fields['Scan mode'].text() == FIXED_CFF
+        for name, button in zip(buttons.names, buttons.buttons):
+            button.setVisible((name == 'η') == whole)
+        fixed_cff = not plate and not radial and values['Scan mode'] == FIXED_CFF
         label = root.child(fields['Scan range'].row(), 0)
-        label.setText('Energy range (eV)' if axis == ENERGY else 'Grazing range (°)')
+        label.setText(RANGES[axis])
         root.ranges[axis] = fields['Scan range'].text()
         visible = {
+            'Calculation mode': plate and axis != ANGLE,
+            'Zone material': plate, 'Zone height (nm)': plate,
+            'Local period (nm)': plate and not (whole or radial),
+            'Outer zone width (nm)': plate and (whole or radial),
+            'Zone / period': plate, 'Central stop / diameter': whole,
+            'Radial points': whole and axis == ENERGY,
+            'Support': plate, 'Support (nm)': plate and values['Support'] != 'None',
+            'Substrate': not plate, 'Base (nm)': not plate, 'Lines/mm': not plate,
             'Depth (nm)': laminar or (multilayer and preset in ('Coated', 'Custom')),
             'Land / period': laminar or multilayer,
-            'Blaze (°)': not (laminar or multilayer),
-            'Antiblaze (°)': not (laminar or multilayer),
+            'Blaze (°)': blazed, 'Antiblaze (°)': blazed,
             'Stack preset': multilayer, 'Ridge stack (nm)': multilayer,
             'Groove stack (nm)': multilayer and preset == 'Custom',
-            'Repeats': multilayer, 'Solver': not multilayer,
-            'Coating': not multilayer, 'RMS roughness (nm)': not multilayer,
-            'Coating (nm)': not multilayer and fields['Coating'].text() != 'None',
-            ANGLE: axis == ENERGY and not fixed_cff,
-            ENERGY: axis == ANGLE and not fixed_cff,
+            'Repeats': multilayer, 'Solver': selectable,
+            'Coating': laminar or blazed,
+            'RMS roughness (nm)': reflected and (selectable or blazed),
+            'Coating (nm)': (laminar or blazed) and values['Coating'] != 'None',
+            'Scan mode': not plate and not radial,
+            'Scan range': not radial or plate,
+            ANGLE: axis == ENERGY and not (fixed_cff or whole),
+            ENERGY: (axis == ANGLE and not fixed_cff) or (radial and plate),
             'Cff': fixed_cff, 'Cff order': fixed_cff,
-            'Basis': reduced, 'RK45 tolerance': not (reduced or multilayer),
-            'OpenCL target': fields['Backend'].text() != 'NumPy',
+            'Basis': reduced, 'RK45 tolerance': rk45,
+            'OpenCL target': values['Backend'] != 'NumPy',
         }
         for name, show in visible.items():
             self.tree_view.setRowHidden(fields[name].row(), root.index(), not show)
-        return {name: item.text().strip() for name, item in fields.items()
+        return {name: value for name, value in values.items()
                 if visible.get(name, True) and name not in ('Curves', 'Curve Color')}
 
     def cancel(self, root):
@@ -612,7 +860,7 @@ class PlotWidget(CurvePlotWidget):
         values = self.settings(root)
         axis = self.axis.currentText()
         curves = self.active(root)
-        needed = ('s', 'p') if 'Δφ' in curves else tuple(curves)
+        needed = ('s', 'p') if 'Δφ' in curves or 'η' in curves else tuple(curves)
         if (root.scan and values == root.scan.values and axis == root.scan.axis
                 and (needed == root.scan.polarization or
                      (root.scan.done.all() and set(needed) <= root.scan.data.keys()))):
@@ -621,7 +869,9 @@ class PlotWidget(CurvePlotWidget):
 
         self.cancel(root)
         root.error = ''
-        if not curves:
+        if axis == RADIUS and not root.zone_plate:
+            root.status.setText('Energy / angle only')
+        elif not curves:
             root.status.setText('Hidden')
         else:
             try:
@@ -636,13 +886,12 @@ class PlotWidget(CurvePlotWidget):
         self.rebuild_lines(root)
 
     @qt.Slot(object, object, object)
-    def receive(self, scan, indices, amplitudes):
+    def receive(self, scan, indices, results):
         root = self.running.get(scan)
         if root is None:  # The scan was replaced or its configuration deleted.
             return
-        for pol, values in zip(('s', 'p'), amplitudes):
-            if pol in scan.data:
-                scan.data[pol][:, indices] = values
+        for name, values in results.items():
+            scan.data[name][:, indices] = values
         scan.done[indices] = True
         count = np.count_nonzero(scan.done)
         if count == scan.x.size:
@@ -691,6 +940,8 @@ class PlotWidget(CurvePlotWidget):
             low, high = scan.other[-1], scan.other[0]
             name, unit = ('Grazing', '°') if scan.other_axis == ANGLE else ('Energy', ' eV')
             root.scan_summary.setText(f'{name} {low:.5g} – {high:.5g}{unit}')
+        elif root.scan and (root.scan.whole or root.scan.axis == RADIUS):
+            root.scan_summary.setText('Normal incidence')
         lines = self.plot_lines[root.number]
         for line in lines:
             line.remove()
@@ -705,10 +956,18 @@ class PlotWidget(CurvePlotWidget):
                         [], [], color=color, linestyle=CURVES[name],
                         marker=markers[i % len(markers)], markersize=4,
                         markevery=max(1, root.scan.x.size // 18),
-                        label=f'{root.text()}  m={order}  {name}')
+                        label=f'{root.text()}  m={order}  {self.curve_label(root.scan, name)}')
                     lines.append(line)
-        self.add_legend()
+        self.update_plot_labels()
         self.update_data(root)
+
+    def update_plot_labels(self):
+        # Plate and ring means average power. There is no single amplitude
+        # for them, even when plotted alongside local s and p curves.
+        averaged = any(root.scan and root.scan.whole and self.plot_lines[root.number]
+                       for root in self.roots())
+        self.axes.set_ylabel('Diffraction efficiency' if averaged else self.amplitude_label)
+        self.add_legend()
 
     def update_data(self, root):
         scan = root.scan
@@ -722,6 +981,12 @@ class PlotWidget(CurvePlotWidget):
         self.canvas.draw_idle()
         self.update_status()
 
+    @staticmethod
+    def curve_label(scan, name):
+        if name == 'η':
+            return 'Ring mean' if scan.axis == RADIUS else 'Plate mean'
+        return name
+
     def export_curve(self):
         root = self.selected_plot()
         if root is None or root.scan is None or not root.scan.done.all():
@@ -729,13 +994,18 @@ class PlotWidget(CurvePlotWidget):
         scan = root.scan
         header = [f'xrtGrating  {root.text()}']
         header.extend(f'{key} = {value}' for key, value in scan.values.items())
+        if scan.whole or scan.axis == RADIUS:
+            header.append('Normal incidence, paraxial zones, outer width = half the rim period')
+        if scan.whole:
+            header.append('Azimuthal mean of s and p efficiencies' if scan.axis == RADIUS
+                          else 'Mean efficiency over the illuminated annulus')
         labels, columns = [scan.axis], [scan.x]
         if scan.fixed_cff:
             labels.append(scan.other_axis)
             columns.append(scan.other)
         for i, order in enumerate(scan.orders):
             for name in self.active(root):
-                label = 'Δφ (rad)' if name == 'Δφ' else name
+                label = 'Δφ (rad)' if name == 'Δφ' else self.curve_label(scan, name)
                 labels.append(f'{label} m={order}')
                 columns.append(scan.curve(i, name))
         header.append('\t'.join(labels))

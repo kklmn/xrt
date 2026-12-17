@@ -97,13 +97,21 @@ static void MG(join)(int n, MG_MEM const reduced_complex *a,
 
 static void MG(load)(int n, MG_MEM reduced_complex *y, MG_MEM const reduced_complex *a,
                      MG_MEM const reduced_complex *b, MG_MEM const reduced_complex *c,
-                     MG_MEM reduced_complex *work)
+                     MG_MEM reduced_complex *work, MG_MEM reduced_complex *through)
 {
     int nn = n*n;
     MG_MEM reduced_complex *u = work, *v = u+nn, *w = v+nn;
     MG(product)(n, y, c, u, 0, 0, 1);
     MG(invert)(n, u, work+4*nn);
     MG(product)(n, b, u, v, 0, 0, 0);
+    // Store transmission transposed. v is already the transpose of the
+    // downward propagator, including the interfacial multiple reflections.
+    if (through) {
+        MG(product)(n, v, through, w, 0, 0, 0);
+        for (int p = get_local_id(0); p < nn; p += get_local_size(0))
+            through[p] = w[p];
+        barrier(MG_FENCE);
+    }
     MG(product)(n, v, y, w, 0, 0, 0);
     MG(product)(n, w, b, v, 0, 1, 0);
     for (int p = get_local_id(0); p < nn; p += get_local_size(0))
@@ -220,31 +228,44 @@ static void MG(slice)(int n, int tm, reduced_real length, reduced_real ref,
     }
 }
 
+#include "zone_plate.cl"
+
 static void MG(solve)(
         int n, int layers, int orders, int firstPol, int pols, reduced_real limit,
         __global const reduced_real *ray, __global const reduced_complex *chi,
         __global const int *selected, __global const reduced_real *widths,
         __global const int *plan, __global const reduced_real *mask,
-        __global const reduced_real *spectrum, __global reduced_complex *output,
+        __global const reduced_real *spectrum, __global const reduced_complex *support,
+        int transmit, __global reduced_complex *output,
         MG_MEM reduced_complex *y)
 {
     int nn = n*n, lane = get_local_id(0), lanes = get_local_size(0);
     MG_MEM reduced_complex *a = y+nn, *b = a+nn, *c = b+nn;
-    MG_MEM reduced_complex *r = c+nn, *t = r+nn, *work = t+nn;
+    MG_MEM reduced_complex *r = c+nn, *t = r+nn;
+    MG_MEM reduced_complex *through = transmit ? t+nn : 0;
+    MG_MEM reduced_complex *work = t+(1+transmit)*nn;
     reduced_real ref = ray[4];
     for (int pol = 0; pol < pols; ++pol) {
         int tm = firstPol+pol;
         for (int p = lane; p < nn; p += lanes) {
             reduced_complex entry = cmp0;
             if (p/n == p%n) {
-                reduced_complex sub = sqrt_c(chi[1]+r2cmp(mg_beta2(ray, p/n-n/2)));
-                if (sub.y < 0)
-                    sub = -sub;
-                if (tm)
-                    sub = div_c(sub, cmp1+chi[1]);
+                reduced_complex sub;
+                if (support)
+                    sub = support[2*pol*n+p/n];
+                else {
+                    sub = sqrt_c(chi[1]+r2cmp(mg_beta2(ray, p/n-n/2)));
+                    if (sub.y < 0)
+                        sub = -sub;
+                    if (tm)
+                        sub = div_c(sub, cmp1+chi[1]);
+                }
                 entry = div_c(r2cmp(ref)-sub, r2cmp(ref)+sub);
             }
             y[p] = entry;
+            if (transmit)
+                through[p] = p/n == p%n ?
+                    prod_c(cmp1+entry, support[(2*pol+1)*n+p/n]) : cmp0;
         }
         barrier(MG_FENCE);
         int newCell = 1;
@@ -264,7 +285,7 @@ static void MG(solve)(
             newCell = repeat != 0;
             while (repeat) {
                 if (repeat & 1)
-                    MG(load)(n, y, a, b, c, work);
+                    MG(load)(n, y, a, b, c, work, through);
                 repeat >>= 1;
                 if (repeat)
                     MG(join)(n, a, b, c, a, b, c, work);
@@ -284,10 +305,10 @@ static void MG(solve)(
         MG(invert)(n, a, work);
         for (int j = lane; j < orders; j += lanes) {
             int i = selected[j];
-            reduced_complex v = a[i*n+n/2];
+            reduced_complex v = transmit ? cmp0 : a[i*n+n/2];
             for (int k = 0; k < n; ++k)
-                v += prod_c(y[i*n+k], a[k*n+n/2]);
-            output[pol*orders+j] = (2*ray[0])*v - (i == n/2 ? cmp1 : cmp0);
+                v += prod_c(transmit ? through[k*n+i] : y[i*n+k], a[k*n+n/2]);
+            output[pol*orders+j] = (2*ray[0])*v - (!transmit && i == n/2 ? cmp1 : cmp0);
         }
         barrier(MG_FENCE);
     }

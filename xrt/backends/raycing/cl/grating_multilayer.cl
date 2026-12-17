@@ -31,10 +31,35 @@ static inline reduced_real mg_beta2(__global const reduced_real *ray, int m)
 #undef MG_MEM
 #undef MG_FENCE
 
+__kernel void get_amplitude_zone_plate(
+        int n, reduced_real height, int orders, int firstPol, int pols,
+        reduced_real sliceLimit, int membrane, int reflect, int useGlobal,
+        __global const reduced_real *rays,
+        __global const reduced_complex *chi, __global const int *selected,
+        __global const reduced_complex *support,
+        __global const reduced_real *mask, __global const reduced_real *spectrum,
+        __global reduced_complex *output, __global reduced_complex *scratch,
+        __local reduced_complex *work)
+{
+    size_t ray = get_group_id(0);
+    selected += ray*orders;
+    output += ray*pols*orders;
+    support = membrane ? support + ray*pols*2*n : 0;
+    if (useGlobal)
+        mg_global_binary(n, height, orders, firstPol, pols, reflect, sliceLimit, rays+9*ray,
+                           chi[ray], selected, support, mask, spectrum, output,
+                           scratch + ray*(6*n*n+3*n));
+    else
+        mg_local_binary(n, height, orders, firstPol, pols, reflect, sliceLimit, rays+9*ray,
+                          chi[ray], selected, support, mask, spectrum, output, work);
+}
+
 __kernel void get_amplitude_grating_multilayer(
         int n, int layers, int materials, int orders, int firstPol, int pols,
-        reduced_real sliceLimit, int useGlobal, __global const reduced_real *rays,
+        reduced_real sliceLimit, int finiteBase, int transmit, int useGlobal,
+        __global const reduced_real *rays,
         __global const reduced_complex *chi, __global const int *selected,
+        __global const reduced_complex *support,
         __global const reduced_real *widths, __global const int *plan,
         __global const reduced_real *mask, __global const reduced_real *spectrum,
         __global reduced_complex *output, __global reduced_complex *scratch,
@@ -44,11 +69,12 @@ __kernel void get_amplitude_grating_multilayer(
     chi += ray*materials;
     selected += ray*orders;
     output += ray*pols*orders;
+    support = finiteBase ? support + ray*pols*2*n : 0;
     if (useGlobal)
         mg_global_solve(n, layers, orders, firstPol, pols, sliceLimit, rays+5*ray, chi,
-                        selected, widths, plan, mask, spectrum, output,
-                        scratch + ray*(10*n*n+3*n));
+                        selected, widths, plan, mask, spectrum, support, transmit, output,
+                        scratch + ray*((10+transmit)*n*n+3*n));
     else
         mg_local_solve(n, layers, orders, firstPol, pols, sliceLimit, rays+5*ray, chi,
-                       selected, widths, plan, mask, spectrum, output, work);
+                       selected, widths, plan, mask, spectrum, support, transmit, output, work);
 }
