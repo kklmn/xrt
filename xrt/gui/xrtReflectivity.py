@@ -11,6 +11,10 @@ density in g/cm³ for deposited films. A plate transmits through both faces
 with absorption and no return from the rear face. Reflection uses the front
 surface or stack. A mirror has no rear face.
 
+Multilayers share the same top and bottom layers, thicknesses and pair count
+across mirrors, plates and grating ridges. The bottom layer touches the
+substrate. Gratings use sharp interfaces and the selected groove preset.
+
 Angles are measured from the surface. Bragg offsets refer to the lattice
 planes at the reference energy. Whole zone plates use the illuminated
 annulus at normal incidence. The radius scan uses r/R on the plate.
@@ -161,15 +165,20 @@ class Scan(gr.Scan):
                 coating=self.medium('Coating'), cThickness=10*positive(v, 'Coating (nm)'),
                 surfaceRoughness=10*positive(v, 'RMS roughness (nm)', True),
                 substRoughness=10*positive(v, 'Substrate RMS (nm)', True), **common)
-        pairs = int(v['Pairs'])
-        period = 10*positive(v, 'Period (nm)')
-        fraction = float(v['Top / period'])
-        if pairs < 1 or not 0 < fraction < 1:
-            raise ValueError('Use at least one pair and a top fraction between 0 and 1.')
-        return rm.Multilayer(
-            tLayer=self.medium('Top layer'), tThickness=period*fraction,
-            bLayer=self.medium('Bottom layer'), bThickness=period*(1-fraction),
-            nPairs=pairs, idThickness=10*positive(v, 'Interface RMS (nm)', True), **common)
+        return self.multilayer(**common)
+
+    def multilayer(self, **common):
+        v = self.values
+        layers = self.bilayer(int(v['Pairs']))
+        if self.optic != 'Grating':
+            return rm.Multilayer(idThickness=10*positive(v, 'Interface RMS (nm)', True),
+                                 **layers, **common)
+        preset = v['Stack preset'].lower()
+        if preset == 'custom':
+            common['groove'] = self.stack('Groove stack (nm)')
+            if v['Groove repeats'].lower() != 'auto':
+                common['grooveRepeats'] = int(v['Groove repeats'])
+        return rm.MultilayerGrating(preset=preset, **layers, **common)
 
     def crystal(self):
         v = self.values
@@ -298,12 +307,11 @@ class PlotWidget(gr.PlotWidget):
         _GRATING['Coating (nm)'],
         _GRATING['RMS roughness (nm)'],
         ('Substrate RMS (nm)', '0'),
-        *material_fields('Top layer', 'C'),
-        *material_fields('Bottom layer', 'Cr'),
-        ('Period (nm)', '10.5'), ('Top / period', '0.5'), ('Pairs', '50'),
+        *material_fields('Top layer', _GRATING['Top layer'][1]),
+        _GRATING['Top thickness (nm)'],
+        *material_fields('Bottom layer', _GRATING['Bottom layer'][1]),
+        _GRATING['Bottom thickness (nm)'], ('Pairs', '50'),
         ('Interface RMS (nm)', '0'),
-        *[_GRATING[key] for key in ('Stack preset', 'Ridge stack (nm)',
-                                    'Groove stack (nm)', 'Repeats')],
         *material_fields('Zone material', 'Au'),
         *material_fields('Support', 'Si'),
         ('Crystal', 'Si', list(crystals.__all__)),
@@ -312,6 +320,8 @@ class PlotWidget(gr.PlotWidget):
         ('Optic',),
         ('Optical element', 'Mirror', ['Mirror', 'Plate', 'Grating', 'Zone plate', 'Crystal']),
         ('Profile', 'Laminar', ['Laminar', 'Blazed']),
+        _GRATING['Stack preset'], _GRATING['Groove stack (nm)'],
+        ('Groove repeats', 'auto'),
         _GRATING['Calculation mode'],
         ('Diffraction', 'Bragg', ['Bragg', 'Laue']),
         _GRATING['Output beam'],
@@ -441,8 +451,9 @@ class PlotWidget(gr.PlotWidget):
                 'Central stop / diameter': 'Stop diameter divided by full plate diameter.',
                 'Local period (nm)': 'Width of a material zone plus a gap.',
                 'Radial points': 'Gauss–Legendre points in squared radius.',
-                'Ridge stack (nm)': 'Bottom to top, e.g. Cr 5, C 5 or SiO2@2.2 10.',
+                'Pairs': 'Number of top/bottom layer pairs, including on grating ridges.',
                 'Groove stack (nm)': 'Bottom to top. Use vacuum for gaps or None for an empty stack.',
+                'Groove repeats': 'Auto follows the number of pairs on the ridge.',
                 'Orders': 'Comma-separated integers, e.g. 0, -1, -2.',
                 'Cff order': 'Reference order for fixed cff. Use a negative order for cff > 1.',
                 gr.ANGLE: 'Measured from the surface. For crystals, auto centers the Bragg condition.',
@@ -475,8 +486,7 @@ class PlotWidget(gr.PlotWidget):
         elif v['Structure'] == 'Coated':
             name = v['Coating'] + '/' + name
         elif v['Structure'] == 'Multilayer':
-            name = ('ML' if root.optic == 'Grating' else
-                    v['Top layer'] + '/' + v['Bottom layer'])
+            name = v['Top layer'] + '/' + v['Bottom layer']
         optic = v['Diffraction'] if root.optic == 'Crystal' else root.optic.lower()
         return '{} · {} · {} {}'.format(root.number, v['Output beam'][0], name, optic)
 
@@ -547,6 +557,12 @@ class PlotWidget(gr.PlotWidget):
             optic.setCurrentText('Plate')
         current = optic.currentText()
         if root.optic == current:
+            return
+        if (structure.currentText() == 'Multilayer' and
+                {root.optic, current} == {'Mirror', 'Grating'}):
+            # Compare the same stack under the same illumination.
+            root.optic = current
+            beam.setCurrentText('Reflected')
             return
         if {root.optic, current} == {'Mirror', 'Plate'} and (
                 name == 'Output beam' or root.cloned):
@@ -657,6 +673,9 @@ class PlotWidget(gr.PlotWidget):
             summary = ('Ring mean' if axis == RADIUS else 'Area mean') if whole else 'Local'
         else:
             active.add('Substrate')
+            if multilayer:
+                active.update(('Top layer', 'Top thickness (nm)', 'Bottom layer',
+                               'Bottom thickness (nm)', 'Pairs'))
             if coated:
                 active.update(('Coating', 'Coating (nm)'))
                 if planar:
@@ -666,8 +685,7 @@ class PlotWidget(gr.PlotWidget):
                     active.add('Thickness (mm)')
                     summary = 'Single pass'
                 if multilayer:
-                    active.update(('Top layer', 'Bottom layer', 'Period (nm)',
-                                   'Top / period', 'Interface RMS (nm)', 'Pairs'))
+                    active.add('Interface RMS (nm)')
                 if multilayer or coated:
                     device = True
                     solver = 'Layer recursion'
@@ -677,9 +695,9 @@ class PlotWidget(gr.PlotWidget):
                     v['Base (nm)'] = '0' if transmitted else 'inf'
                     summary = 'No base' if transmitted else 'Semi-infinite base'
                 if multilayer:
-                    active.update(('Stack preset', 'Ridge stack (nm)', 'Repeats', 'Land / period'))
+                    active.update(('Stack preset', 'Land / period'))
                     if v['Stack preset'] == 'Custom':
-                        active.add('Groove stack (nm)')
+                        active.update(('Groove stack (nm)', 'Groove repeats'))
                     if v['Stack preset'] in ('Custom', 'Coated'):
                         active.add('Depth (nm)')
                 else:

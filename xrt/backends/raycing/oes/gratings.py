@@ -5,7 +5,8 @@ from scipy import interpolate
 
 from ... import raycing
 from ..physconsts import CH
-from ..materials import EmptyMaterial, Grating, ZonePlate
+from ..materials import EmptyMaterial, ZonePlate
+from ..materials.grating import GratingDiffraction
 from .base import OE
 
 
@@ -394,7 +395,7 @@ class ProfiledGrating(OE):
                 "{0} uses propagationMode='rays'. Diffraction is approximated "
                 "by the grating equation on the macroscopic surface.".format(
                     self.name if self.name else self.__class__.__name__))
-            if not isinstance(self.material, Grating):
+            if not isinstance(self.material, GratingDiffraction):
                 warning += (' Assign a Grating material to calculate the '
                             'diffraction efficiency from the groove profile.')
             warning = raycing.colorama.Style.BRIGHT + warning + \

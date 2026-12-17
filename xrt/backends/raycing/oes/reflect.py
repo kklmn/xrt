@@ -8,7 +8,7 @@ from scipy.spatial.transform import Rotation
 
 from ... import raycing
 from .. import sources as rs
-from ..materials.grating import Grating, ZonePlate
+from ..materials.grating import GratingDiffraction, ZonePlate
 from ..physconsts import CH, CHBAR
 
 __author__ = "Konstantin Klementiev, Roman Chernikov"
@@ -987,11 +987,11 @@ class OEMainMethods(object):
                            lb.c[goodN]*gNormal[2])
                     zoneTangent = np.divide(dot, rho, out=np.zeros_like(dot), where=rho > 0)
                 elif (toWhere == 3 and fromVacuum and
-                        isinstance(matSur, Grating) and
+                        isinstance(matSur, GratingDiffraction) and
                         getattr(self, 'propagationMode', None) == 'rays' and
                         hasattr(self, '_get_grating_amplitude')):
                     gratingIncoming = lb.a[goodN], lb.b[goodN], lb.c[goodN]
-                if isinstance(matSur, Grating):
+                if isinstance(matSur, GratingDiffraction):
                     # The tangential grating equation is common to both
                     # ports. Select the outgoing normal component by geom.
                     giveSign = 1 if matSur.geom == 'transmitted' else -1

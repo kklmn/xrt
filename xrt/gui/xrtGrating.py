@@ -39,7 +39,7 @@ import re
 import sys
 from functools import partial
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 from time import perf_counter
 
 import numpy as np
@@ -282,6 +282,32 @@ class Scan:
     def stack(self, field):
         return parse_stack(self.values[field])
 
+    def bilayer(self, pairs):
+        """Shared mirror and ridge parameters. The material API uses Å."""
+        top = 10*float(self.values['Top thickness (nm)'])
+        bottom = 10*float(self.values['Bottom thickness (nm)'])
+        if not (0 < top < np.inf and 0 < bottom < np.inf):
+            raise ValueError('Both layer thicknesses must be positive and finite.')
+        if pairs < 1:
+            raise ValueError('Use at least one layer pair.')
+        return dict(tLayer=self.medium('Top layer'), tThickness=top,
+                    bLayer=self.medium('Bottom layer'), bThickness=bottom,
+                    nPairs=pairs)
+
+    def multilayer(self, **common):
+        v = self.values
+        preset = v['Stack preset'].lower()
+        if preset != 'custom':
+            return rm.MultilayerGrating(
+                preset=preset, **self.bilayer(int(v['Repeats'])), **common)
+        counts = tuple(map(int, re.split(r'[,\s]+', v['Repeats'])))
+        if len(counts) not in (1, 2):
+            raise ValueError('Use one repeat count, or two for custom stacks.')
+        return rm.MultilayerGrating(
+            preset=preset, ridge=self.stack('Ridge stack (nm)'),
+            groove=self.stack('Groove stack (nm)'),
+            repeats=counts[0] if len(counts) == 1 else counts, **common)
+
     def material(self):
         v = self.values
         truncation = v['Fourier truncation']
@@ -312,15 +338,7 @@ class Scan:
         common = dict(substrate=self.medium('Substrate'), geom=geom,
                       substThickness=10*base, truncation=truncation)
         if v['Geometry'] == 'Multilayer':
-            preset = v['Stack preset'].lower()
-            counts = tuple(map(int, re.split(r'[,\s]+', v['Repeats'])))
-            if len(counts) != 1 and not (preset == 'custom' and len(counts) == 2):
-                raise ValueError('Use one repeat count, or two for custom stacks.')
-            return rm.MultilayerGrating(
-                preset=preset,
-                ridge=self.stack('Ridge stack (nm)'),
-                groove=self.stack('Groove stack (nm)') if preset == 'custom' else None,
-                repeats=counts[0] if len(counts) == 1 else counts, **common)
+            return self.multilayer(**common)
         coating = v.get('Coating', 'None')
         roughness = float(v.get('RMS roughness (nm)', 0))
         if not 0 <= roughness < np.inf:
@@ -365,42 +383,117 @@ class Scan:
         return np.abs(self.data[name][i, self.done])**2
 
 
+def materials_context(target, precision):
+    ucl = mcl.XRT_CL('materials.cl', targetOpenCL=target,
+                     precisionOpenCL=precision)
+    if not (ucl.useZMQ or ucl.cl_program):
+        raise RuntimeError(ucl.lastOpenCLError or 'OpenCL unavailable')
+    return ucl
+
+
+class MaterialCompiler(qt.QObject):
+    """Hand off each local program as soon as its precision is ready."""
+
+    ready = qt.Signal(object, object, str)
+
+    def __init__(self):
+        super().__init__()
+        self.stopped = Event()
+
+    def run(self, keys):
+        for key in keys:
+            if self.stopped.is_set():
+                return
+            try:
+                context = materials_context(*key)
+                error = ''
+            except Exception as exc:
+                context, error = None, str(exc) or type(exc).__name__
+            if not self.stopped.is_set():
+                self.ready.emit(key, context, error)
+
+
 class ScanWorker(qt.QObject):
-    """Serial scans keep all OpenCL contexts on the same worker thread."""
+    """Run scans serially and reuse programs by target and precision."""
 
     progress = qt.Signal(object, object, object)
     failed = qt.Signal(object, str)
+    stage = qt.Signal(object, str)
 
     def __init__(self):
         super().__init__()
         self.contexts = {}
+        self.pending = {}
+        self.compiler_thread = None
+        self.compiler = MaterialCompiler()
+        self.compiler.ready.connect(self.compiled)
+
+    @qt.Slot()
+    def precompile(self):
+        # Only prebuild the local default. ZMQ sockets belong to the scan
+        # thread and are opened only when a remote target is requested.
+        if self.compiler_thread is not None or 'auto' not in mcl.ALL_CL_DEVICES:
+            return
+        keys = [('auto', p) for p in BACKENDS.values()
+                if p and ('auto', p) not in self.contexts]
+        if keys:
+            self.pending = {key: [] for key in keys}
+            self.compiler_thread = Thread(
+                target=self.compiler.run, args=(keys,),
+                name='xrt-materials-compiler', daemon=True)
+            self.compiler_thread.start()
+
+    @qt.Slot(object, object, str)
+    def compiled(self, key, context, error):
+        if context is not None:
+            self.contexts[key] = context
+        for scan in self.pending.pop(key):
+            if scan.cancelled.is_set():
+                continue
+            if error:
+                self.failed.emit(scan, error)
+            else:
+                self.calculate(scan)
+
+    @staticmethod
+    def context_key(values):
+        return values.get('OpenCL target'), BACKENDS[values.get('Backend', 'NumPy')]
 
     def context(self, values):
-        precision = BACKENDS[values.get('Backend', 'NumPy')]
+        key = self.context_key(values)
+        target, precision = key
         if precision is None:
             return
-        target = values['OpenCL target']
-        if target == 'None' or (target not in mcl.ALL_CL_DEVICES and ':' not in target):
+        if (not target or target == 'None' or
+                (target not in mcl.ALL_CL_DEVICES and ':' not in target)):
             raise ValueError('Choose an OpenCL device or enter host:port.')
-        key = target, precision
         if key not in self.contexts:
-            ucl = mcl.XRT_CL('materials.cl', targetOpenCL=target,
-                             precisionOpenCL=precision)
-            if not (ucl.useZMQ or ucl.cl_program):
-                raise RuntimeError(ucl.lastOpenCLError or 'OpenCL unavailable')
-            self.contexts[key] = ucl
+            self.contexts[key] = materials_context(*key)
         return self.contexts[key]
 
     @qt.Slot(object)
     def calculate(self, scan):
         if scan.cancelled.is_set():
             return
-        scan_start = perf_counter()
         try:
+            key = self.context_key(scan.values)
+            if key[1] and key not in self.contexts:
+                self.stage.emit(scan, f"Preparing {scan.values['Backend']}…")
+                if key in self.pending:
+                    # Leave the worker free for NumPy and already compiled scans.
+                    waiting = self.pending[key]
+                    waiting[:] = [s for s in waiting if not s.cancelled.is_set()]
+                    waiting.append(scan)
+                    return
+            ucl = self.context(scan.values)
+            if scan.cancelled.is_set():
+                return
+            if ucl is not None:
+                self.stage.emit(scan, 'Calculating…')
+            scan_start = perf_counter()
             material = scan.material()
             if scan.cancelled.is_set():
                 return
-            ucl = self.context(scan.values)
             # Visit both endpoints, then the interior in bit-reversed order.
             # Each update refines the whole curve and spreads out neighboring
             # points that may require expensive RK45 retries.
@@ -434,6 +527,7 @@ class ScanWorker(qt.QObject):
 
 class PlotWidget(CurvePlotWidget):
     request = qt.Signal(object)
+    warmup = qt.Signal()
     scan_class = Scan
     app_name = 'xrtGrating'
     legend_options = dict(fontsize='small', ncol=2)
@@ -453,6 +547,10 @@ class PlotWidget(CurvePlotWidget):
         ('Substrate', 'Au', list(MATERIALS)),
         ('Base (nm)', 'auto'),
         ('Stack preset', 'Coated', ['Coated', 'Etched', 'Checkerboard', 'Custom']),
+        ('Top layer', 'C', list(MATERIALS)),
+        ('Top thickness (nm)', '5.25'),
+        ('Bottom layer', 'Cr', list(MATERIALS)),
+        ('Bottom thickness (nm)', '5.25'),
         ('Ridge stack (nm)', 'Cr 5.25, C 5.25'),
         ('Groove stack (nm)', 'C 5.25, Cr 5.25'),
         ('Repeats', '50'),
@@ -519,6 +617,9 @@ class PlotWidget(CurvePlotWidget):
         self.worker = ScanWorker()
         self.worker.moveToThread(self.worker_thread)
         self.request.connect(self.worker.calculate)
+        self.warmup.connect(self.worker.precompile)
+        self.first_draw = self.canvas.mpl_connect('draw_event', self.start_compiler)
+        self.worker.stage.connect(self.scan_stage)
         self.worker.progress.connect(self.receive)
         self.worker.failed.connect(self.failed)
         self.worker_thread.finished.connect(self.worker.deleteLater)
@@ -528,6 +629,23 @@ class PlotWidget(CurvePlotWidget):
         self.worker_thread.start()
         self.resize(1150, 720)
         self.mainSplitter.setSizes([730, 420])
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.first_draw is not None:
+            self.canvas.draw_idle()
+
+    def start_compiler(self, event):
+        # Some drivers hold the GIL while creating their first command queue.
+        # Paint the initial curve before starting that work.
+        if not self.isVisible():
+            return
+        root = self.selected_plot()
+        if root is not None and root.scan and not root.scan.done.any():
+            return
+        self.canvas.mpl_disconnect(self.first_draw)
+        self.first_draw = None
+        qt.QTimer.singleShot(0, self.warmup.emit)
 
     def setup_axis(self, axis_layout):
         self.axis.addItems([ENERGY, ANGLE, RADIUS])
@@ -796,6 +914,7 @@ class PlotWidget(CurvePlotWidget):
         whole = plate and axis != ANGLE and values['Calculation mode'] == WHOLE
         multilayer = values['Geometry'] == 'Multilayer'
         preset = values['Stack preset']
+        bilayer = multilayer and preset != 'Custom'
         laminar = values['Geometry'] == 'Laminar'
         blazed = values['Geometry'] == 'Blazed'
         reflected = values['Output beam'] == 'Reflected'
@@ -851,7 +970,10 @@ class PlotWidget(CurvePlotWidget):
             'Depth (nm)': laminar or (multilayer and preset in ('Coated', 'Custom')),
             'Land / period': laminar or multilayer,
             'Blaze (°)': blazed, 'Antiblaze (°)': blazed,
-            'Stack preset': multilayer, 'Ridge stack (nm)': multilayer,
+            'Stack preset': multilayer,
+            'Top layer': bilayer, 'Top thickness (nm)': bilayer,
+            'Bottom layer': bilayer, 'Bottom thickness (nm)': bilayer,
+            'Ridge stack (nm)': multilayer and preset == 'Custom',
             'Groove stack (nm)': multilayer and preset == 'Custom',
             'Repeats': multilayer, 'Solver': selectable,
             'Coating': laminar or blazed,
@@ -909,8 +1031,20 @@ class PlotWidget(CurvePlotWidget):
                 self.request.emit(root.scan)
         self.rebuild_lines(root)
 
+    @qt.Slot(object, str)
+    def scan_stage(self, scan, message):
+        if scan.cancelled.is_set():
+            return
+        root = self.running.get(scan)
+        if root is not None:
+            root.status.setText(message)
+            self.update_status()
+
     @qt.Slot(object, object, object)
     def receive(self, scan, indices, results):
+        # A queued update can outlive the window that cancelled its scan.
+        if scan.cancelled.is_set():
+            return
         root = self.running.get(scan)
         if root is None:  # The scan was replaced or its configuration deleted.
             return
@@ -927,6 +1061,8 @@ class PlotWidget(CurvePlotWidget):
 
     @qt.Slot(object, str)
     def failed(self, scan, message):
+        if scan.cancelled.is_set():
+            return
         root = self.running.pop(scan, None)
         if root is not None:
             root.scan = None
@@ -1038,6 +1174,7 @@ class PlotWidget(CurvePlotWidget):
                         fmt='%.12g')
 
     def closeEvent(self, event):
+        self.worker.compiler.stopped.set()
         for scan in self.running:
             scan.cancelled.set()
         self.running.clear()
