@@ -6,7 +6,10 @@ xrtGrating -- a GUI for grating efficiency calculations
 
 Run ``python xrtGrating.py`` from the checkout or open this file directly
 to compare laminar, multilayer and blazed gratings. Choose photon energy
-or grazing angle as the common horizontal axis.
+or incident grazing angle as the common horizontal axis. Each configuration
+can hold the other variable fixed or follow a fixed cff. In fixed cff mode,
+switching axes converts the scan endpoints and resamples the chosen axis
+uniformly. One reference order sets the incidence for all plotted orders.
 Double-click values in the tree to edit them, or a configuration title to
 rename it. Each configuration has its own range, materials, diffraction
 orders, solver and backend. The plot fills in as the calculation proceeds.
@@ -32,12 +35,15 @@ if __name__ == '__main__' and not globals().get('__package__'):
 from xrt.backends.raycing import materials as rm, myopencl as mcl
 from xrt.backends.raycing.materials import compounds, elemental
 from xrt.backends.raycing.materials.grating_reduced import REDUCED_SOLVERS
+from xrt.backends.raycing.physconsts import CH
 from xrt.gui.commons import qt
 from xrt.gui.commons.curveplot import CurvePlotWidget
 
 
 ENERGY = 'Photon energy (eV)'
 ANGLE = 'Grazing angle (°)'
+FIXED = {ENERGY: 'Fixed angle', ANGLE: 'Fixed energy'}
+FIXED_CFF = 'Fixed cff'
 BACKENDS = {'NumPy': None, 'OpenCL FP32': 'float32', 'OpenCL FP64': 'float64'}
 CURVES = {'s': '-', 'p': '--', 'Δφ': ':'}
 
@@ -78,6 +84,61 @@ def parse_stack(text):
     return layers
 
 
+def scan_limits(text):
+    try:
+        start, stop = map(float, re.split(r'[,\s]+', text.strip()))
+    except ValueError:
+        raise ValueError('Enter the scan start and end separated by a comma.') from None
+    if not -np.inf < start < stop < np.inf:
+        raise ValueError('Enter a finite, increasing scan range.')
+    return start, stop
+
+
+def fixed_cff(axis, x, rho, cff, order):
+    """Return the complementary coordinate on the forward diffraction branch.
+
+    For incident and exit grazing angles a and b, cff = sin(b)/sin(a)
+    and cos(a) - cos(b) = -order * wavelength * line density. Use the
+    signed order convention of ProfiledGrating.get_diagnostics.
+    """
+    if not 0 < cff < np.inf or cff == 1:
+        raise ValueError('Use a positive, finite cff different from 1.')
+    if not order:
+        raise ValueError('Order zero cannot set cff. Enter a nonzero reference order.')
+    if (order < 0) != (cff > 1):
+        sign = 'negative' if cff > 1 else 'positive'
+        raise ValueError(f'Use a {sign} reference order for cff = {cff:g}.')
+
+    # Scale by the larger of the two sines so the same formula works on
+    # either side of cff = 1. CH is in eV Å and rho is in lines/mm.
+    scale = max(1., cff)
+    ratio = min(cff, 1./cff)
+    d = (1-ratio)*(1+ratio)
+    factor = abs(order)*CH*1e-7*rho
+    # Allow rounding of a boundary when converting the 12-digit GUI limits.
+    tolerance = 5e-12
+    if axis == ENERGY:
+        if np.any(x <= 0):
+            raise ValueError('Photon energy must be positive.')
+        k = factor/x
+        if np.any(k > np.sqrt(d)*(1+tolerance)):
+            raise ValueError('No forward fixed-cff solution below '
+                             f'{factor/np.sqrt(d):.6g} eV for this order.')
+        # Rationalize the quadratic root to retain precision at grazing
+        # incidence. s2 is the larger of sin(a)^2 and sin(b)^2.
+        s2 = k*(4-k*k)/(2*np.hypot(d, ratio*k) + (1+ratio**2)*k)
+        return np.rad2deg(np.arcsin(np.sqrt(np.minimum(s2, 1.))/scale))
+
+    s = scale*np.sin(np.deg2rad(x))
+    if np.any(x <= 0) or np.any(x > 90) or np.any(s > 1+tolerance):
+        maximum = np.rad2deg(np.arcsin(1./scale))
+        raise ValueError(f'Fixed cff requires a grazing angle above 0° and '
+                         f'at most {maximum:.6g}° for this cff.')
+    s = np.minimum(s, 1.)
+    # Rationalize cos(a) - cos(b) to avoid subtracting nearly equal cosines.
+    return factor*(np.sqrt(1-s*s) + np.sqrt(1-(ratio*s)**2))/(d*s*s)
+
+
 class Scan:
     """Snapshot of a calculation. Only the GUI writes the result arrays."""
 
@@ -97,25 +158,28 @@ class Scan:
         n = int(values['Scan points'])
         if n < 2:
             raise ValueError('Use at least two scan points.')
-        try:
-            start, stop = map(float, re.split(r'[,\s]+', values['Scan range']))
-        except ValueError:
-            raise ValueError('Enter the scan start and end separated by a comma.') from None
-        if not start < stop:
-            raise ValueError('Enter an increasing scan range.')
-        fixed = float(values[ANGLE if axis == ENERGY else ENERGY])
-        energies, angles = ((start, stop), (fixed,)) if axis == ENERGY else (
-            (fixed,), (start, stop))
-        if not 0 < min(energies) <= max(energies) < np.inf:
-            raise ValueError('Photon energy must be positive and finite.')
-        if not 0 <= min(angles) <= max(angles) <= 90:
-            raise ValueError('Grazing angle must be between 0 and 90 degrees.')
-        self.x = np.linspace(start, stop, n)
-        self.energy = self.x if axis == ENERGY else fixed
-        self.normal = np.sin(np.deg2rad(self.x if axis == ANGLE else fixed))
+        start, stop = scan_limits(values['Scan range'])
         self.rho = float(values['Lines/mm'])
         if not 0 < self.rho < np.inf:
             raise ValueError('Line density must be positive and finite.')
+        self.x = np.linspace(start, stop, n)
+        self.other_axis = ANGLE if axis == ENERGY else ENERGY
+        self.fixed_cff = values.get('Scan mode') == FIXED_CFF
+        if self.fixed_cff:
+            try:
+                cff, order = float(values['Cff']), int(values['Cff order'])
+            except ValueError:
+                raise ValueError('Enter a numeric cff and an integer cff order.') from None
+            self.other = fixed_cff(axis, self.x, self.rho, cff, order)
+        else:
+            self.other = np.full_like(self.x, float(values[self.other_axis]))
+        self.energy, angle = ((self.x, self.other) if axis == ENERGY else
+                              (self.other, self.x))
+        if not np.all((self.energy > 0) & np.isfinite(self.energy)):
+            raise ValueError('Photon energy must be positive and finite.')
+        if not np.all((angle >= 0) & (angle <= 90)):
+            raise ValueError('Grazing angle must be between 0 and 90 degrees.')
+        self.normal = np.sin(np.deg2rad(angle))
         if values['Geometry'] in ('Laminar', 'Multilayer'):
             self.geometry = dict(depth=float(values.get('Depth (nm)', 0))*1e-6,
                                  aspect=float(values['Land / period']))
@@ -126,6 +190,16 @@ class Scan:
         self.done = np.zeros(n, dtype=bool)
         self.data = {pol: np.empty((len(self.orders), n), complex)
                      for pol in self.polarization}
+
+    def converted_range(self, previous):
+        """Keep the original limits on a round trip through the other axis."""
+        limits = self.other[[-1, 0]]
+        try:
+            if np.allclose(scan_limits(previous), limits, rtol=1e-10, atol=0):
+                return previous
+        except ValueError:
+            pass  # Replace an invalid range on the previously inactive axis.
+        return ', '.join(f'{v:.12g}' for v in limits)
 
     def material(self):
         v = self.values
@@ -156,10 +230,9 @@ class Scan:
             integrationTolerance=float(v.get('RK45 tolerance', 1e-5)))
 
     def amplitudes(self, material, ucl, indices):
-        energy = self.energy[indices] if self.axis == ENERGY else self.energy
-        normal = self.normal[indices] if self.axis == ANGLE else self.normal
         return material.get_amplitude(
-            energy, normal, rho=self.rho, order=self.orders, ucl=ucl,
+            self.energy[indices], self.normal[indices], rho=self.rho,
+            order=self.orders, ucl=ucl,
             polarization=self.polarization, **self.geometry)
 
     def curve(self, i, name):
@@ -256,8 +329,11 @@ class PlotWidget(CurvePlotWidget):
         ('Blaze (°)', '1.5'),
         ('Antiblaze (°)', '6'),
         ('Scan',),
+        ('Scan mode', FIXED[ENERGY]),
         (ANGLE, '2'),
         (ENERGY, '500'),
+        ('Cff', '2.25'),
+        ('Cff order', '-1'),
         ('Scan range', '100, 1000'),
         ('Scan points', '901'),
         ('Orders', '-1'),
@@ -293,6 +369,9 @@ class PlotWidget(CurvePlotWidget):
         axis_layout.addWidget(qt.QLabel('Scan axis'))
         self.axis = qt.QComboBox()
         self.axis.addItems([ENERGY, ANGLE])
+        self.axis.setToolTip(
+            'Shared horizontal axis. Fixed cff converts the limits when switching axes. '
+            'Other scans remember separate energy and angle ranges.')
         self.axis.currentTextChanged.connect(self.set_axis)
         axis_layout.addWidget(self.axis, 1)
         self.tree_layout.insertLayout(1, axis_layout)
@@ -345,23 +424,39 @@ class PlotWidget(CurvePlotWidget):
             root.ranges.update(source.ranges)
         color = next((c for c in self.allColors if c not in used),
                      self.allColors[root.row() % len(self.allColors)])
+        axis = self.axis.currentText()
         values = {}
         for name, *params in self.fields:
             if not params:
                 self.add_parameter(root, 'Separator', name, '#dddddd')
+                if name == 'Scan':
+                    cell = root.child(root.rowCount()-1, 1)
+                    root.scan_summary = self.tree_view.indexWidget(cell.index())
                 continue
             value, *choices = params
+            if name == 'Scan mode':
+                value = FIXED[axis]
+                choices = [[value, FIXED_CFF]]
             if source is not None:
                 value = (self.active(source) if name == 'Curves' else
                          source.values[name].text())
             elif name == 'Scan range':
-                value = root.ranges[self.axis.currentText()]
+                value = root.ranges[axis]
             if name == 'Curve Color':
                 value = color
             values[name] = self.add_parameter(
                 root, name, value, *choices, editable=name == 'OpenCL target')
         target = self.tree_view.indexWidget(values['OpenCL target'].index())
         target.setToolTip('Select a local device or enter a ZMQ host:port.')
+        self.tree_view.indexWidget(values['Scan mode'].index()).setToolTip(
+            'Fixed cff varies energy and incidence together according to the '
+            'grating equation. The Scan header shows the other variable’s range.')
+        values['Cff'].setToolTip(
+            'Ratio of the sines of the exit and incident grazing angles. '
+            'Use a positive value different from 1.')
+        values['Cff order'].setToolTip(
+            'Reference order for all curves. Use a negative order for cff > 1 '
+            'or a positive order for cff < 1. It need not appear in Orders.')
         values['Orders'].setToolTip('Comma-separated integers, e.g. 0, -1, -2, -3')
         values['Depth (nm)'].setToolTip('Enter inf for a semi-infinite grating.')
         values['Fourier truncation'].setToolTip(
@@ -435,11 +530,16 @@ class PlotWidget(CurvePlotWidget):
     def set_axis(self, axis):
         self.axes.set_xlabel(axis)
         for root in self.roots():
-            field = root.values['Scan range']
-            if field.text() == root.ranges[axis]:
-                self.recalculate(root)
-            else:
-                field.setText(root.ranges[axis])
+            # Change the mode label and limits together before recalculating.
+            mode = self.tree_view.indexWidget(root.values['Scan mode'].index())
+            limits = root.ranges[axis]
+            if root.scan and root.scan.fixed_cff:
+                limits = root.scan.converted_range(limits)
+            with qt.QSignalBlocker(self.model):
+                mode.setItemText(0, FIXED[axis])
+                root.values['Scan range'].setText(limits)
+            self.recalculate(root)
+        self.canvas.draw_idle()
 
     def on_tree_item_changed(self, item):
         root = item.parent()
@@ -478,6 +578,9 @@ class PlotWidget(CurvePlotWidget):
             button.setEnabled(not s_only)
             button.setToolTip('4+4 supports s only' if s_only else '')
         axis = self.axis.currentText()
+        fixed_cff = fields['Scan mode'].text() == FIXED_CFF
+        label = root.child(fields['Scan range'].row(), 0)
+        label.setText('Energy range (eV)' if axis == ENERGY else 'Grazing range (°)')
         root.ranges[axis] = fields['Scan range'].text()
         visible = {
             'Depth (nm)': laminar or (multilayer and preset in ('Coated', 'Custom')),
@@ -489,7 +592,9 @@ class PlotWidget(CurvePlotWidget):
             'Repeats': multilayer, 'Solver': not multilayer,
             'Coating': not multilayer, 'RMS roughness (nm)': not multilayer,
             'Coating (nm)': not multilayer and fields['Coating'].text() != 'None',
-            ANGLE: axis == ENERGY, ENERGY: axis == ANGLE,
+            ANGLE: axis == ENERGY and not fixed_cff,
+            ENERGY: axis == ANGLE and not fixed_cff,
+            'Cff': fixed_cff, 'Cff order': fixed_cff,
             'Basis': reduced, 'RK45 tolerance': not (reduced or multilayer),
             'OpenCL target': fields['Backend'].text() != 'NumPy',
         }
@@ -580,6 +685,12 @@ class PlotWidget(CurvePlotWidget):
             self.statusUpdate.emit((message, percent))
 
     def rebuild_lines(self, root):
+        root.scan_summary.clear()
+        if root.scan and root.scan.fixed_cff:
+            scan = root.scan
+            low, high = scan.other[-1], scan.other[0]
+            name, unit = ('Grazing', '°') if scan.other_axis == ANGLE else ('Energy', ' eV')
+            root.scan_summary.setText(f'{name} {low:.5g} – {high:.5g}{unit}')
         lines = self.plot_lines[root.number]
         for line in lines:
             line.remove()
@@ -619,6 +730,9 @@ class PlotWidget(CurvePlotWidget):
         header = [f'xrtGrating  {root.text()}']
         header.extend(f'{key} = {value}' for key, value in scan.values.items())
         labels, columns = [scan.axis], [scan.x]
+        if scan.fixed_cff:
+            labels.append(scan.other_axis)
+            columns.append(scan.other)
         for i, order in enumerate(scan.orders):
             for name in self.active(root):
                 label = 'Δφ (rad)' if name == 'Δφ' else name
