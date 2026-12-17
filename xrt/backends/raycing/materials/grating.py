@@ -145,6 +145,8 @@ class Grating(Coated):
         shares the optical constants and solves repeated densities once.
         """
         if rho is None:
+            if isinstance(self, MultilayerGrating):
+                raise ValueError('Multilayer gratings require rho and a laminar profile')
             polarizations = _polarization_indices(polarization)
             if self.coating is None or not fromVacuum:
                 if self.substrate is None:
@@ -176,6 +178,13 @@ class Grating(Coated):
         A single *polarization* returns its amplitude in both outputs.
         """
         polarizations = _polarization_indices(polarization)
+        stacked = isinstance(self, MultilayerGrating)
+        if stacked:
+            if blaze is not None or antiblaze is not None:
+                raise ValueError('Multilayer gratings require a laminar profile')
+            depth = self.substrate_depth(depth)
+            if aspect is None:
+                aspect = 0.5
         laminar = depth is not None and aspect is not None
         blazed = blaze is not None and antiblaze is not None
         useOpenCL = bool(getattr(ucl, 'cl_program', ())) or getattr(ucl, 'useZMQ', False)
@@ -183,7 +192,7 @@ class Grating(Coated):
         if laminar and blaze is None and antiblaze is None:
             if not (depth >= 0 and 0 < aspect < 1):
                 raise ValueError('Laminar gratings require depth >= 0 and 0 < aspect < 1')
-            if self.reducedSolver is None and depth == 0:
+            if not stacked and self.reducedSolver is None and depth == 0:
                 raise ValueError('RK45 requires positive groove depth')
             if self.reducedSolver is None and np.isinf(depth):
                 raise ValueError('Infinite depth requires a reducedSolver')
@@ -266,6 +275,14 @@ class Grating(Coated):
         # The differential equations use exp(i*k*r - i*omega*t).
         rayEnergy = E.ravel()[rays]
         materialEnergy = rayEnergy[:1] if calculator else rayEnergy
+        if stacked:
+            from .grating_multilayer import solve
+            values = solve(
+                self, materialEnergy, rayEnergy / CHBAR, beamInDotNormal.ravel()[rays],
+                beamInDotG.ravel()[rays], rho.ravel()[rays], requested[:, rays].T,
+                aspect, depth*1e7, polarizations, ucl if useOpenCL else None)
+            amplitudes[:, :, rays] = values.transpose(1, 2, 0)
+            return result()
         ns = np.broadcast_to(
             np.conj(self.substrate.get_refractive_index(materialEnergy)), rayEnergy.shape)
         cThickness = self.cThickness if self.coating is not None else 0.
@@ -622,3 +639,86 @@ class Grating(Coated):
             pol = polarizations[0]
             amplitudes[1-pol] = amplitudes[pol]
         return amplitudes
+
+
+class MultilayerGrating(Grating):
+    """Laminar diffraction from independent stacks on the ridge and groove.
+
+    Use :meth:`Grating.get_amplitude` with *rho* in lines/mm, *aspect* the
+    land fraction (default 0.5), and *depth* the substrate relief in mm.
+    Ray tracing uses the local density and land fraction from a laminar OE
+    with ``propagationMode='rays'``. The external grating equation is unchanged.
+    """
+
+    def __init__(self, substrate=None, ridge=(), groove=None, repeats=1,
+                 preset='coated', truncation=7, openCLWorkGroupSize='auto',
+                 name='', **kwargs):
+        """
+        *substrate*, *ridge*, *groove*
+            Substrate material and bottom-to-top sequences of
+            ``(material, vertical thickness in Å)`` for one repeat. Materials
+            may be Material instances or element symbols. In a layer, None
+            means vacuum. Interfaces are sharp and vertical sidewalls are bare.
+
+        *preset*
+            'coated' deposits the ridge sequence on both surfaces, offset by
+            *depth*. 'etched' leaves the ridge stack alone on a flat substrate
+            (etched through to the substrate). 'checkerboard' offsets identical
+            bilayers by one layer and requires equal layer thicknesses. These
+            last two presets determine the substrate relief themselves.
+            'custom' accepts independent sequences at an arbitrary *depth*,
+            including empty grooves. Omitted *depth* means zero for coated
+            and custom stacks. Phase is referenced to the substrate ridge.
+
+        *repeats*
+            Positive integer, or a pair (ridge, groove) for custom stacks.
+            Use one repeat for arbitrary nonperiodic lists.
+
+        *truncation*
+            Keep every Fourier order from -truncation to +truncation, including
+            evanescent waves. Check convergence for each geometry.
+
+        Example for 50 Cr/C pairs with a 7.5 nm substrate step::
+
+            mg = MultilayerGrating(substrate='Si', ridge=[('Cr', 47.25),
+                                  ('C', 57.75)], repeats=50)
+            s, p = mg.get_amplitude(3000., np.sin(np.deg2rad(0.87)),
+                                    rho=1200, aspect=0.26, depth=7.5e-6,
+                                    order=[-1, 0, 1])
+        """
+        from .grating_multilayer import material, stack
+        if preset not in ('coated', 'etched', 'checkerboard', 'custom'):
+            raise ValueError('Unknown multilayer grating preset')
+        if preset != 'custom' and groove is not None:
+            raise ValueError('Only custom stacks accept a separate groove')
+        if substrate is None:
+            raise ValueError('A multilayer grating requires a substrate')
+        if kwargs.keys() - {'bl', 'uuid'}:
+            raise TypeError('Unexpected multilayer parameters: ' + ', '.join(kwargs))
+        super().__init__(substrate=material(substrate), name=name,
+                         truncation=7 if truncation is None else truncation,
+                         openCLWorkGroupSize=openCLWorkGroupSize, **kwargs)
+        self.preset = preset
+        self.ridge = stack(ridge)
+        if preset == 'custom':
+            self.groove = stack(() if groove is None else groove)
+        else:
+            self.groove = () if preset == 'etched' else self.ridge
+        if not (self.ridge or self.groove):
+            raise ValueError('At least one stack must contain layers')
+        if preset == 'checkerboard' and (len(self.ridge) != 2 or
+                self.ridge[0][1] != self.ridge[1][1]):
+            raise ValueError('Checkerboard requires two equally thick layers')
+        if preset == 'custom' and isinstance(repeats, (tuple, list)):
+            self.repeats = tuple(map(index, repeats))
+        else:
+            self.repeats = (index(repeats),)*2
+        if len(self.repeats) != 2 or not all(0 < n <= 2**31-1 for n in self.repeats):
+            raise ValueError('Expected positive 32-bit repeat counts')
+
+    def substrate_depth(self, depth):
+        if self.preset == 'checkerboard':
+            return self.ridge[0][1]*1e-7
+        if self.preset == 'etched':
+            return 0.
+        return 0. if depth is None else depth

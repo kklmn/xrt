@@ -5,7 +5,7 @@ xrtGrating -- a GUI for grating efficiency calculations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Run ``python xrtGrating.py`` from the checkout or open this file directly
-to compare laminar and blazed reflection gratings. Choose photon energy
+to compare laminar, multilayer and blazed gratings. Choose photon energy
 or grazing angle as the common horizontal axis.
 Double-click values in the tree to edit them, or a configuration title to
 rename it. Each configuration has its own range, materials, diffraction
@@ -63,6 +63,21 @@ MATERIALS = {
 }
 
 
+def parse_stack(text):
+    """Read bottom-to-top layer pairs in nm, including explicit vacuum gaps."""
+    if text.strip().lower() in ('', 'none'):
+        return ()
+    layers = []
+    for pair in text.split(','):
+        try:
+            name, width = pair.split()
+            medium = None if name.lower() == 'vacuum' else MATERIALS[name]()
+            layers.append((medium, 10*float(width)))
+        except (KeyError, ValueError):
+            raise ValueError('Enter layers from bottom to top, e.g. Cr 5, C 5 (nm).') from None
+    return layers
+
+
 class Scan:
     """Snapshot of a calculation. Only the GUI writes the result arrays."""
 
@@ -101,8 +116,8 @@ class Scan:
         self.rho = float(values['Lines/mm'])
         if not 0 < self.rho < np.inf:
             raise ValueError('Line density must be positive and finite.')
-        if values['Geometry'] == 'Laminar':
-            self.geometry = dict(depth=float(values['Depth (nm)'])*1e-6,
+        if values['Geometry'] in ('Laminar', 'Multilayer'):
+            self.geometry = dict(depth=float(values.get('Depth (nm)', 0))*1e-6,
                                  aspect=float(values['Land / period']))
         else:
             self.geometry = dict(
@@ -114,17 +129,29 @@ class Scan:
 
     def material(self):
         v = self.values
+        truncation = v['Fourier truncation']
+        truncation = None if truncation == 'auto' else int(truncation)
+        if v['Geometry'] == 'Multilayer':
+            preset = v['Stack preset'].lower()
+            counts = tuple(map(int, re.split(r'[,\s]+', v['Repeats'])))
+            if len(counts) != 1 and not (preset == 'custom' and len(counts) == 2):
+                raise ValueError('Use one repeat count, or two for custom stacks.')
+            return rm.MultilayerGrating(
+                substrate=MATERIALS[v['Substrate']](), preset=preset,
+                ridge=parse_stack(v['Ridge stack (nm)']),
+                groove=parse_stack(v['Groove stack (nm)']) if preset == 'custom' else None,
+                repeats=counts[0] if len(counts) == 1 else counts,
+                truncation=truncation)
         coating = v['Coating']
         roughness = float(v['RMS roughness (nm)'])
         if not 0 <= roughness < np.inf:
             raise ValueError('RMS roughness must be nonnegative and finite.')
-        truncation = v['Fourier truncation']
         return rm.Grating(
             substrate=MATERIALS[v['Substrate']](),
             coating=MATERIALS[coating]() if coating != 'None' else None,
             cThickness=10*float(v.get('Coating (nm)', 0)),
             surfaceRoughness=10*roughness,
-            truncation=None if truncation == 'auto' else int(truncation),
+            truncation=truncation,
             reducedSolver=v.get('Basis'),
             integrationTolerance=float(v.get('RK45 tolerance', 1e-5)))
 
@@ -189,7 +216,7 @@ class ScanWorker(qt.QObject):
 
             # Aim for updates every 0.2 s. run_parallel handles device
             # allocation and work-group sizing within each update.
-            size = 1 if material.reducedSolver is None else 16
+            size = 1 if scan.values.get('Solver') == 'RK45' else 16
             offset = 0
             seconds_per_point = 0.
             while offset < n and not scan.cancelled.is_set():
@@ -214,8 +241,12 @@ class PlotWidget(CurvePlotWidget):
     legend_options = dict(fontsize='small', ncol=2)
     fields = [
         ('Grating',),
-        ('Geometry', 'Laminar', ['Laminar', 'Blazed']),
+        ('Geometry', 'Laminar', ['Laminar', 'Blazed', 'Multilayer']),
         ('Substrate', 'Au', list(MATERIALS)),
+        ('Stack preset', 'Coated', ['Coated', 'Etched', 'Checkerboard', 'Custom']),
+        ('Ridge stack (nm)', 'Cr 5.25, C 5.25'),
+        ('Groove stack (nm)', 'C 5.25, Cr 5.25'),
+        ('Repeats', '50'),
         ('Coating', 'None', ['None', *MATERIALS]),
         ('Coating (nm)', '20'),
         ('RMS roughness (nm)', '0'),
@@ -292,7 +323,9 @@ class PlotWidget(CurvePlotWidget):
         qt.QMessageBox.about(self, 'xrtGrating', __doc__.split('\n\n', 1)[1] +
             '\nEnter orders separated by commas. Use inf for a semi-infinite '
             'laminar grating with a reduced solver. The automatic Fourier '
-            'truncation is 25 for reduced solvers and 15 for RK45. '
+            'truncation is 25 for reduced solvers, 15 for RK45 and 7 for '
+            'multilayers. For multilayers enter one repeat from the '
+            'substrate to vacuum, e.g. Cr 5, C 5 in nm. '
             'Δφ is the phase of s relative to p, in radians.')
 
     def add_plot(self, checked=False, source=None):
@@ -331,7 +364,17 @@ class PlotWidget(CurvePlotWidget):
         target.setToolTip('Select a local device or enter a ZMQ host:port.')
         values['Orders'].setToolTip('Comma-separated integers, e.g. 0, -1, -2, -3')
         values['Depth (nm)'].setToolTip('Enter inf for a semi-infinite grating.')
-        values['Fourier truncation'].setToolTip('auto uses 25 for Reduced and 15 for RK45.')
+        values['Fourier truncation'].setToolTip(
+            'auto uses 25 for Reduced, 15 for RK45 and ±7 for Multilayer.')
+        for side in ('Ridge', 'Groove'):
+            values[side+' stack (nm)'].setToolTip(
+                'Bottom to top, e.g. Cr 5, C 5. Use None for an empty stack. '
+                'Available materials: ' + ', '.join(MATERIALS) + ', vacuum')
+        values['Repeats'].setToolTip('Custom accepts separate counts for ridge, groove.')
+        self.tree_view.indexWidget(values['Stack preset'].index()).setToolTip(
+            'Coated follows the substrate relief. Etched removes the multilayer '
+            'between ridges. Checkerboard offsets equal layers by half a period. '
+            'Custom uses independent stacks on the ridge and groove.')
         buttons = self.tree_view.indexWidget(values['Curves'].index())
         buttons.layout().setContentsMargins(0, 3, 0, 3)
         for button in buttons.buttons:
@@ -420,8 +463,10 @@ class PlotWidget(CurvePlotWidget):
     def settings(self, root):
         """Use the same active fields for calculation and export."""
         fields = root.values
+        multilayer = fields['Geometry'].text() == 'Multilayer'
+        preset = fields['Stack preset'].text()
         laminar = fields['Geometry'].text() == 'Laminar'
-        reduced = fields['Solver'].text() == 'Reduced'
+        reduced = not multilayer and fields['Solver'].text() == 'Reduced'
         buttons = self.tree_view.indexWidget(fields['Curves'].index())
         s_only = reduced and fields['Basis'].text() == '4+4'
         if s_only and buttons.buttons[1].isEnabled():
@@ -435,11 +480,17 @@ class PlotWidget(CurvePlotWidget):
         axis = self.axis.currentText()
         root.ranges[axis] = fields['Scan range'].text()
         visible = {
-            'Depth (nm)': laminar, 'Land / period': laminar,
-            'Blaze (°)': not laminar, 'Antiblaze (°)': not laminar,
-            'Coating (nm)': fields['Coating'].text() != 'None',
+            'Depth (nm)': laminar or (multilayer and preset in ('Coated', 'Custom')),
+            'Land / period': laminar or multilayer,
+            'Blaze (°)': not (laminar or multilayer),
+            'Antiblaze (°)': not (laminar or multilayer),
+            'Stack preset': multilayer, 'Ridge stack (nm)': multilayer,
+            'Groove stack (nm)': multilayer and preset == 'Custom',
+            'Repeats': multilayer, 'Solver': not multilayer,
+            'Coating': not multilayer, 'RMS roughness (nm)': not multilayer,
+            'Coating (nm)': not multilayer and fields['Coating'].text() != 'None',
             ANGLE: axis == ENERGY, ENERGY: axis == ANGLE,
-            'Basis': reduced, 'RK45 tolerance': not reduced,
+            'Basis': reduced, 'RK45 tolerance': not (reduced or multilayer),
             'OpenCL target': fields['Backend'].text() != 'NumPy',
         }
         for name, show in visible.items():

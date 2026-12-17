@@ -16,6 +16,7 @@ reflectivity, transmittivity, refractive index, absorption coefficient etc.
     Multilayer
     Coated
     Grating
+    MultilayerGrating
     Crystal
     CrystalFcc
     CrystalDiamond
@@ -42,6 +43,9 @@ reflectivity, transmittivity, refractive index, absorption coefficient etc.
    :members: __init__
 .. autoclass:: Grating()
    :members: __init__, get_amplitude, get_amplitude_grating
+
+.. autoclass:: MultilayerGrating()
+   :members: __init__
 
 .. autoclass:: Crystal(Material)
    :members: __init__, get_Darwin_width, get_amplitude, get_amplitude_pytte,
@@ -88,7 +92,7 @@ __date__ = "6 Jul 2023"
 
 __all__ = ('Material', 'TXMMaterial', 'EmptyMaterial',
            'Multilayer', 'GradedMultilayer',
-           'Coated', 'Grating', 'Crystal', 'CrystalFcc',
+           'Coated', 'Grating', 'MultilayerGrating', 'Crystal', 'CrystalFcc',
            'CrystalDiamond', 'CrystalSi', 'CrystalFromCell',
            'Powder', 'CrystalHarmonics', 'MonoCrystal')
 
@@ -112,7 +116,7 @@ __allSectioned__ = collections.OrderedDict([
     ('Crystals', ('CrystalSi', 'CrystalDiamond', 'CrystalFcc',
                   'CrystalFromCell')),  # don't include 'Crystal'
     ('Layered', ('Coated', 'Multilayer', 'GradedMultilayer')),
-    ('Gratings', ('Grating',)),
+    ('Gratings', ('Grating', 'MultilayerGrating')),
     ('Volume', ('TXMMaterial',)),
     ('Advanced', ('Powder', 'CrystalHarmonics', 'MonoCrystal',
                   'EmptyMaterial'))
@@ -125,7 +129,7 @@ from .element import elementsList, Element, read_atomic_data
 from .material import Material
 from .volume import TXMMaterial
 from .multilayer import Multilayer, GradedMultilayer, Coated
-from .grating import Grating
+from .grating import Grating, MultilayerGrating
 from .crystal import Crystal
 from .crystals_basic import (
     CrystalFcc, CrystalDiamond, CrystalSi, CrystalFromCell, Powder,
