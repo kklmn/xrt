@@ -217,8 +217,22 @@ def opencl(d0, gradient, cb, ch, polarization, thickness, laue, transmitted,
     inputs = [np.ascontiguousarray(a, dtype=dtype) for a, dtype in (
         (d0, comp), (gradient, real), (cb, comp), (ch, comp),
         (polarization, real))]
+    kernel = 'get_amplitudes_pytte_reduced'
+    if laue and real == np.float32:
+        # The two polarizations share a large phase at each surface.
+        # Reduce it modulo 2*pi before rounding the ray data to FP32.
+        # Short intervals (including g = 0) never use the wing phases.
+        def surface_phase(d):
+            phase = np.divide(d.real**2 - d.imag**2, 4*gradient,
+                              out=np.zeros_like(gradient), where=gradient != 0)
+            return phase - (2*np.pi)*np.rint(phase/(2*np.pi))
+
+        entrance = surface_phase(d0)
+        exit_phase = surface_phase(d0-gradient*thickness)
+        inputs.append((entrance + 1j*exit_phase).astype(comp))
+        kernel = 'get_amplitudes_pytte_reduced_laue'
     outputs = [np.zeros(d0.size, dtype=comp) for _ in range(2)]
     return ucl.run_parallel(
-        'get_amplitudes_pytte_reduced',
+        kernel,
         [real(thickness), np.int32(laue), np.int32(transmitted)],
         inputs, [polynomials], outputs, None, dimension=d0.size, signal=signal)

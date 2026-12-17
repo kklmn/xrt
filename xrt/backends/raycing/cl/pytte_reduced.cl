@@ -7,6 +7,11 @@ typedef struct {
 } tt_fields;
 
 typedef struct {
+    int split;
+    tt_real first, last;  // Re(d^2)/(4g) modulo 2*pi at the two boundaries
+} tt_phases;
+
+typedef struct {
     tt_complex w, plus;
     tt_complex r, s;  // diffracted / forward for the two local modes
     tt_complex a, b;  // corrections to their integrated phases
@@ -76,17 +81,34 @@ static inline tt_modes tt_endpoint(tt_complex d, tt_real g, tt_complex B,
     return out;
 }
 
+// Evaluate d*w/(4g) using the pre-reduced phase of d^2. Choose s so
+// d + s*w is the larger factor, then d*w = s*(d^2 + d*C/(d + s*w)).
+static inline tt_complex tt_split_phase(tt_complex d, tt_complex w,
+                                       tt_complex C, tt_real g, tt_real base)
+{
+    tt_real s = dot(d, w) < 0 ? -ONE : ONE;
+    tt_complex square = (tt_complex)(base, d.x*d.y/(2*g));
+    return s*(square + prod_c(C, div_c(d, d+s*w))/(4*g));
+}
+
 static inline tt_fields tt_wing(tt_fields y, tt_complex d1, tt_complex d2,
                                 tt_real g, tt_complex B, tt_complex H,
-                                int laue, __constant const tt_real *coeff)
+                                int laue, tt_phases ph,
+                                __constant const tt_real *coeff)
 {
     tt_real sheet = (d1.x < 0 && d2.x < 0) ? -ONE : ONE;
     tt_complex C = -4*prod_c(B, H);
     tt_modes in = tt_endpoint(d1, g, B, C, sheet, coeff);
     tt_modes out = tt_endpoint(d2, g, B, C, sheet, coeff);
     tt_complex lp = tt_log(div_c(out.plus, in.plus));
-    tt_complex phase = tt_i(prod_c(d2, out.w) - prod_c(d1, in.w)
-                            + prod_c(C, lp))/(4*g) - HALF*lp;
+    tt_complex integral;
+    if (ph.split) {
+        integral = tt_split_phase(d2, out.w, C, g, ph.last)
+                 - tt_split_phase(d1, in.w, C, g, ph.first) + prod_c(C, lp)/(4*g);
+    } else {
+        integral = (prod_c(d2, out.w) - prod_c(d1, in.w) + prod_c(C, lp))/(4*g);
+    }
+    tt_complex phase = tt_i(integral) - HALF*lp;
     tt_complex a = phase + (out.a - in.a);
     tt_complex b = -phase + (out.b - in.b);
     tt_complex common = laue ? -HALF*tt_log(div_c(out.w, in.w))
@@ -177,7 +199,7 @@ static inline tt_fields tt_interval(tt_fields y, tt_complex d, tt_real g,
 
 static inline tt_complex tt_propagate(
         tt_complex d0, tt_real g, tt_complex B, tt_complex H,
-        tt_real thickness, int laue, int transmitted,
+        tt_real thickness, int laue, int transmitted, tt_phases ph,
         __constant const tt_real *coeff)
 {
     tt_real span = laue ? -thickness : thickness;
@@ -185,11 +207,11 @@ static inline tt_complex tt_propagate(
     tt_complex d1 = laue ? d0 : d0 - r2cmp(sweep);
     tt_complex d2 = laue ? d0 + r2cmp(sweep) : d0;
     tt_real root = sqrt(fabs(g));
-    tt_real start = 0, stop = 1;
+    tt_real start = 0, stop = 1, edge = 0;
     if (thickness*root > sqrt(TWO) && abs_c2(B) > 0 && abs_c2(H) > 0) {
         tt_complex bh = prod_c(B, H);
-        tt_real edge = laue ? sqrt(fmax((tt_real)0, 64*fabs(g) + 4*bh.x))
-                            : 2*sqrt(abs_c(bh)) + 8*root;
+        edge = laue ? sqrt(fmax((tt_real)0, 64*fabs(g) + 4*bh.x))
+                    : 2*sqrt(abs_c(bh)) + 8*root;
         tt_real left = clamp((-edge - d1.x)/sweep, (tt_real)0, ONE);
         tt_real right = clamp((edge - d1.x)/sweep, (tt_real)0, ONE);
         start = edge == 0 ? ONE : fmin(left, right);
@@ -197,12 +219,22 @@ static inline tt_complex tt_propagate(
     }
 
     tt_fields y = {cmp1, cmp0};
-    tt_complex dl = start == 1 ? d2 : d1 + r2cmp(sweep*start);
-    tt_complex dr = stop == 1 ? d2 : d1 + r2cmp(sweep*stop);
-    if (start > 0)
-        y = tt_wing(y, d1, dl, g, B, H, laue, coeff);
+    // Use the known detunings at internal boundaries. Reconstructing them
+    // from fractions of a long sweep loses precision near the far surface.
+    tt_complex dl = start == 1 ? d2 : d1;
+    tt_complex dr = stop == 0 ? d1 : d2;
+    if (start > 0 && start < 1)
+        dl.x = copysign(edge, -sweep);
+    if (stop > 0 && stop < 1)
+        dr.x = copysign(edge, sweep);
+    if (start > 0) {
+        tt_phases first = ph;
+        if (ph.split && start < 1)
+            first.last = (edge*edge - d1.y*d1.y)/(4*g);
+        y = tt_wing(y, d1, dl, g, B, H, laue, first, coeff);
+    }
     if (stop > start) {
-        tt_real width = span*(stop-start);
+        tt_real width = start == 0 && stop == 1 ? span : (dr.x-dl.x)/g;
         int n = max(1, (int)ceil(fabs(width)*root/sqrt(TWO)));
         tt_real h = width/n;
         for (int i = 0; i < n; ++i) {
@@ -210,8 +242,12 @@ static inline tt_complex tt_propagate(
             y = tt_interval(y, mid, g, B, H, h, laue);
         }
     }
-    if (stop < 1)
-        y = tt_wing(y, dr, d2, g, B, H, laue, coeff);
+    if (stop < 1) {
+        tt_phases last = ph;
+        if (ph.split && stop > 0)
+            last.first = (edge*edge - d1.y*d1.y)/(4*g);
+        y = tt_wing(y, dr, d2, g, B, H, laue, last, coeff);
+    }
     return transmitted ? y.u : y.v;
 }
 
@@ -225,6 +261,24 @@ __kernel void get_amplitudes_pytte_reduced(
     int i = get_global_id(0);
     tt_real g = gradient[i], p = polarization[i];
     tt_complex d = detuning[i], B = cb[i], H = ch_in[i];
-    amp_s[i] = tt_propagate(d, g, B, H, thickness, laue, transmitted, coeff);
-    amp_p[i] = tt_propagate(d, g, B*p, H*p, thickness, laue, transmitted, coeff);
+    tt_phases ph = {0, 0, 0};
+    amp_s[i] = tt_propagate(d, g, B, H, thickness, laue, transmitted, ph, coeff);
+    amp_p[i] = tt_propagate(d, g, B*p, H*p, thickness, laue, transmitted, ph, coeff);
+}
+
+// FP32 Laue only. Pass one additional pair of surface phases per ray.
+__kernel void get_amplitudes_pytte_reduced_laue(
+        tt_real thickness, int laue, int transmitted,
+        __global const tt_complex *detuning, __global const tt_real *gradient,
+        __global const tt_complex *cb, __global const tt_complex *ch_in,
+        __global const tt_real *polarization, __global const tt_complex *phases,
+        __constant const tt_real *coeff,
+        __global tt_complex *amp_s, __global tt_complex *amp_p)
+{
+    int i = get_global_id(0);
+    tt_real g = gradient[i], p = polarization[i];
+    tt_complex d = detuning[i], B = cb[i], H = ch_in[i];
+    tt_phases ph = {1, phases[i].x, phases[i].y};
+    amp_s[i] = tt_propagate(d, g, B, H, thickness, laue, transmitted, ph, coeff);
+    amp_p[i] = tt_propagate(d, g, B*p, H*p, thickness, laue, transmitted, ph, coeff);
 }
