@@ -7,7 +7,7 @@ import numpy as np
 def parse_hkl(text):
     """Read compact indices such as 1-11 or three separated integers."""
     text = text.strip().strip('()[]').strip()
-    parts = re.split(r'[,\s]+', text)
+    parts = re.split(r'[,;\s]+', text)
     if len(parts) == 1:
         parts = re.findall(r'[+-]?\d', text)
         if ''.join(parts) != text:

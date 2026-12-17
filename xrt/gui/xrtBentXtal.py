@@ -19,6 +19,11 @@ a GUI widget xrtBentXtal to calculate reflectivity curves of bent crystals with
 utilizing the power of modern GPUs. One can use this widget to conveniently
 study the influence of crystal type, bending radius, asymmetry angle, thickness
 and other parameters on reflectivity and compare multiple curves side by side.
+Choose a solver under **Calc Backend**. Use **Clone** to preserve the crystal,
+both bending radii and the scan while comparing the reduced NumPy or OpenCL
+solver with OpenCL RK45. Times exclude OpenCL setup. Flat crystals use the
+perfect-crystal formula with these backends.
+
 We include the CPU-based PyTTE code [PyTTE1]_ [PyTTE2]_ for reference and
 performance comparison. We also add the possibility to calculate transmitted
 amplitudes in Bragg geometry, missing in the original PyTTE, though this mode
@@ -37,6 +42,9 @@ __version__ = "1.0.1"
 __license__ = "MIT license"
 
 import os, sys; sys.path.append(os.path.join(*['..']*2))  # analysis:ignore
+from dataclasses import dataclass, field
+from threading import Event
+from types import SimpleNamespace
 import uuid
 import time
 import multiprocessing
@@ -53,6 +61,7 @@ from matplotlib.lines import Line2D
 from xrt.gui.commons import qt
 from xrt.gui.commons.curveplot import CurvePlotWidget
 
+from xrt.backends.raycing import myopencl as mcl
 from xrt.backends.raycing.pyTTE_x.elastic_tensors import CRYSTALS
 from xrt.gui.commons.crystalscan import parse_hkl, direction_cosines, prepare_tt
 from xrt.backends.raycing.pyTTE_x.pyTTE_rkpy_qt import CalculateAmplitudes
@@ -61,17 +70,27 @@ from xrt.backends.raycing.physconsts import CH
 path_to_xrt = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 
-try:
-    import pyopencl as cl  # analysis:ignore
-    import xrt.backends.raycing.myopencl as mcl
-    targetOpenCL = 'auto'
-    os.environ['PYOPENCL_COMPILER_OUTPUT'] = '1'
-    xrt_cl = mcl.XRT_CL(r'materials.cl', precisionOpenCL='float32',
-                        targetOpenCL=targetOpenCL)
-    isOpenCL = hasattr(xrt_cl, 'cl_precisionF')
-except (ImportError, OSError):  # OSError is here for rtfd.io
-    isOpenCL = False
+targetOpenCL = 'auto'
+isOpenCL = mcl.isOpenCL or ':' in targetOpenCL
 
+# Keep solver and precision together in the per-curve backend selector.
+BACKENDS = {
+    'Reduced NumPy': ('get_amplitude_pytte_numpy', None),
+    'RK45 OpenCL FP32': ('get_amplitude_pytte', 'float32'),
+    'Reduced OpenCL FP32': ('get_amplitude_pytte_opencl', 'float32'),
+    'RK45 OpenCL FP64': ('get_amplitude_pytte', 'float64'),
+    'Reduced OpenCL FP64': ('get_amplitude_pytte_opencl', 'float64'),
+}
+
+
+@dataclass(eq=False)
+class Scan:
+    backend: str
+    crystal: object
+    xaxis: np.ndarray
+    args: tuple
+    bending: dict
+    cancelled: Event = field(default_factory=Event)
 
 
 def run_calculation(params, progress_queue):
@@ -123,7 +142,8 @@ class PlotWidget(CurvePlotWidget):
                    'arcsec': r'arcsec',
                    'eV': r'eV'}
 
-    allBackends = ['auto', 'pyTTE']
+    request = qt.Signal(object)
+    legend_options = dict(fontsize='small', handlelength=1.4, handletextpad=0.5)
 
     allCurves = {'σ': '-', 'π': '--', 'σ*σ': '.-', 'π*π': '*--', 'Δφ': ':'}
 
@@ -143,7 +163,7 @@ class PlotWidget(CurvePlotWidget):
         ("Scan Range", "-80, 120", True),  # 10
         ("Scan Units", "urad", True, list(allUnits.keys())),  # 11
         ("Scan Points", "500", True),  # 12
-        ("Calc Backend", "auto", False, allBackends),  # 13
+        ("Calc Backend", "auto", False),  # 13
         ("Separator Plot", "Plot", False, '#dddddd'),  # 14
         ("Curve Color", "blue", False, allColors),  # 15
         ("Curves", ['σ', ], True, allCurves)  # 16
@@ -160,19 +180,33 @@ class PlotWidget(CurvePlotWidget):
         self.xlabel_base_e = r'$E - E_B$'
         self.axes.set_xlabel('{0} (µrad)'.format(self.xlabel_base_angle))
 
+        self.worker = AmpCalculator()
+        self.allBackends = ['auto', 'pyTTE', 'Reduced NumPy']
+        self.isFP64 = False
         if isOpenCL:
-            self.allBackends.append('xrtCL FP32')
-            self.matCL = xrt_cl
-            self.isFP64 = False
-            if hasattr(self.matCL, 'cl_ctx'):
-                for ctx in self.matCL.cl_ctx:
-                    for device in ctx.devices:
-                        if device.double_fp_config == 63:
-                            self.isFP64 = True
-                if ":" in targetOpenCL:
-                    self.isFP64 = True
-            if self.isFP64:
-                self.allBackends.append('xrtCL FP64')
+            try:
+                self.isFP64 = (':' in targetOpenCL or
+                               self.worker.context('auto').cl_precisionF == np.float64)
+            except (ImportError, OSError, RuntimeError) as error:
+                print(error)
+            else:
+                self.allBackends.extend(
+                    label for label, (_, precision) in BACKENDS.items()
+                    if precision and (precision == 'float32' or self.isFP64))
+
+        self.clone_button = qt.QPushButton("Clone")
+        self.clone_button.clicked.connect(self.clone_plot)
+        self.buttons_layout.insertWidget(1, self.clone_button)
+
+        self.running = {}
+        self.worker_thread = qt.QThread(self)
+        self.worker.moveToThread(self.worker_thread)
+        self.request.connect(self.worker.calculate)
+        self.worker.result.connect(self.receive)
+        self.worker.failed.connect(self.failed)
+        self.worker.progress.connect(self.scan_progress)
+        self.worker_thread.finished.connect(self.worker.deleteLater)
+        self.worker_thread.start()
 
         self.add_plot()
         self.resize(1100, 700)
@@ -232,7 +266,12 @@ class PlotWidget(CurvePlotWidget):
         msg.setWindowTitle(title)
         msg.exec_()
 
-    def add_plot(self):
+    def clone_plot(self):
+        source = self.selected_plot()
+        if source is not None:
+            self.add_plot(source=source)
+
+    def add_plot(self, checked=False, source=None):
         plot_uuid = uuid.uuid4()
         plots = []
         for k, v in self.allCurves.items():
@@ -248,27 +287,34 @@ class PlotWidget(CurvePlotWidget):
                 self.axes.add_line(line)
         self.plot_lines[plot_uuid] = plots
 
-        previousPlot = None
+        previousPlot = source
         plot_item = qt.QStandardItem()
+        plot_item.curves = None
+        plot_item.scan = None
+        plot_item.backend = ''
+        plot_item.elapsed = None
         plot_item.setFlags(plot_item.flags() | qt.Qt.ItemIsEditable)
         plot_item.plot_index = plot_uuid
         plot_item.skipRecalculation = False
         plot_item.prevUnits = "angle"
         plot_item.fwhms = [None for label in self.allCurves]
 
-        cbk_item = qt.QStandardItem()
-        cbk_item.setFlags(qt.Qt.NoItemFlags)
-        self.model.appendRow([plot_item, cbk_item])
+        plot_item.status = qt.QStandardItem()
+        plot_item.status.setEditable(False)
+        self.model.appendRow([plot_item, plot_item.status])
         plot_number = plot_item.row()
 
-        if plot_number > 0:
+        if plot_number > 0 and source is None:
             previousPlot = self.model.item(plot_number-1)
 
         for ii, params in enumerate(self.initParams):
             iname, ival, copyFromPrev = params[0:3]
             idata = params[3] if len(params) > 3 else None
+            if iname == "Calc Backend":
+                idata = self.allBackends
             if previousPlot is not None:
-                if copyFromPrev:
+                if copyFromPrev or (source is not None and
+                                    iname.startswith(("Bending", "Calc"))):
                     if iname == "Curves":
                         modelIndex = self.model.indexFromItem(
                             previousPlot.child(ii, 1))
@@ -276,14 +322,11 @@ class PlotWidget(CurvePlotWidget):
                         ival = w.getActive()
                     else:
                         ival = previousPlot.child(ii, 1).text()
-                else:
-                    if iname == "Curve Color":
-                        prevValue = previousPlot.child(ii, 1).text()
-                        prevIndex = self.allColors.index(prevValue)
-                        if prevIndex + 1 == len(self.allColors):
-                            ival = self.allColors[0]
-                        else:
-                            ival = self.allColors[prevIndex+1]
+                elif iname == "Curve Color":
+                    used = {self.get_color(self.model.item(i))
+                            for i in range(plot_number)}
+                    ival = next((c for c in self.allColors if c not in used),
+                                self.allColors[plot_number % len(self.allColors)])
 
             item_value = self.add_parameter(plot_item, iname, ival, idata)
 
@@ -294,7 +337,8 @@ class PlotWidget(CurvePlotWidget):
                 plot_name += "[{0}] flat".format(''.join(nameList))
                 item_value.prevList = nameList
             elif iname == "Scan Units":
-                if ival == 'eV':
+                if ival == 'eV' or source is not None:
+                    plot_item.prevUnits = "energy" if ival == 'eV' else "angle"
                     self.get_range_item(plot_item).limRads = copy.copy(
                         self.get_range_item(previousPlot).limRads)
                 else:
@@ -308,13 +352,24 @@ class PlotWidget(CurvePlotWidget):
                 for line in plots:
                     line.set_color(color)
 
-        plot_item.setText(plot_name)
+        plot_item.setText(source.text() if source is not None else plot_name)
         self.add_legend()
 
         plot_index = self.model.indexFromItem(plot_item)
         self.tree_view.expand(plot_index)
+        self.tree_view.setCurrentIndex(plot_index)
+        self.tree_view.scrollTo(plot_index, qt.QAbstractItemView.PositionAtTop)
 
-        self.calculate_amps_in_thread(plot_item)
+        if (source is not None and source.curves is not None and
+                source.scan is None and source.plot_index not in self.poolsDict):
+            plot_item.thetaB = source.thetaB
+            plot_item.d = source.d
+            plot_item.backend = source.backend
+            plot_item.elapsed = source.elapsed
+            plot_item.status.setText(source.status.text())
+            self.on_calculation_result((*source.curves, plot_number))
+        else:
+            self.calculate_amps_in_thread(plot_item)
 
     def findIndexFromText(self, text):
         for i, initParam in enumerate(self.initParams):
@@ -415,28 +470,21 @@ class PlotWidget(CurvePlotWidget):
                 param_value = item.text()
                 convFactor = self.allUnits[self.get_units(parent)]
 
-                xaxis, curS, curP = copy.copy(parent.curves)
-
                 if param_name == "hkl":
-                    if ',' not in param_value:
-                        hklList = list(param_value)
-                    else:
-                        hklList = [s.strip() for s in param_value.split(',')]
-                    try:
-                        test = [int(i) for i in hklList]  # analysis:ignore
-                        legit = test != [0, 0, 0]
-                    except Exception:
-                        legit = False
-                    if len(hklList) == 3 and legit:
-                        item.setText(', '.join(hklList))
-                        hklName = ''.join(hklList)
-                        prevName = ''.join(item.prevList)
-                        if prevName in parent.text():
-                            newText = parent.text().replace(prevName, hklName)
-                            parent.setText(newText)
-                        item.prevList = hklList
-                    else:
+                    hkl = parse_hkl(param_value)
+                    if not hkl or hkl == (0, 0, 0):
                         item.setText(', '.join(item.prevList))
+                        return
+                    hklList = list(map(str, hkl))
+                    normalized = ', '.join(hklList)
+                    if param_value != normalized:
+                        item.setText(normalized)
+                        return
+                    prevName = ''.join(item.prevList)
+                    if prevName in parent.text():
+                        parent.setText(parent.text().replace(prevName, ''.join(hklList)))
+                    item.prevList = hklList
+
                 elif (param_name.startswith("Thick") or
                       param_name.startswith("Asymm") or
                       param_name.startswith("Energy")):
@@ -477,24 +525,20 @@ class PlotWidget(CurvePlotWidget):
                         item.setText(item.prevValue)
                         return
                 elif param_name.startswith("Bending"):
-                    if param_value.startswith('inf'):
-                        if 'bent' in parent.text():
-                            newText = parent.text().replace('bent', 'flat')
-                            parent.setText(newText)
-                            item.prevValue = 'inf'
+                    try:
+                        radius = float(param_value)
+                    except ValueError:
+                        radius = 0.
+                    if not radius or np.isnan(radius):
+                        item.setText(item.prevValue)
+                        return
+                    item.prevValue = param_value
+                    radii = (parent.child(self.findIndexFromText(name), 1).text()
+                             for name in ("Bending Rm", "Bending Rs"))
+                    if all(np.isinf(float(r)) for r in radii):
+                        parent.setText(parent.text().replace('bent', 'flat'))
                     else:
-                        try:
-                            test = float(param_value)  # analysis:ignore
-                            legit = test != 0
-                        except Exception:
-                            legit = False
-                        if legit:
-                            item.prevValue = param_value
-                        else:
-                            item.setText(item.prevValue)
-                        if 'flat' in parent.text():
-                            newText = parent.text().replace('flat', 'bent')
-                            parent.setText(newText)
+                        parent.setText(parent.text().replace('flat', 'bent'))
 
                 if param_name not in ["Scan Range", "Scan Units",
                                       "Curve Color", "Curves"]:
@@ -536,8 +580,9 @@ class PlotWidget(CurvePlotWidget):
 
                     xaxis = np.linspace(xLimMin, xLimMax,
                                         self.get_scan_points(parent))
-                    for line in lines:
-                        line.set_xdata(xaxis)
+                    if parent.curves is not None:
+                        for line in lines:
+                            line.set_xdata(xaxis)
                     self.axes.set_xlim(xLimMin, xLimMax)
                     self.rescale_axes()
 
@@ -553,9 +598,8 @@ class PlotWidget(CurvePlotWidget):
                     self.add_legend()
                     self.canvas.draw()
 
-                else:
-                    self.on_calculation_result((xaxis, curS, curP,
-                                                parent.row()))
+                elif parent.curves is not None:
+                    self.on_calculation_result((*parent.curves, parent.row()))
 
     def theta2e(self, theta, plot_item):
         thetaIn = plot_item.thetaB + theta
@@ -584,6 +628,7 @@ class PlotWidget(CurvePlotWidget):
         context_menu.exec_(self.tree_view.viewport().mapToGlobal(point))
 
     def delete_plot(self, item):
+        self.cancel(item)
         plot_index = item.plot_index
         lines = self.plot_lines[plot_index]
 
@@ -609,6 +654,9 @@ class PlotWidget(CurvePlotWidget):
                 self, "Warning", "No plot selected for export")
             return
 
+        if root_item.curves is None or root_item.plot_index in self.poolsDict:
+            self.statusUpdate.emit(("No completed curve to export", 100))
+            return
         ind = self.findIndexFromText("Crystal")
         crystal = root_item.child(ind, 1).text()
         ind = self.findIndexFromText("Geometry")
@@ -653,96 +701,53 @@ class PlotWidget(CurvePlotWidget):
             f"Asymmetry: {asymmetry:.8g}°\tIn-plane rotation: {ipr:.8g}°\n"\
             f"Rm: {RmStr}\tRs: {RsStr}\n"\
             f"Energy: {energy}eV\tθ_B: {thetaB:.8g}°\n"\
-            f"Geometry: {geometry}\n"
+            f"Geometry: {geometry}\n"\
+            f"Backend: {root_item.backend}\n"
         header += "\t".join(outNames)
-        self.save_curve('xrtBentXtal', root_item.text(), outLines, header)
+        title = f'{root_item.text()} {root_item.backend}'
+        self.save_curve('xrtBentXtal', title, outLines, header, fmt='%#.12g')
+
+    def resolve_backend(self, requested, geometry, rm, rs):
+        if requested == 'pyTTE':
+            return requested
+        if np.isinf(rm) and np.isinf(rs):
+            return 'Perfect crystal'
+        if requested != 'auto':
+            return requested
+        if (geometry == 'Bragg transmitted' or
+                'RK45 OpenCL FP32' not in self.allBackends):
+            return 'pyTTE'
+        if geometry.startswith('Laue') and self.isFP64:
+            return 'RK45 OpenCL FP64'
+        return 'RK45 OpenCL FP32'
 
     def calculate_amplitudes(self, crystal, geometry, hkl, thickness,
-                             asymmetry,  radius, energy, npoints, limits,
-                             backendStr):  # Left here for debug purpose only
-        useTT = False
-        if backendStr == "auto":
-            if radius == "inf":
-                backend = "xrt"
-            elif geometry.startswith("B") and geometry.endswith("mitted"):
-                backend = "pytte"
-            elif isOpenCL:
-                useTT = True
-                backend = "xrtCL"
-                precision = "float64"
-                if geometry.startswith("B"):
-                    precision = "float32"
-            else:
-                backend = "pytte"
-        elif backendStr == "pyTTE":
-            backend = "pytte"
-        elif backendStr == "xrtCL FP32":
-            backend = "xrtCL"
-            precision = "float32"
-            useTT = True
-        elif backendStr == "xrtCL FP64":
-            backend = "xrtCL"
-            precision = "float64"
-            useTT = True
-        else:
-            return
-
-        hklList = parse_hkl(hkl)
-        crystalClass = getattr(rxtl, crystal)
-        crystalInstance = crystalClass(hkl=hklList, t=float(thickness),
-                                       geom=geometry,
-                                       useTT=useTT)
-
-        theta0 = crystalInstance.get_Bragg_angle(energy)
-        alpha = np.radians(float(asymmetry))
-
+                             asymmetry, radius, energy, npoints, limits,
+                             backendStr):
+        """Synchronous angular scan for debugging."""
+        if backendStr.startswith('xrtCL '):
+            backendStr = backendStr.replace('xrtCL ', 'RK45 OpenCL ')
+        backend = self.resolve_backend(backendStr, geometry, float(radius), np.inf)
+        instance = getattr(rxtl, crystal)(hkl=parse_hkl(hkl), t=float(thickness),
+                                         geom=geometry, useTT=backend in BACKENDS)
         if limits is None:
-            theta = np.linspace(-100, 100, npoints)*1e-6 + theta0
+            limits = (-100e-6, 100e-6)
+        offsets = np.linspace(limits[0], limits[-1], npoints)
+        theta = offsets + instance.get_Bragg_angle(energy)
+        alpha = np.radians(float(asymmetry))
+        args = self.incidence(geometry, energy, theta, alpha)
+        if backend in BACKENDS:
+            scan = Scan(backend, instance, offsets, args,
+                        dict(alphaAsym=alpha, Ry=float(radius)*1000.))
+            amplitudes, _ = AmpCalculator().solve(scan)
         else:
-            theta = np.linspace(limits[0], limits[-1], npoints) + theta0
+            amplitudes = instance.get_amplitude(*args)
+        return offsets, *amplitudes
 
-        if geometry.startswith("B"):
-            gamma0 = -np.sin(theta+alpha)
-            gammah = np.sin(theta-alpha)
-        else:
-            gamma0 = -np.cos(theta+alpha)
-            gammah = -np.cos(theta-alpha)
-        hns0 = np.sin(alpha)*np.cos(theta+alpha) -\
-            np.cos(alpha)*np.sin(theta+alpha)
+    @staticmethod
+    def incidence(geometry, energy, theta, phi):
+        return energy, *direction_cosines(geometry, theta, phi)
 
-        if backend == "xrtCL":
-            matCL = mcl.XRT_CL(r'materials.cl',
-                               precisionOpenCL=precision,
-                               targetOpenCL=targetOpenCL)
-            ampS, ampP = crystalInstance.get_amplitude_pytte(
-                    energy, gamma0, gammah, hns0, ucl=matCL, alphaAsym=alpha,
-                    Ry=float(radius)*1000.)
-#        elif backend == "pytte":
-#            geotag = 0 if geometry.startswith('B') else np.pi*0.5
-#            ttx = TTcrystal(crystal='Si', hkl=crystalInstance.hkl,
-#                            thickness=Quantity(float(thickness), 'mm'),
-#                            debye_waller=1, xrt_crystal=crystalInstance,
-#                            Rx=Quantity(float(radius), 'm'),
-#                            asymmetry=Quantity(alpha+geotag, 'rad'))
-#            tts = TTscan(constant=Quantity(E, 'eV'),
-#                         scan=Quantity(theta-theta0, 'rad'),
-#                         polarization='sigma')
-#            amps_calculator = TakagiTaupin(ttx, tts)
-#            integrationParams = amps_calculator.prepare_arrays()
-
-#            scan_tt_s = TakagiTaupin(ttx, tts)
-#            scan_tt_p = TakagiTaupin(ttx, ttp)
-#            scan_vector, Rs, Ts, ampS = scan_tt_s.run()
-#            scan_vector, Rp, Tp, ampP = scan_tt_p.run()
-        else:
-            ampS, ampP = crystalInstance.get_amplitude(
-                    energy, gamma0, gammah, hns0)
-#        return theta - theta0, abs(ampS)**2, abs(ampP)**2
-        return theta - theta0, ampS, ampP
-
-#    def calculate_amps_in_thread(self, crystal, geometry, hkl, thickness,
-#                                 asymmetry, radius, energy, npoints, limits,
-#                                 backendStr, plot_nr):
     def calculate_amps_in_thread(self, plot_item):
         ind = self.findIndexFromText("Crystal")
         crystal = plot_item.child(ind, 1).text()
@@ -769,64 +774,46 @@ class PlotWidget(CurvePlotWidget):
         backendStr = self.get_backend(plot_item)
         plot_nr = plot_item.row()
 
-        useTT = False
-        backend = "xrt"
-        precision = "float64"
+        self.cancel(plot_item)
+        Rm = float(Rm) or np.inf
+        Rs = float(Rs) or np.inf
+        backend = self.resolve_backend(backendStr, geometry, Rm, Rs)
+        plot_item.backend = backend
+        plot_item.elapsed = None
+        plot_item.curves = None
+        plot_item.fwhms = [None for _ in self.allCurves]
+        for line in self.plot_lines[plot_item.plot_index]:
+            line.set_data([], [])
+            line.set_visible(False)
+        self.add_legend()
+        self.canvas.draw_idle()
 
-        if float(Rm) == 0:
-            Rm = "inf"
-        if float(Rs) == 0:
-            Rs = "inf"
-
-        if backendStr == "auto":
-            if Rm == Rs == "inf":
-                backend = "xrt"
-            elif geometry == "Bragg transmitted":
-                backend = "pytte"
-            elif isOpenCL:
-                useTT = True
-                backend = "xrtCL"
-                if self.isFP64:
-                    precision = "float64"
-                else:
-                    precision = "float32"
-                if geometry.startswith("B"):
-                    precision = "float32"
-            else:
-                backend = "pytte"
-        elif backendStr == "pyTTE":
-            backend = "pytte"
+        if backend in BACKENDS and geometry == 'Bragg transmitted':
+            plot_item.status.setText('Requires pyTTE')
+            self.statusUpdate.emit(('Select pyTTE for bent Bragg transmission', 100))
+            return
+        if backendStr == 'pyTTE':
             if not raise_warning(
                     "Long Processing Time",
                     "The selected calculation mode may take a significant "
                     "amount of time to complete."):
+                plot_item.status.setText("Cancelled")
                 self.statusUpdate.emit(("Calculation cancelled", 100))
                 return
-        elif backendStr == "xrtCL FP32":
-            self.statusUpdate.emit(("Calculating on GPU", 0))
-            backend = "xrtCL"
-            precision = "float32"
-            useTT = True
-            if geometry.startswith("Laue"):
-                if not raise_warning(
-                        "Insifficient Precision",
-                        "Calculating Laue in FP32 may cause problems with "
-                        "convergence"):
-                    self.statusUpdate.emit(("Calculation cancelled", 100))
-                    return
-        elif backendStr == "xrtCL FP64":
-            self.statusUpdate.emit(("Calculating on GPU", 0))
-            backend = "xrtCL"
-            precision = "float64"
-            useTT = True
-        else:
-            return
+        elif (backendStr != 'auto' and backend.endswith('FP32') and
+              geometry.startswith('Laue')):
+            if not raise_warning("Limited precision",
+                                 "Laue calculations can lose accuracy in FP32. "
+                                 "Use FP64 when available."):
+                plot_item.status.setText("Cancelled")
+                self.statusUpdate.emit(("Calculation cancelled", 100))
+                return
 
         hklList = parse_hkl(hkl)
         crystalClass = getattr(rxtl, crystal)
         crystalInstance = crystalClass(hkl=hklList, t=float(thickness),
                                        geom=geometry,
-                                       useTT=useTT)
+                                       useTT=backend in BACKENDS)
 
         theta0 = crystalInstance.get_Bragg_angle(energy)
         plot_item.thetaB = theta0
@@ -848,22 +835,19 @@ class PlotWidget(CurvePlotWidget):
                     min(limits), max(limits), npoints) + theta0
             xaxis = theta - theta0
 
-        gamma0, gammah, hns0 = direction_cosines(geometry, theta, phi)
-
-        if backend == "xrtCL" and geometry == "Bragg transmitted":
-            self.statusUpdate.emit(
-                    ("Bragg transmitted not supported in OpenCL", 100))
-            return
-
-        if backend == "xrtCL":
-            self.amps_calculator = AmpCalculator(
-                    crystalInstance, xaxis, xenergy, gamma0, gammah,
-                    hns0, phi, ipr_rad, Rm, Rs, precision, plot_nr)
-            self.amps_calculator.progress.connect(self.update_progress_bar)
-            self.amps_calculator.result.connect(self.on_calculation_result)
-            self.amps_calculator.start()
-        elif backend == "pytte":
-            self.t0 = time.time()
+        args = self.incidence(geometry, xenergy, theta, phi)
+        if backend in BACKENDS:
+            bending = dict(alphaAsym=phi, inPlaneRotation=ipr_rad,
+                           Ry=Rm*1000., Rx=Rs*1000.)
+            scan = Scan(backend, crystalInstance, xaxis, args, bending)
+            self.running[scan] = plot_item
+            plot_item.scan = scan
+            plot_item.status.setText('Calculating…')
+            self.statusUpdate.emit((f'Calculating with {backend}', 0))
+            self.request.emit(scan)
+        elif backend == "pyTTE":
+            plot_item.started = time.perf_counter()
+            plot_item.status.setText('Calculating…')
             self.statusUpdate.emit(("Calculating on CPU", 0))
             plot_item.curves = copy.copy((xaxis,
                                          np.zeros(len(theta),
@@ -878,60 +862,95 @@ class PlotWidget(CurvePlotWidget):
                 'eV' if units == 'eV' else 'rad')
 
             progress_queue = multiprocessing.Manager().Queue()
-            self.poolsDict[plot_nr] = multiprocessing.Pool(
-                    processes=self.proc_nr)
-            self.tasks = []
+            pool = multiprocessing.Pool(processes=self.proc_nr)
+            timer = qt.QTimer(self)
+            self.poolsDict[plot_item.plot_index] = pool, timer
             a0i = 8 if units == 'eV' else 6
             for step in range(npoints):
                 args = integrationParams[:a0i]
                 args += [vec_arg[step] for vec_arg in integrationParams[a0i:]]
                 args += [isRefl, step, plot_nr]
 
-                task = self.poolsDict[plot_nr].apply_async(
-                        run_calculation, args=(args, progress_queue))
-                self.tasks.append(task)
-
-            self.timer = qt.QTimer()
-            self.timer.timeout.connect(
-                partial(self.check_progress, progress_queue))
-            self.timer.start(200)  # Adjust the interval as needed
+                pool.apply_async(run_calculation, args=(args, progress_queue))
+            timer.timeout.connect(
+                partial(self.check_progress, plot_item, progress_queue))
+            timer.start(200)
         else:
             try:
-                ampS, ampP = crystalInstance.get_amplitude(
-                        xenergy, gamma0, gammah, hns0)
+                ampS, ampP = crystalInstance.get_amplitude(*args)
             except ValueError as e:
                 print(e)
                 ampS = np.zeros_like(theta)
                 ampP = ampS
+            plot_item.status.setText(backend)
             self.statusUpdate.emit(("Ready", 100))
             self.on_calculation_result(
                     (xaxis, ampS, ampP, plot_nr))
 
-    def check_progress(self, progress_queue):
-        progress = None
+    def cancel(self, item):
+        if item.scan is not None:
+            item.scan.cancelled.set()
+            self.running.pop(item.scan, None)
+            item.scan = None
+        cpu = self.poolsDict.pop(item.plot_index, None)
+        if cpu:
+            pool, timer = cpu
+            timer.stop()
+            timer.deleteLater()
+            pool.terminate()
+
+    def completed(self, item, elapsed):
+        item.elapsed = elapsed
+        item.status.setText(f'{elapsed:.3f} s · {item.backend.replace(" OpenCL", "")}')
+        self.statusUpdate.emit((f'{item.backend} completed in {elapsed:.3f} s', 100))
+
+    @qt.Slot(object, tuple)
+    def scan_progress(self, scan, status):
+        if scan in self.running:
+            self.statusUpdate.emit(status)
+
+    @qt.Slot(object, object, float)
+    def receive(self, scan, amplitudes, elapsed):
+        item = self.running.pop(scan, None)
+        if item is not None:
+            item.scan = None
+            self.on_calculation_result((scan.xaxis, *amplitudes, item.row()))
+            self.completed(item, elapsed)
+
+    @qt.Slot(object, str)
+    def failed(self, scan, error):
+        item = self.running.pop(scan, None)
+        if item is not None:
+            item.scan = None
+            item.status.setText('Calculation failed')
+            self.statusUpdate.emit((error, 100))
+
+    def check_progress(self, plot_item, progress_queue):
+        if progress_queue.empty():
+            return
+        theta, curS, curP = plot_item.curves
         while not progress_queue.empty():
-            progress = 1
-            xp, aS, aP, plot_nr = progress_queue.get()
-            plot_item = self.model.item(plot_nr)
+            xp, aS, aP, _ = progress_queue.get()
             plot_item.curProgress += 1
-            theta, curS, curP = plot_item.curves
             curS[xp] = aS
             curP[xp] = aP
-
-        if progress is not None:
-            self.on_calculation_result((theta, curS, curP, plot_nr))
-            progressPercentage = 100*plot_item.curProgress/float(len(theta))
+        self.on_calculation_result((theta, curS, curP, plot_item.row()))
+        if plot_item.curProgress >= len(theta):
+            pool, timer = self.poolsDict.pop(plot_item.plot_index)
+            timer.stop()
+            timer.deleteLater()
+            pool.close()
+            self.completed(plot_item, time.perf_counter()-plot_item.started)
+        else:
             self.statusUpdate.emit(("Calculating on CPU",
-                                    progressPercentage))
-            if plot_item.curProgress >= len(theta):
-                self.statusUpdate.emit((
-                        "Calculation completed in {:.3f}s".format(
-                                time.time()-self.t0), 100))
-                self.timer.stop()
-                self.poolsDict[plot_nr].close()
-#        if not any(task.ready() is False for task in self.tasks):
-#            self.statusUpdate.emit(("Calculation completed in {:.3f}s".format(
-#                    time.time()-self.t0), 100))
+                                    100*plot_item.curProgress/len(theta)))
+
+    def closeEvent(self, event):
+        for row in range(self.model.rowCount()):
+            self.cancel(self.model.item(row))
+        self.worker_thread.quit()
+        self.worker_thread.wait()
+        super().closeEvent(event)
 
     def parse_limits(self, limstr):
         return np.array([float(pp) for pp in limstr.split(',')])
@@ -943,7 +962,6 @@ class PlotWidget(CurvePlotWidget):
 
         plot_item = self.model.item(plot_nr)
         plot_item.curves = copy.copy((theta, curS, curP))
-        unitsStr = self.get_units(plot_item)
         convFactor = self.allUnits[self.get_units(plot_item)]
         curveTypes = self.get_curve_types(plot_item)
         lines = self.plot_lines[plot_item.plot_index]
@@ -967,12 +985,6 @@ class PlotWidget(CurvePlotWidget):
             else:
                 fwhm = None
             fwhms.append(fwhm)
-            if fwhm is not None:
-                unit = self.allUnitsStr[unitsStr]
-                sp = '' if unit == '°' else ' '
-                t = '' if fwhm is None else\
-                    ": {0:#.3g}{1}{2}".format(fwhm/convFactor, sp, unit)
-                line.set_label("{0} {1}{2}".format(plot_item.text(), label, t))
 
             line.set_ydata(ydata)
             line.set_visible(curveType)
@@ -981,17 +993,15 @@ class PlotWidget(CurvePlotWidget):
 
         self.rescale_axes()
         self.update_thetaB(plot_item)
-
-        self.add_legend()
+        self.update_legend(plot_item)
         self.canvas.draw()
 
     def on_item_clicked(self, index):
         while index.parent().isValid():
             index = index.parent()  # of plot_item
-        if index.column() == 1:  # the empty cell near the plot title
-            return
-        plot_item = self.model.itemFromIndex(index)
-        self.update_thetaB(plot_item)
+        plot_item = self.model.item(index.row())
+        if hasattr(plot_item, 'thetaB'):
+            self.update_thetaB(plot_item)
         self.canvas.draw()
 
     def update_all_units(self, new_units):
@@ -1004,17 +1014,17 @@ class PlotWidget(CurvePlotWidget):
                 units_combo.setCurrentText(new_units)
 
     def update_legend(self, item):
-        plot_index = item.plot_index
-        for line, label, fwhm in zip(
-                self.plot_lines[plot_index], self.allCurves.keys(),
-                item.fwhms):
-            convFactor = self.allUnits[self.get_units(item)]
-            unitsStr = self.get_units(item)
-            unit = self.allUnitsStr[unitsStr]
-            sp = '' if unit == '°' else ' '
-            tt = '' if fwhm is None else\
-                ": {0:#.3g}{1}{2}".format(fwhm/convFactor, sp, unit)
-            line.set_label("{0} {1}{2}".format(item.text(), label, tt))
+        units = self.get_units(item)
+        unit = self.allUnitsStr[units]
+        space = '' if unit == '°' else ' '
+        title = item.text()
+        if item.backend and item.backend != 'Perfect crystal':
+            title += f' · {item.backend}'
+        for line, label, fwhm in zip(self.plot_lines[item.plot_index],
+                                     self.allCurves, item.fwhms):
+            width = '' if fwhm is None else (
+                f': {fwhm/self.allUnits[units]:#.3g}{space}{unit}')
+            line.set_label(f'{title} {label}{width}')
         self.add_legend()
 
     def update_thetaB(self, item):
@@ -1024,42 +1034,51 @@ class PlotWidget(CurvePlotWidget):
             '&nbsp;θ<sub>B</sub> = {0:.3f}°'.format(np.degrees(item.thetaB)))
 
 
-class AmpCalculator(qt.QThread):
-    progress = qt.Signal(tuple)
-    result = qt.Signal(tuple)
+class AmpCalculator(qt.QObject):
+    """Run array solvers serially and reuse each precision's OpenCL runner."""
+    progress = qt.Signal(object, tuple)
+    result = qt.Signal(object, object, float)
+    failed = qt.Signal(object, str)
 
-    def __init__(self, crystal, xaxis, energy, gamma0, gammah, hns0,
-                 alpha, ipr_rad, Rm, Rs, precision, plot_nr):
+    def __init__(self):
         super().__init__()
-        self.crystalInstance = crystal
-        self.xaxis = xaxis
-        self.energy = energy
-        self.gamma0 = gamma0
-        self.gammah = gammah
-        self.hns0 = hns0
-        self.alpha = alpha
-        self.ipr_rad = ipr_rad
-        self.Rm = Rm
-        self.Rs = Rs
-        self.precision = precision
-        self.plot_nr = plot_nr
+        self.contexts = {}
 
-    def run(self):
-        matCL = mcl.XRT_CL(r'materials.cl',
-                           precisionOpenCL=self.precision,
-                           targetOpenCL=targetOpenCL)
-        ampS, ampP = self.crystalInstance.get_amplitude_pytte(
-                self.energy, self.gamma0, self.gammah, self.hns0,
-                ucl=matCL, alphaAsym=self.alpha,
-                inPlaneRotation=self.ipr_rad,
-                autoLimits=False,
-                Ry=float(self.Rm)*1000.,
-                Rx=float(self.Rs)*1000.,
-                signal=self.progress)
-#        self.result.emit((self.dtheta, abs(ampS)**2, abs(ampP)**2,
-#                          self.plot_nr))
-        self.result.emit((self.xaxis, ampS, ampP,
-                          self.plot_nr))
+    def context(self, precision):
+        if precision in self.contexts:
+            return self.contexts[precision]
+        ucl = mcl.XRT_CL('materials.cl', precisionOpenCL=precision,
+                         targetOpenCL=targetOpenCL)
+        if not (ucl.useZMQ or ucl.cl_program):
+            raise RuntimeError(ucl.lastOpenCLError or 'OpenCL unavailable')
+        self.contexts[np.dtype(ucl.cl_precisionF).name] = ucl
+        return ucl
+
+    def solve(self, scan):
+        method, precision = BACKENDS[scan.backend]
+        kwargs = dict(scan.bending)
+        if precision:
+            kwargs['ucl'] = self.context(precision)
+            kwargs['signal'] = SimpleNamespace(emit=partial(self.progress.emit, scan))
+        if method == 'get_amplitude_pytte':
+            kwargs['autoLimits'] = False
+        solver = getattr(scan.crystal, method)
+        start = time.perf_counter()
+        amplitudes = solver(*scan.args, **kwargs)
+        return amplitudes, time.perf_counter()-start
+
+    @qt.Slot(object)
+    def calculate(self, scan):
+        if scan.cancelled.is_set():
+            return
+        try:
+            amplitudes, elapsed = self.solve(scan)
+            if not np.isfinite(amplitudes).all():
+                raise ValueError('The solver returned nonfinite amplitudes.')
+        except Exception as error:
+            self.failed.emit(scan, str(error))
+        else:
+            self.result.emit(scan, amplitudes, elapsed)
 
 
 #class StateButtons(qt.QFrame):

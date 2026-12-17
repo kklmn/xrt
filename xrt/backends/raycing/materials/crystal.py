@@ -712,6 +712,112 @@ class Crystal(Material):
         ttx = TTcrystal(**ttcrystal_kwargs)
         self.djparams = ttx.djparams
 
+    @staticmethod
+    def _pytte_coefficients(E, beamInDotNormal, beamOutDotNormal,
+                            beamInDotHNormal, h, chi0, chih, chih_):
+        """Common two-beam coefficients for RK45 and the gradient expansion."""
+        k = PI2 / (CH / E)
+        beta = abs(beamInDotHNormal) - 0.5*h/k
+        c0 = 0.5e4*k*chi0*(-1/beamInDotNormal+1/beamOutDotNormal)
+        ch = 0.5e4*k*chih/beamOutDotNormal
+        cb = -0.5e4*k*chih_/beamInDotNormal
+        g0 = -0.5e4*k*chi0/beamInDotNormal
+        return beta, c0, ch, cb, g0
+
+    def get_amplitude_pytte_numpy(
+            self, E, beamInDotNormal, beamOutDotNormal=None,
+            beamInDotHNormal=None, xd=None, yd=None,
+            alphaAsym=0., inPlaneRotation=None, Ry=None, Rx=None):
+        """Calculate s and p amplitudes with the sixth-order strain-gradient
+        expansion in NumPy. The geometry and units follow
+        :meth:`get_amplitude_pytte`. *Ry* and *Rx* are the meridional and
+        sagittal radii in mm. Angles are in radians and *E* is in eV.
+
+        The expansion assumes a linear depth dependence of the detuning.
+        All supplied rays are evaluated without an angular cutoff. As in
+        :meth:`get_amplitude_pytte`, flat crystals and Bragg transmission
+        use :meth:`get_amplitude`.
+        """
+        from . import pytte_reduced
+        return self._get_amplitude_pytte_reduced(
+            pytte_reduced.numpy, E, beamInDotNormal, beamOutDotNormal,
+            beamInDotHNormal, xd, yd, alphaAsym, inPlaneRotation, Ry, Rx)
+
+    def get_amplitude_pytte_opencl(
+            self, E, beamInDotNormal, beamOutDotNormal=None,
+            beamInDotHNormal=None, xd=None, yd=None,
+            alphaAsym=0., inPlaneRotation=None, Ry=None, Rx=None,
+            ucl=None, signal=None):
+        """OpenCL equivalent of :meth:`get_amplitude_pytte_numpy`.
+
+        Supply an XRT_CL runner for materials.cl as *ucl*. Its precision
+        applies to the propagation. FP64 is recommended for accurate phase
+        and Laue calculations. *signal* is passed to the OpenCL runner.
+        """
+        from . import pytte_reduced
+        if ucl is None:
+            raise ValueError("get_amplitude_pytte_opencl requires a materials.cl runner")
+        return self._get_amplitude_pytte_reduced(
+            pytte_reduced.opencl, E, beamInDotNormal, beamOutDotNormal,
+            beamInDotHNormal, xd, yd, alphaAsym, inPlaneRotation, Ry, Rx,
+            ucl=ucl, signal=signal)
+
+    def _get_amplitude_pytte_reduced(
+            self, solve, E, beamInDotNormal, beamOutDotNormal,
+            beamInDotHNormal, xd, yd, alphaAsym, inPlaneRotation, Ry, Rx,
+            **kwargs):
+        if beamOutDotNormal is None:
+            beamOutDotNormal = -np.asarray(beamInDotNormal)
+        if beamInDotHNormal is None:
+            beamInDotHNormal = beamInDotNormal
+        args = [E, beamInDotNormal, beamOutDotNormal, beamInDotHNormal]
+        local_d = hasattr(self, 'get_d') and xd is not None and yd is not None
+        if local_d:
+            args.extend((xd, yd))
+        rays = np.broadcast_arrays(*(np.asarray(a, dtype=float) for a in args))
+        shape = rays[0].shape
+        if not rays[0].size:
+            return np.empty(shape, complex), np.empty(shape, complex)
+        E, incident, outgoing, h_normal = (a.ravel() for a in rays[:4])
+        if local_d:
+            xd, yd = (a.ravel() for a in rays[4:])
+        laue = self.geom.startswith('Laue')
+        transmitted = self.geom.endswith('transmitted')
+        flat = all(r is None or np.isinf(r) for r in (Ry, Rx))
+        if flat or (transmitted and not laue):
+            result = self.get_amplitude(E, incident, outgoing, h_normal, xd, yd)
+            return tuple(a.reshape(shape) for a in result)
+
+        alpha = 0. if alphaAsym is None else alphaAsym
+        self.set_OE_properties(alpha, Ry, Rx, inPlaneRotation)
+        c1, c2, invR = self.djparams[:3]
+        phi = alpha + (np.pi/2 if laue else 0.)
+        thickness = 1e3 * (1. if self.t is None else self.t)
+        d = self.get_d(xd, yd) if local_d else self.d
+        h = PI2/d
+        chi0, chih, chih_ = self.get_F_chi(E, 0.5/d)[3:]
+        beta, c0, ch, cb, g0 = self._pytte_coefficients(
+            E, incident, outgoing, h_normal, h, chi0, chih, chih_)
+
+        # Project the linear displacement gradient along the incident ray,
+        # x = -z*cot(theta+phi), in the same surface convention as RK45.
+        theta = np.arcsin(abs(h_normal))
+        sp, cp = np.sin(phi), np.cos(phi)
+        sh, ch_cos = np.sin(theta-phi), np.cos(theta-phi)
+        hgh = h*1e4/outgoing
+        slope = hgh * (sp*sh*c2 - sp*ch_cos*invR + cp*sh*c1 +
+                       invR/np.tan(theta+phi)*(sp*sh - cp*ch_cos))
+        d0 = c0 + hgh*beta
+        polarization = np.cos(2*self.get_Bragg_angle(E))
+        result = solve(d0, slope, cb, ch, polarization, thickness, laue,
+                       transmitted, **kwargs)
+        factor = 1. if transmitted else np.sqrt(abs(outgoing/incident))
+        if laue:
+            # Restore the common phase removed from the two-beam system.
+            factor = factor * np.exp(
+                -1j*thickness*((d0-slope*thickness/2)/2-g0))
+        return tuple((a*factor).reshape(shape) for a in result)
+
     def get_amplitude_pytte(
             self, E, beamInDotNormal, beamOutDotNormal=None,
             beamInDotHNormal=None, xd=None, yd=None,
@@ -846,22 +952,9 @@ class Crystal(Material):
 
         # Step 2. Working with real angles
 
-        waveLength = CH / E  # wavelength in Angstrom [1e-7mm]
-        k = PI2 / waveLength  # in inverse Angstrom [1e7 1/mm]
-        beta = abs(beamInDotHNormal) - 0.5*h/k
-
-        # For solving ksi = Dh/D0
-#        c0 = 0.5e4*k*chi0*(1/abs(beamInDotNormal)+1/beamOutDotNormal)
-#        ch = 0.5e4*k*chih/beamOutDotNormal
-#        cb = 0.5e4*k*chih_/abs(beamInDotNormal)
-
-        c0 = 0.5e4*k*chi0*(-1/beamInDotNormal+1/beamOutDotNormal)
-        ch = 0.5e4*k*chih/beamOutDotNormal
-        cb = -0.5e4*k*chih_/beamInDotNormal
-
-        # For solving Y = D0
-        g0 = -0.5e4*k*chi0/beamInDotNormal  # to both kernels but used only by Laue
-        # gb = 0.5*k*chih_/beamInDotNormal  # Same as cb
+        beta, c0, ch, cb, g0 = self._pytte_coefficients(
+            E, beamInDotNormal, beamOutDotNormal, beamInDotHNormal,
+            h, chi0, chih, chih_)
 
         theta = np.arcsin(abs(beamInDotHNormal))
         alpha0 = theta+alphaAsym

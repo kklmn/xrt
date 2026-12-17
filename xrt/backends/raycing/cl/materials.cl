@@ -1614,6 +1614,11 @@ __kernel void get_amplitudes_pytte(const float c1,
     np_glo[ii] = (float)np;
 }
 
+// The host selects precision here, before the compiler expands includes.
+typedef float tt_real;
+typedef float2 tt_complex;
+#include "pytte_reduced.cl"
+
 __kernel void tt_bragg_plain_bent(
                   const int nLayers,
                   __global float2 *Wgrad_global,
