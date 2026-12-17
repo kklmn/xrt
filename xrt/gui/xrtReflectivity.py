@@ -14,6 +14,10 @@ surface or stack. A mirror has no rear face.
 Angles are measured from the surface. Bragg offsets refer to the lattice
 planes at the reference energy. Whole zone plates use the illuminated
 annulus at normal incidence. The radius scan uses r/R on the plate.
+
+Set a finite bending radius to compare the reduced crystal solver with
+pyTTE on NumPy or RK45 on OpenCL. Bent Bragg transmission uses pyTTE.
+Flat crystals use the perfect-crystal solution.
 """
 import sys
 from copy import copy
@@ -209,9 +213,14 @@ class Scan(gr.Scan):
         if (not np.all((theta > 0) & (theta <= np.pi/2))
                 or not np.all(self.directions[0] < 0)):
             raise ValueError('Check incidence and asymmetry for this crystal geometry.')
-        if self.bent and device and geom == 'Bragg transmitted':
-            raise ValueError('Choose NumPy for bent Bragg transmission.')
-        if self.bent and not device:
+        self.reduced = v.get('Solver') == 'Reduced'
+        if self.bent and (self.reduced or device):
+            if geom == 'Bragg transmitted':
+                raise ValueError('Bent Bragg transmission requires pyTTE.')
+            # The material API takes meridional Ry and sagittal Rx in mm.
+            self.bending = dict(alphaAsym=self.phi, inPlaneRotation=self.rotation,
+                                Ry=self.rm*1e3, Rx=self.rs*1e3)
+        elif self.bent:
             # pyTTE takes a scan relative to the Bragg condition.
             self.by_energy = self.axis in (ENERGY, WAVELENGTH, DE)
             if self.by_energy:
@@ -228,10 +237,13 @@ class Scan(gr.Scan):
         args = [self.energy[indices]] + [a[indices] for a in self.directions]
         if not self.bent:
             return crystal.get_amplitude(*args)
+        if self.reduced:
+            if ucl is None:
+                return crystal.get_amplitude_pytte_numpy(*args, **self.bending)
+            return crystal.get_amplitude_pytte_opencl(*args, ucl=ucl, **self.bending)
         if ucl is not None:
             return crystal.get_amplitude_pytte(
-                *args, alphaAsym=self.phi, inPlaneRotation=self.rotation,
-                Ry=self.rm*1e3, Rx=self.rs*1e3, autoLimits=False, ucl=ucl)
+                *args, autoLimits=False, ucl=ucl, **self.bending)
         from xrt.backends.raycing.pyTTE_x.pyTTE_rkpy_qt import CalculateAmplitudes
         split = 8 if self.by_energy else 6
         reflected = crystal.geom.endswith('reflected')
@@ -393,6 +405,9 @@ class PlotWidget(gr.PlotWidget):
             if source is not None:
                 value = (self.widget(source, key).getActive() if key == 'Curves'
                          else source.values[key].text())
+                if key == 'Solver':
+                    menu = self.widget(source, key)
+                    choices = [[menu.itemText(i) for i in range(menu.count())]]
             elif key == 'Scan range':
                 value = root.ranges[axis]
             if key == 'Curve Color':
@@ -578,6 +593,12 @@ class PlotWidget(gr.PlotWidget):
                 root.values[DENSITY[name]].setText(density(item.text().strip()))
             if name in ('Structure', 'Optical element', 'Output beam'):
                 self.switch_optic(root, name)
+            if name in ('Structure', 'Optical element', 'Backend'):
+                # Keep the selected method when switching the numerical backend.
+                cpu_crystal = (root.optic == 'Crystal' and
+                               root.values['Backend'].text() == 'NumPy')
+                self.widget(root, 'Solver').setItemText(
+                    1, 'pyTTE' if cpu_crystal else 'RK45')
             auto = root.text() == root.auto_name
             root.auto_name = self.default_name(root, root.values)
             if auto:
@@ -613,11 +634,15 @@ class PlotWidget(gr.PlotWidget):
         if crystal:
             active.update(('Crystal', 'hkl', 'Diffraction', 'Thickness (mm)', 'Asymmetry (°)',
                            'Bending Rm (m)', 'Bending Rs (m)'))
-            bent = any(v[key].lower() != 'inf' for key in ('Bending Rm (m)', 'Bending Rs (m)'))
+            bent = any(v[key].lower().lstrip('+-') not in ('inf', 'infinity')
+                       for key in ('Bending Rm (m)', 'Bending Rs (m)'))
+            solver = 'Perfect crystal'
             if bent:
                 active.add('Rotation (°)')
                 device = not (v['Diffraction'] == 'Bragg' and transmitted)
-            solver = 'Takagi–Taupin' if bent else 'Perfect crystal'
+                if device:
+                    active.add('Solver')
+                solver = 'Takagi–Taupin' if device else 'pyTTE'
         elif zone:
             active.update(('Zone material', 'Zone / period', 'Zone height (nm)'))
             if coated:
