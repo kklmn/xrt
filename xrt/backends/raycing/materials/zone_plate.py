@@ -1,0 +1,268 @@
+"""Diffraction from a single binary layer on an optional uniform support.
+
+Use a symmetric Fourier basis, a single patterned slab and an optional
+uniform support. All internal lengths are in angstroms. The substrate
+enters as two scalar boundary coefficients per harmonic and polarization.
+"""
+import numpy as np
+
+from .grating_multilayer import _SLICE_LIMIT, _slice
+from .grating_reduced import _land_modes, _transpose
+
+
+def _support(beta, chi, length, pols):
+    """Admittance seen by the zones and exit/entrance field of the support.
+
+    A forward and a reflected wave in a uniform membrane give this scalar
+    Fresnel match. The rear half-space is vacuum. Only decaying exponentials
+    occur, including for evanescent harmonics.
+    """
+    q = np.sqrt(beta**2 + chi[:, None])
+    q = np.where(q.imag < 0, -q, q)
+    if length is None:  # outgoing waves in a semi-infinite support
+        return np.stack([np.stack((q/(1+chi[:, None]) if tm else q,
+                                   np.zeros_like(q)), axis=1) for tm in pols], axis=1)
+    phase = 1j*length[:, None]*q
+    p = np.exp(phase)
+    odd = -0.5*np.expm1(2*phase)
+    even = 1-odd
+    result = []
+    for tm in pols:
+        eps = (1+chi[:, None]) if tm else 1.
+        y = q/eps
+        ratio = np.divide(odd, y, out=-1j*length[:, None]*eps*np.ones_like(q),
+                          where=y != 0)
+        den = even + beta*ratio
+        result.append(np.stack(((beta*even + y*odd)/den, p/den), axis=1))
+    return np.stack(result, axis=1)
+
+
+def _carrier(rays, chi, depth, truncation, real):
+    """Separate the vacuum phase before converting any ray data to FP32.
+
+    The spectrum of the land mask lies in [0, 1]. Bound the spectral
+    norm of L = U H / normal² - I for both polarizations, then choose
+    the degree of sqrt(I + L) and the scaling of the exponential.
+    A zero degree requests the general scattering solver instead.
+    """
+    normal, tangent, step, k = rays.T
+    shift = truncation*step
+    delta = abs(chi)
+    # In TM both ||U-I|| and ||I-epsilon^-1|| are <= delta/(1-delta).
+    contrast = delta/np.maximum(1-delta, 0.5)
+    h = shift*(2*abs(tangent)+shift) + contrast*np.maximum(
+        1., (abs(tangent)+shift)**2)
+    bound = (1+contrast)*h/normal**2 + contrast
+    phase = k*depth*normal
+    small = bound <= 0.0625
+    scale = np.maximum(bound[small], np.finfo(float).tiny)
+    degree = np.zeros_like(phase)
+    degree[small] = np.ceil(np.log(np.finfo(real).eps)/np.log(scale))
+    steps = np.ceil(np.log2(np.maximum(1., 8*phase*bound)))
+    return np.column_stack((np.cos(phase), np.sin(phase), degree, steps))
+
+
+def _forward(h, du, z, m, phase, length, degree, steps):
+    """Return the admittance Y and forward propagator P near normal incidence.
+
+    h = H - z² I and du = U - I. Form the small difference Q/z - I
+    directly, without subtracting nearly equal propagation constants.
+    """
+    eye = np.eye(h.shape[-1])
+    residual = h/(z*z) if du is None else du + (h+du @ h)/(z*z)
+    term = root = 0.5*residual
+    for j in range(2, degree+1):
+        term = ((1.5-j)/j)*(term @ residual)
+        root = root + term
+    y = z*(eye+root)
+    if m is not None:
+        y = m @ y
+
+    # Propagate exp(i k h (Q - z I)) - I by repeated doubling.
+    arg = 1j*np.ldexp(length, -steps)[:, None, None]*root
+    term = diff = arg
+    for j in range(2, 11):
+        term = (term @ arg)/j
+        diff = diff + term
+    for _ in range(steps):
+        diff = 2*diff + diff @ diff
+    return y, phase[:, None, None]*(eye+diff)
+
+
+def _match(a, b, beta, load, source, ref, reflect):
+    """Eliminate the upward wave at the bottom, then illuminate order 0.
+
+    With forward modes (a, b) = (Y, P). For the general scattering
+    representation they are reflection and transmission in reference
+    admittance ref. Both include all internal reflections.
+    """
+    eye = np.eye(a.shape[-1])
+    if ref is None:
+        up = np.linalg.solve(load*eye + a, (a-load*eye) @ b)
+        back = b @ up
+        lhs = beta*eye + a + (beta*eye-a) @ back
+        field = eye+back if reflect else b+up
+    else:
+        up = np.linalg.solve((load+ref)*eye + (load-ref)*a, (ref-load)*b)
+        back = a+b @ up
+        lhs = (beta+ref)*eye + (beta-ref)*back
+        field = eye+back if reflect else b+up+a @ up
+    result = (field @ np.linalg.solve(lhs, source))[:, :, 0]
+    if reflect:
+        result[:, len(eye)//2] -= 1
+    return result
+
+
+def _numpy(rays, chi, depth, selected, pols, mask, spectrum, carrier, support, reflect):
+    n = len(mask)
+    eye = np.eye(n)
+    result = np.empty((len(rays), len(pols), selected.shape[1]), complex)
+    tile = max(1, (4*1024**2)//(n*n*np.dtype(complex).itemsize))
+    for forward in (True, False):
+        rows = np.flatnonzero((carrier[:, 2] > 0) == forward)
+        for start in range(0, len(rows), tile):
+            ix = rows[start:start+tile]
+            normal, tangent, step, k = rays[ix].T
+            shift = step[:, None]*(np.arange(n)-n//2)
+            delta = -shift*(2*tangent[:, None]+shift)
+            z = normal[:, None, None]
+            beta = np.sqrt(z*z+delta[:, :, None]+0j)
+            value = chi[ix, None, None]
+            source = 2*z*eye[:, n//2:n//2+1]
+            for ipol, tm in enumerate(pols):
+                h = delta[:, :, None]*eye
+                if tm:
+                    eigen, vectors = spectrum
+                    g = vectors.T*(tangent[:, None]+shift)[:, None, :]
+                    f = value*eigen[:, None]
+                    h = h + _transpose(g) @ ((f/(1+f))*g)
+                    du = vectors @ ((f/(1+value-f))*vectors.T)
+                    m = eye - (value/(1+value))*mask
+                else:
+                    h = h + value*mask
+                    du = m = None
+                if forward:
+                    ref = None
+                    c, s, degree, steps = carrier[ix].T
+                    a, b = _forward(h, du, z, m, c+1j*s, k*depth*normal,
+                                    int(degree.max()), int(steps.max()))
+                else:
+                    # Near cutoffs retain the evanescent modes by scattering
+                    # matrix doubling, using the same finite-slice primitive.
+                    ref = np.sqrt(abs(beta).max(axis=1, keepdims=True)**2 + abs(value))
+                    u = eye+du if tm else None
+                    a, b, _ = _slice(k*depth, h+z*z*eye, u, ref, eye)
+                load = beta if support is None else support[ix, ipol, 0, :, None]
+                out = _match(a, b, beta, load, source, ref, reflect)
+                if support is not None and not reflect:
+                    out *= support[ix, ipol, 1]
+                result[ix, ipol] = np.take_along_axis(out, selected[ix], axis=1)
+    return result
+
+
+def _opencl(rays, chi, depth, selected, pols, mask, spectrum, carrier, support, reflect,
+            ucl, group_size):
+    real, comp = ucl.cl_precisionF, ucl.cl_precisionC
+    n = len(mask)
+    normal, tangent, step, _ = rays.T
+    limit = (n//2)*step
+    # Include the incident harmonic, even if the outer ones are at cutoff.
+    ref = np.sqrt(np.maximum(normal**2, abs(normal**2-limit**2) +
+                             2*limit*abs(tangent)) + abs(chi))
+    rays = np.column_stack((rays, ref, carrier))
+    table = np.concatenate((spectrum[0], spectrum[1].ravel())) if spectrum else [0.]
+    shape = (len(rays), len(pols), selected.shape[1])
+    kernel = 'get_amplitude_zone_plate'
+    dims = [np.int32(n), real(depth), np.int32(shape[2]), np.int32(pols[0]),
+            np.int32(len(pols)), real(_SLICE_LIMIT[real]), np.int32(support is not None),
+            np.int32(reflect)]
+    if support is None:
+        support = np.zeros(len(rays), dtype=comp)
+    size = np.dtype(comp).itemsize
+    workspace = (6*n*n + 3*n)*size
+    reply = ucl.run_parallel(
+        kernel, dims + [np.int32(0)],
+        [np.ascontiguousarray(rays, dtype=real),
+         np.ascontiguousarray(chi, dtype=comp),
+         np.ascontiguousarray(selected, dtype=np.int32),
+         np.ascontiguousarray(support, dtype=comp)],
+        [np.ascontiguousarray(mask, dtype=real), np.asarray(table, dtype=real)],
+        [np.empty(shape, dtype=comp)], dimension=len(rays),
+        workGroupSize=group_size, workGroupSizeHint=n*n,
+        scratchBytesPerPoint=size, localMemoryBytes=workspace,
+        localMemoryFallback=(dims + [np.int32(1)], workspace, size))
+    if isinstance(reply[0], str) and reply[0] == 'ERROR':
+        raise RuntimeError(reply[1])
+    return reply[0].reshape(shape)
+
+
+def solve(plate, energy, k, normal, tangent, density, orders, aspect, depth, pols, ucl):
+    """Solve one local period per ray and return only the requested orders."""
+    n = plate.truncation
+    modes = np.arange(-n, n+1)
+    norm = np.hypot(normal, tangent)
+    z, x = abs(normal)/norm, tangent/norm
+    step = 2*np.pi*1e-7*abs(density)/k
+    harmonic = np.where(density[:, None] < 0, -orders, orders)
+    shift = harmonic*step[:, None]
+    raw = normal[:, None]**2 - shift*(2*tangent[:, None] + shift)
+    exit2 = z[:, None]**2 - shift*(2*x[:, None] + shift)
+    active = (exit2 > 0) & (raw > 0)
+    out = np.zeros((len(k), len(pols), orders.shape[1]), complex)
+    rows = np.flatnonzero(active.any(axis=1))
+    if not rows.size:
+        return out
+
+    def contrast(medium):
+        chi = np.conj(medium.get_refractive_index(energy))**2 - 1
+        return np.broadcast_to(chi, k.shape)[rows]
+
+    reflect = plate.geom == 'reflected'
+    # A freestanding laminar relief has solid lands made of the substrate.
+    # A zone plate instead patterns the coating and centers each stripe.
+    centered = plate.kind == 'FZP'
+    chi = contrast(plate.coating if centered else plate.substrate)
+    rays = np.column_stack((z, x, step, k))[rows]
+    selected = n+harmonic[rows]
+    support = None
+    thickness = plate.substThickness
+    if thickness:
+        offset = step[rows, None]*modes
+        beta = np.sqrt(z[rows, None]**2-offset*(2*x[rows, None]+offset)+0j)
+        length = None if np.isinf(thickness) else k[rows]*thickness
+        support = _support(beta, contrast(plate.substrate), length, pols)
+
+    # Exact specular limit for zero relief or vacuum stripes.
+    empty = (depth == 0) | (chi == 0)
+    if empty.any():
+        zero = (selected[empty, None, :] == n)
+        if support is None:
+            if not reflect:
+                out[rows[empty]] = zero
+        else:
+            load, factor = support[empty, :, :, n].transpose(2, 0, 1)
+            incident = z[rows[empty], None]
+            flat = ((incident-load) if reflect else 2*incident*factor)/(incident+load)
+            out[rows[empty]] = flat[:, :, None]*zero
+
+    keep = ~empty
+    if keep.any():
+        mask = aspect*np.sinc(aspect*(modes[:, None]-modes))
+        spectrum = _land_modes(n, aspect) if 1 in pols else None
+        real = np.float64 if ucl is None else ucl.cl_precisionF
+        carrier = _carrier(rays[keep], chi[keep], depth, n, real)
+        args = (rays[keep], chi[keep], depth, selected[keep], pols, mask, spectrum,
+                carrier, None if support is None else support[keep], reflect)
+        out[rows[keep]] = (_numpy(*args) if ucl is None else
+                           _opencl(*args, ucl, plate.openCLWorkGroupSize))
+
+    if not np.isfinite(out).all():
+        raise FloatingPointError('Nonfinite zone plate amplitude')
+    phase = 1. if centered else np.exp(1j*np.pi*aspect*harmonic[rows])
+    if not reflect:
+        # Reference transmission to the incident plane wave in vacuum.
+        length = thickness + np.where(empty, 0., depth)
+        phase = phase*np.exp(-1j*k[rows]*z[rows]*length)[:, None]
+    flux = np.sqrt(np.sqrt(np.maximum(exit2[rows], 0.))/z[rows, None])
+    out[rows] *= np.where(active[rows], phase*flux, 0.)[:, None, :]
+    return np.conj(out) if reflect else out

@@ -5,19 +5,22 @@ from scipy import interpolate
 
 from ... import raycing
 from ..physconsts import CH
-from ..materials import EmptyMaterial, Grating
+from ..materials import EmptyMaterial, Grating, ZonePlate
 from .base import OE
 
 
 class NormalFZP(OE):
     """Circular Fresnel Zone Plate placed normally to incoming beam, as
     described in X-Ray Data Booklet, Section 4.4. The zones lie on the same flat
-    plane, they have a zero thickness and have transmittivity zero and one.
+    plane. A ZonePlate material calculates the complex diffraction efficiency
+    over the full aperture. A conventional FZP material uses the binary mask.
     The optical axis is the local Z axis.
 
     .. warning::
 
-        Do not forget to specify ``kind='FZP'`` in the material!"""
+        Use a ZonePlate material for order-resolved ray tracing (including
+        ``geom='reflected'`` for a focus on the incident side) or
+        ``kind='FZP'`` for the original open/opaque mask."""
 
     def __init__(self, *args, **kwargs):
         r"""
@@ -119,9 +122,25 @@ class NormalFZP(OE):
 
 #            self.drn = self.rn[1:] - self.rn[:-1]
 
+    def _zone_plate_rays(self, x, y, z):
+        """Use the gradient of the focusing phase, including on the axis."""
+        state = OE.rays_good(self, x, y, z)
+        r2 = x*x + y*y
+        good = (state == 1) & (r2 < self.rn[-1]**2)
+        state[~good] = self.lostNum
+        distance = np.sqrt(self.f**2 + r2[good])
+        wavelength = CH/self.E*1e-7
+        scale = -1/(wavelength*distance)
+        g = x[good]*scale, y[good]*scale, np.zeros_like(scale)
+        # Rationalize distance - f to preserve the phase near the center.
+        cycles = r2[good]/((distance+abs(self.f))*wavelength)
+        return state, g, cycles - (0. if self.isCentralZoneBlack else 0.5)
+
     def rays_good_gn(self, x, y, z):
         """Returns *state* value as inherited from :class:`OE`. The rays that
         fall inside the opaque zones are additionally considered as lost."""
+        if isinstance(self.material, ZonePlate):
+            return self._zone_plate_rays(x, y, z)[:2]
         locState = OE.rays_good(self, x, y, z)
         r = np.sqrt(x**2 + y**2)
         i = (self.r_to_i(r)).astype(int)
@@ -146,7 +165,9 @@ class GeneralFZP(OE):  # renamed from GeneralFZPin0YZ
 
     .. warning::
 
-        Do not forget to specify ``kind='FZP'`` in the material!"""
+        Use a ZonePlate material for order-resolved ray tracing. Place
+        the second focus on the incident side for ``geom='reflected'``.
+        For a binary aperture use ``kind='FZP'``."""
 
     def __init__(self, *args, **kwargs):
         """
@@ -167,7 +188,7 @@ class GeneralFZP(OE):  # renamed from GeneralFZPin0YZ
             self.pitch.
 
         *phaseShift*: float
-            The zones can be phase shifted, which affects the zone structure
+            The zones can be phase shifted in radians, which affects the zone structure
             but does not affect the focusing. if *phaseShift* is 0, the central
             zone is at the constructive interference.
 
@@ -254,14 +275,54 @@ class GeneralFZP(OE):  # renamed from GeneralFZPin0YZ
         if all([hasattr(self, val) for val in ['E', 'phaseShift']]):
             self.lambdaE = CH / self.E * 1e-7
             self.minHalfLambda = None
-            self.set_phase_shift(self.phaseShift)
 
     def set_phase_shift(self, phaseShift):
         self._phaseShift = phaseShift
-        if self.phaseShift:
-            self._phaseShift /= np.pi
+
+    def _zone_plate_rays(self, x, y, z):
+        """Differentiate the optical path on the surface, per ray.
+
+        The local origin fixes the phase reference independently of the
+        other rays in the batch. The first zone is open at zero phase shift.
+        """
+        state = super().rays_good(x, y, z)
+        xyz = np.array([x, y, z], dtype=float)
+        path = np.zeros_like(x, dtype=float)
+        gradient = np.zeros_like(xyz)
+        for focus in (self.f1, self.f2):
+            if isinstance(focus, str):
+                path += y*np.cos(self.grazingAngle)
+                gradient[1] += np.cos(self.grazingAngle)
+            else:
+                sign = focus[3] if len(focus) > 3 else 1.
+                point = np.asarray(focus[:3])[:, None]
+                delta = xyz-point
+                distance = np.linalg.norm(delta, axis=0)
+                path += sign*np.sum(xyz*(xyz-2*point), axis=0)/(
+                    distance+np.linalg.norm(point))
+                gradient += sign*delta/distance
+        cycles = path/self.lambdaE
+        gradient /= self.lambdaE
+        if self.vorticity:
+            sine = np.sin(self.grazingAngle)
+            radius2 = x*x + (sine*y)**2
+            charge = self.vorticity/(2*np.pi)
+            cycles += charge*np.arctan2(sine*y, x)
+            angular = np.divide(charge*sine, radius2, out=np.zeros_like(path),
+                                where=radius2 > 0)
+            gradient[0] -= angular*y
+            gradient[1] += angular*x
+        state[(state == 1) & (cycles >= self.N/2)] = self.lostNum
+        good = state == 1
+        # Project onto the local surface tangent plane.
+        normal = self.local_n(x, y)[-3:]
+        dot = sum(a*b for a, b in zip(gradient, normal))
+        g = tuple((dot*b-a)[good] for a, b in zip(gradient, normal))
+        return state, g, cycles[good] - 0.5*(1+self.phaseShift/np.pi)
 
     def rays_good_gn(self, x, y, z):
+        if isinstance(self.material, ZonePlate):
+            return self._zone_plate_rays(x, y, z)[:2]
         locState = super().rays_good(x, y, z)
         good = locState == 1
         if isinstance(self.f1, str):
@@ -280,7 +341,7 @@ class GeneralFZP(OE):  # renamed from GeneralFZPin0YZ
         phi = np.arctan2(y[good]*np.sin(self.grazingAngle), x[good]) / np.pi
         if self.minHalfLambda is None:
             self.minHalfLambda = halfLambda.min()
-        halfLambda -= self.minHalfLambda + self.phaseShift - phi*self.vorticity
+        halfLambda -= self.minHalfLambda + self.phaseShift/np.pi - phi*self.vorticity
         zone = np.ones_like(x, dtype=np.int32) * (self.N+2)
         zone[good] = np.floor(halfLambda).astype(np.int32)
 #        N = 0
@@ -382,7 +443,7 @@ class ProfiledGrating(OE):
             gNormal[1])
         beamInDotG = (incoming[0]*gNormal[0] + incoming[1]*gNormal[1] +
                       incoming[2]*gNormal[2]) / rho
-        if getattr(material, 'reducedSolver', None) == '4+4':
+        if getattr(material, 'reducedSolver', None) == '4+4' and np.isinf(material.substThickness):
             # Only the smaller projection is restricted to TE.
             geometry['polarization'] = ('s',)
         return material.get_amplitude_grating(

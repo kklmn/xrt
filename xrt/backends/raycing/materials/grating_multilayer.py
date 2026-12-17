@@ -116,9 +116,13 @@ def _join(top, bottom, eye):
             f + _transpose(e) @ c @ inv @ e)
 
 
-def _load(cell, y, eye):
+def _load(cell, y, eye, transmission):
+    """Eliminate the common face once for both outgoing fields."""
     a, b, c = cell
-    return a + b @ np.linalg.solve(eye - y @ c, y @ _transpose(b))
+    down = np.linalg.solve(eye - c @ y, _transpose(b))
+    if transmission is not None:
+        transmission = transmission @ down
+    return a + b @ (y @ down), transmission
 
 
 def _slice(length, h, u, ref, eye):
@@ -150,7 +154,7 @@ def _slice(length, h, u, ref, eye):
     return a, b, a
 
 
-def _numpy(rays, chi, layers, selected, pols, mask, spectrum):
+def _numpy(rays, chi, layers, selected, pols, mask, spectrum, support, transmit):
     n = len(mask)
     eye = np.eye(n)
     modes = np.arange(n) - n//2
@@ -162,9 +166,10 @@ def _numpy(rays, chi, layers, selected, pols, mask, spectrum):
         shift = step[:, None]*modes
         b2 = normal[:, None]**2 - shift*(2*tangent[:, None] + shift)
         beta = np.sqrt(b2+0j)[:, :, None]
-        substrate = chi[block, 1, None]
-        sub = np.sqrt(b2+substrate)
-        sub = np.where(sub.imag < 0, -sub, sub)
+        if support is None:
+            substrate = chi[block, 1, None]
+            sub = np.sqrt(b2+substrate)
+            sub = np.where(sub.imag < 0, -sub, sub)
         ref = np.sqrt(np.max(abs(b2), axis=1) + np.max(abs(chi[block]), axis=1))
         ref = ref[:, None, None]
         d = eye*b2[:, :, None]
@@ -172,8 +177,13 @@ def _numpy(rays, chi, layers, selected, pols, mask, spectrum):
             if tm:
                 eigen, vectors = spectrum
                 g = vectors.T*(tangent[:, None] + shift)[:, None, :]
-            load = (sub/(1+substrate) if tm else sub)[:, :, None]
+            if support is None:
+                load = (sub/(1+substrate) if tm else sub)[:, :, None]
+            else:
+                load = support[block, ipol, 0, :, None]
             y = eye*((ref-load)/(ref+load))
+            transmission = ((eye+y)*support[block, ipol, 1, :, None]
+                            if transmit else None)
             cell = None
             for width, land, groove, repeat in layers:
                 a = chi[block, land, None, None]
@@ -192,38 +202,46 @@ def _numpy(rays, chi, layers, selected, pols, mask, spectrum):
                 cell = slab if cell is None else _join(slab, cell, eye)
                 while repeat:
                     if repeat & 1:
-                        y = _load(cell, y, eye)
+                        y, transmission = _load(cell, y, eye, transmission)
                     repeat >>= 1
                     cell = _join(cell, cell, eye) if repeat else None
 
             # Match the loaded stack to vacuum for illumination in order 0.
             lhs = (ref+beta)*eye + (beta-ref)*y
             field = np.linalg.solve(lhs, (2*normal[:, None]*eye[n//2])[:, :, None])
-            reflected = ((eye+y) @ field)[:, :, 0] - eye[n//2]
-            result[block, ipol] = np.take_along_axis(reflected, selected[block], axis=1)
+            if transmit:
+                outgoing = (transmission @ field)[:, :, 0]
+            else:
+                outgoing = ((eye+y) @ field)[:, :, 0] - eye[n//2]
+            result[block, ipol] = np.take_along_axis(outgoing, selected[block], axis=1)
     return result
 
 
-def _opencl(rays, chi, layers, selected, pols, mask, spectrum, ucl, group_size):
+def _opencl(rays, chi, layers, selected, pols, mask, spectrum, support, transmit,
+            ucl, group_size):
     real, comp = ucl.cl_precisionF, ucl.cl_precisionC
     n = len(mask)
     normal, tangent, step, _ = rays.T
     limit = (n//2)*step
     b2 = normal**2 - limit**2
-    ref = np.sqrt(abs(b2) + 2*limit*abs(tangent) + np.max(abs(chi), axis=1))
+    ref = np.sqrt(np.maximum(normal**2, abs(b2)+2*limit*abs(tangent)) +
+                  np.max(abs(chi), axis=1))
     widths, *plan = zip(*layers)
     table = np.concatenate((spectrum[0], spectrum[1].ravel())) if spectrum else [0.]
     shape = (len(rays), len(pols), selected.shape[1])
     dims = [np.int32(v) for v in (n, len(layers), chi.shape[1], shape[2],
                                   pols[0], len(pols))]
-    dims.append(real(_SLICE_LIMIT[real]))
+    dims.extend([real(_SLICE_LIMIT[real]), np.int32(support is not None), np.int32(transmit)])
+    if support is None:
+        support = np.zeros(len(rays), dtype=comp)
     size = np.dtype(comp).itemsize
-    workspace = (10*n*n + 3*n)*size
+    workspace = ((10+transmit)*n*n + 3*n)*size
     reply = ucl.run_parallel(
         'get_amplitude_grating_multilayer', dims + [np.int32(0)],
         [np.ascontiguousarray(np.column_stack((rays, ref)), dtype=real),
          np.ascontiguousarray(chi, dtype=comp),
-         np.ascontiguousarray(selected, dtype=np.int32)],
+         np.ascontiguousarray(selected, dtype=np.int32),
+         np.ascontiguousarray(support, dtype=comp)],
         [np.asarray(widths, dtype=real), np.ascontiguousarray(np.transpose(plan), dtype=np.int32),
          np.ascontiguousarray(mask, dtype=real), np.asarray(table, dtype=real)],
         [np.empty(shape, dtype=comp)], dimension=len(rays),
@@ -236,7 +254,16 @@ def _opencl(rays, chi, layers, selected, pols, mask, spectrum, ucl, group_size):
 
 
 def solve(grating, energy, k, normal, tangent, density, orders, aspect, depth, pols, ucl):
-    materials, layers, height = _plan(grating, depth)
+    from .grating import MultilayerGrating
+    if isinstance(grating, MultilayerGrating):
+        materials, layers, height = _plan(grating, depth)
+    else:
+        # One conformal coating on a finite laminar relief.
+        from .grating_layers import _layers
+        height = grating.cThickness
+        materials = [None, grating.substrate, grating.coating]
+        layers = [(width, int(land), int(groove), 1)
+                  for width, land, groove in _layers(depth, height, 1, 2)]
     chi = np.zeros((len(k), len(materials)), complex)
     for j, medium in enumerate(materials[1:], 1):
         chi[:, j] = np.conj(medium.get_refractive_index(energy))**2 - 1
@@ -258,7 +285,15 @@ def solve(grating, energy, k, normal, tangent, density, orders, aspect, depth, p
     mask = aspect*np.sinc(aspect*(modes[:, None]-modes))
     spectrum = _land_modes(n, aspect) if 1 in pols else None
     rays = np.column_stack((z, x, step, k))
-    args = rays[keep], chi[keep], layers, n+harmonic[keep], pols, mask, spectrum
+    transmit = grating.geom == 'transmitted'
+    support = None
+    if np.isfinite(grating.substThickness):
+        from .zone_plate import _support
+        offset = step[keep, None]*modes
+        beta = np.sqrt(z[keep, None]**2-offset*(2*x[keep, None]+offset)+0j)
+        support = _support(beta, chi[keep, 1], k[keep]*grating.substThickness, pols)
+    args = (rays[keep], chi[keep], layers, n+harmonic[keep], pols, mask, spectrum,
+            support, transmit)
     if ucl is None:
         out[keep] = _numpy(*args)
     else:
@@ -267,6 +302,11 @@ def solve(grating, energy, k, normal, tangent, density, orders, aspect, depth, p
         raise FloatingPointError('Nonfinite multilayer grating amplitude')
     # Restore the same groove origin, reference plane and flux as Grating.
     beta = np.sqrt(np.maximum(exit2, 0.))
-    phase = np.pi*aspect*harmonic - (k*height)[:, None]*(z[:, None]+beta)
+    phase = np.pi*aspect*harmonic
+    if transmit:
+        phase -= (k*z*(height+depth+grating.substThickness))[:, None]
+    else:
+        phase -= (k*height)[:, None]*(z[:, None]+beta)
     factor = np.exp(1j*phase)*np.sqrt(beta/z[:, None])
-    return np.conj(out*np.where(active, factor, 0.)[:, None, :])
+    out *= np.where(active, factor, 0.)[:, None, :]
+    return out if transmit else np.conj(out)

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Diffraction amplitudes of a locally periodic reflection grating."""
+"""Locally periodic diffraction amplitudes of gratings and zone plates."""
 
 from operator import index
 
@@ -40,7 +40,7 @@ def _pack_tangent_projections(tangents, laminar, cotBlaze, cotAntiblaze):
 
 
 class Grating(Coated):
-    """Material of a laminar or blazed reflection grating.
+    """Material of a laminar or blazed reflection or transmission grating.
 
     An OE supplies the groove shape and local line density. For a standalone
     calculation pass those inputs explicitly to :meth:`get_amplitude`.
@@ -49,10 +49,20 @@ class Grating(Coated):
     def __init__(self, coating=None, cThickness=0., substrate=None,
                  surfaceRoughness=0., substRoughness=0., name='',
                  truncation=None, integrationTolerance=1e-5,
-                 openCLWorkGroupSize='auto', reducedSolver=None, **kwargs):
+                 openCLWorkGroupSize='auto', reducedSolver=None,
+                 geom='reflected', substThickness=None, **kwargs):
         """
         *coating*, *substrate*: instance of :class:`Material`
-            Groove coating (optional) and substrate.
+            Groove coating (optional) and substrate. Element symbols also work.
+
+        *geom*: 'reflected' or 'transmitted'
+            Select the outgoing beam in vacuum. The substrate below the
+            groove bottoms has thickness *substThickness* in Å, in addition
+            to the relief. Omission means a semi-infinite substrate for
+            reflection and zero residual thickness for transmission.
+            Specify a finite thickness to compare both beams of the same
+            grating. Finite bases use the symmetric Fourier slab solver for
+            laminar profiles and RK45 for blazed profiles.
 
         *cThickness*, *surfaceRoughness*, *substRoughness*: float
             Vertical coating thickness and RMS roughnesses in Å. The coating
@@ -100,8 +110,18 @@ class Grating(Coated):
         """
         if 'numpySolver' in kwargs:
             raise TypeError("Grating no longer accepts numpySolver. The full solver uses RK45.")
+        def resolve(value):
+            # Keep beamline names and UUID references for normalize_ref.
+            if isinstance(value, str) and len(value) <= 2:
+                from . import elemental
+                element = getattr(elemental, value, None)
+                if isinstance(element, type) and hasattr(element, 'get_refractive_index'):
+                    return element()
+            return value
+
         super().__init__(
-            coating=coating, cThickness=cThickness, substrate=substrate,
+            coating=resolve(coating), cThickness=cThickness, substrate=resolve(substrate),
+            geom=geom, substThickness=substThickness,
             surfaceRoughness=surfaceRoughness, substRoughness=substRoughness,
             name=name, **kwargs)
         if truncation is None:
@@ -122,6 +142,31 @@ class Grating(Coated):
                 self.integrationTolerance <= 0:
             raise ValueError('integrationTolerance must be positive and finite')
 
+    @property
+    def geom(self):
+        return self._geom
+
+    @geom.setter
+    def geom(self, value):
+        if value not in ('reflected', 'transmitted'):
+            raise ValueError("geom must be 'reflected' or 'transmitted'")
+        self._geom = value
+
+    @property
+    def substThickness(self):
+        if self._baseThickness is None:
+            return np.inf if self.geom == 'reflected' and self.substrate is not None else 0.
+        return self._baseThickness
+
+    @substThickness.setter
+    def substThickness(self, value):
+        thickness = None if value is None else float(value)
+        if thickness is not None and not thickness >= 0:
+            raise ValueError('substThickness must be nonnegative')
+        if self.geom == 'transmitted' and thickness == np.inf:
+            raise ValueError('Transmission requires a finite substThickness')
+        self._baseThickness = thickness
+
     def get_amplitude(self, E, beamInDotNormal, fromVacuum=True, *, rho=None,
                       order=1, ucl=None, polarization=('s', 'p'), **geometry):
         """Return complex s and p amplitudes.
@@ -133,7 +178,8 @@ class Grating(Coated):
         a positive finite groove depth.
         *E*, *beamInDotNormal* and *rho* broadcast over scan points. A sequence
         of diffraction *order*s adds a leading axis to each amplitude array.
-        The squared magnitude is the power fraction in that reflected order.
+        The squared magnitude is the power fraction in the selected beam.
+        Transmitted phase is relative to vacuum propagation to the exit face.
 
         *polarization* selects ``('s',)``, ``('p',)`` or the default ``('s', 'p')``.
         With a single polarization, both amplitude outputs contain its result.
@@ -148,6 +194,14 @@ class Grating(Coated):
             if isinstance(self, MultilayerGrating):
                 raise ValueError('Multilayer gratings require rho and a laminar profile')
             polarizations = _polarization_indices(polarization)
+            if self.geom == 'transmitted' and np.isinf(self.substThickness):
+                raise ValueError('Transmission requires a finite substThickness')
+            if self.substrate is not None and np.isfinite(self.substThickness):
+                if not fromVacuum:
+                    raise ValueError('Grating diffraction requires incidence from vacuum')
+                return self.get_amplitude_grating(
+                    E, beamInDotNormal, 1., 0, depth=0., aspect=0.5, ucl=ucl,
+                    polarization=polarization)
             if self.coating is None or not fromVacuum:
                 if self.substrate is None:
                     ones = np.ones_like(E, dtype=complex)
@@ -179,7 +233,17 @@ class Grating(Coated):
         """
         polarizations = _polarization_indices(polarization)
         stacked = isinstance(self, MultilayerGrating)
-        if stacked:
+        plate = isinstance(self, ZonePlate)
+        finite = np.isfinite(self.substThickness)
+        if self.geom == 'transmitted' and not finite:
+            raise ValueError('Transmission requires a finite substThickness')
+        if plate:
+            depth = self.cThickness*1e-7 if depth is None else depth
+            aspect = self.aspect if aspect is None else aspect
+            if not np.isfinite(depth) or self.coating is None:
+                raise ValueError('Specify a zone coating and a finite height')
+            self._check_support()
+        elif stacked:
             if blaze is not None or antiblaze is not None:
                 raise ValueError('Multilayer gratings require a laminar profile')
             depth = self.substrate_depth(depth)
@@ -194,8 +258,10 @@ class Grating(Coated):
         if laminar and blaze is None and antiblaze is None:
             if not (depth >= 0 and 0 < aspect < 1):
                 raise ValueError('Laminar gratings require depth >= 0 and 0 < aspect < 1')
-            if not stacked and self.reducedSolver is None and depth == 0:
+            if not (stacked or plate or finite) and self.reducedSolver is None and depth == 0:
                 raise ValueError('RK45 requires positive groove depth')
+            if finite and np.isinf(depth):
+                raise ValueError('A finite substrate requires finite groove depth')
             if self.reducedSolver is None and np.isinf(depth):
                 raise ValueError('Infinite depth requires a reducedSolver')
         elif blazed and depth is None and aspect is None:
@@ -210,7 +276,7 @@ class Grating(Coated):
         else:
             raise ValueError('Specify depth and aspect, or blaze and antiblaze')
 
-        if self.substrate is None:
+        if not plate and self.substrate is None:
             raise ValueError('Grating diffraction requires a substrate')
         if not np.isfinite(self.cThickness) or self.cThickness < 0 or \
                 (self.coating is None and self.cThickness > 0):
@@ -223,7 +289,7 @@ class Grating(Coated):
                 or np.any(np.abs(order) > self.truncation)):
             raise ValueError('Diffraction orders must be integers within truncation')
         order = order.astype(int)
-        if self.reducedSolver is not None:
+        if self.reducedSolver is not None and not finite:
             if blazed and (not cotBlaze or not cotAntiblaze):
                 raise ValueError('Vertical facets require RK45 (reducedSolver=None)')
             if self.reducedSolver == '4+4' and polarizations != (0,):
@@ -238,7 +304,7 @@ class Grating(Coated):
             np.asarray(E, dtype=float), np.asarray(beamInDotNormal, dtype=float),
             np.asarray(rho, dtype=float), np.asarray(beamInDotG, dtype=float))
         if not all(np.all(np.isfinite(a)) for a in (E, beamInDotNormal, rho, beamInDotG)) \
-                or np.any(E <= 0) or np.any(rho == 0):
+                or np.any(E <= 0) or (not plate and np.any(rho == 0)):
             raise ValueError('Expected positive energies, nonzero densities and finite directions')
         rayShape = E.shape
         if perRay:
@@ -277,8 +343,11 @@ class Grating(Coated):
         # The differential equations use exp(i*k*r - i*omega*t).
         rayEnergy = E.ravel()[rays]
         materialEnergy = rayEnergy[:1] if calculator else rayEnergy
-        if stacked:
-            from .grating_multilayer import solve
+        if stacked or plate or (finite and laminar):
+            if plate or (not stacked and not self.cThickness):
+                from .zone_plate import solve
+            else:
+                from .grating_multilayer import solve
             values = solve(
                 self, materialEnergy, rayEnergy / CHBAR, beamInDotNormal.ravel()[rays],
                 beamInDotG.ravel()[rays], rho.ravel()[rays], requested[:, rays].T,
@@ -299,7 +368,7 @@ class Grating(Coated):
         gammaG = beamInDotG.ravel()[rays]
         norm = np.hypot(gamma0, gammaG)
         cosAlpha, sinAlpha = abs(gamma0)/norm, gammaG/norm
-        if self.reducedSolver is not None:
+        if self.reducedSolver is not None and not finite:
             values, retry = solve_reduced(
                 solver, self.truncation, aspect, ns**2 - 1,
                 cosAlpha, sinAlpha, norm, PI2*1e-7*density/k, requested[:, rays].T,
@@ -366,6 +435,11 @@ class Grating(Coated):
             grooveDepth = period / (cotBlaze + cotAntiblaze)
             valley = grooveDepth * cotAntiblaze
         dimensions = np.column_stack((k, period, grooveDepth, valley))
+        support = None
+        if finite:
+            from .zone_plate import _support
+            support = _support(beta/k[:, None], ns**2-1,
+                               k*self.substThickness, (0, 1))
 
         # OpenCL returns only the requested orders. The cutoff solver
         # matches the complete basis before selecting the same rows.
@@ -379,25 +453,34 @@ class Grating(Coated):
             chosen[:, onDevice] = self.get_amplitude_grating_opencl(
                 dimensions[onDevice], material, kx[onDevice], beta[onDevice],
                 betaSub[onDevice], *geometry, ucl=ucl, selected=selected[onDevice],
-                sharedMaterial=calculator, polarizations=polarizations)
+                sharedMaterial=calculator, polarizations=polarizations,
+                load=None if support is None else support[onDevice, :, 0])
         if np.any(onHost):
-            reflected = self.get_amplitude_grating_numpy(
+            fields = self.get_amplitude_grating_numpy(
                 dimensions[onHost], permittivities[onHost], kx[onHost],
                 beta[onHost], betaSub[onHost], cutoff[onHost], *geometry,
-                polarizations=polarizations)
+                polarizations=polarizations,
+                load=None if support is None else support[onHost, :, 0])
 
-            chosen[:, onHost] = np.take_along_axis(reflected, selected[None, onHost], axis=2)
+            chosen[:, onHost] = np.take_along_axis(fields, selected[None, onHost], axis=2)
 
         # Normalize in xrt's phase convention.
         normal = beta.real[:, N]
-        phase = np.exp(-1j*(betaOut + normal[:, None])*cThickness)
         flux = np.sqrt(betaOut / normal[:, None])
-        if roughness:
-            nSurface = nc if cThickness else ns
-            normalIndex = np.sqrt(nSurface**2 - sinAlpha**2).real
-            flux *= np.exp(
-                -2*(k*roughness)**2 * abs(sinAlpha)*normalIndex)[:, None]
-        values = np.conj(chosen * phase * flux)
+        if self.geom == 'transmitted':
+            length = grooveDepth+cThickness+self.substThickness
+            phase = np.exp(-1j*normal*length)[:, None]
+            factors = support[:, polarizations, 1, :].transpose(1, 0, 2)
+            exitField = np.take_along_axis(factors, selected[None, :, :], axis=2)
+            values = chosen * exitField * phase * flux
+        else:
+            phase = np.exp(-1j*(betaOut + normal[:, None])*cThickness)
+            if roughness:
+                nSurface = nc if cThickness else ns
+                normalIndex = np.sqrt(nSurface**2 - sinAlpha**2).real
+                flux *= np.exp(
+                    -2*(k*roughness)**2 * abs(sinAlpha)*normalIndex)[:, None]
+            values = np.conj(chosen * phase * flux)
         values = np.where(propagating, values, 0).transpose(0, 2, 1)
         amplitudes[:, :, rays] = values
         return result()
@@ -405,7 +488,7 @@ class Grating(Coated):
     def get_amplitude_grating_opencl(
             self, dimensions, permittivities, kx, beta, betaSub, laminar, cThickness,
             cotBlaze, cotAntiblaze, tangents, *, ucl, selected=None, sharedMaterial=False,
-            polarizations=(0, 1)):
+            polarizations=(0, 1), load=None):
         """Pack the grating inputs for xrt's shared OpenCL runner."""
         clFloat, clComplex = ucl.cl_precisionF, ucl.cl_precisionC
         nr, nm = kx.shape
@@ -421,10 +504,16 @@ class Grating(Coated):
         if not nr or not orderCount:
             return result.transpose(1, 0, 2)
 
+        transmit = self.geom == 'transmitted'
+        if load is not None:
+            # The growth bound still uses betaSub. Append the two effective
+            # interface admittances of the finite support for initialization.
+            betaSub = np.column_stack((betaSub, load.reshape(nr, 2*nm)))
         scalarArgs = [
             np.int32(nm), np.int32(orderCount), clFloat(cThickness),
             clFloat(cotBlaze), clFloat(cotAntiblaze),
-            clFloat(self.integrationTolerance), np.int32(sharedMaterial)]
+            clFloat(self.integrationTolerance), np.int32(sharedMaterial),
+            np.int32(load is not None), np.int32(transmit)]
         slicedROArgs = [np.ascontiguousarray(arg, dtype=dtype) for arg, dtype in (
             (dimensions, clFloat), (kx, clFloat), (beta, clComplex),
             (betaSub, clComplex), (selected, np.int32))]
@@ -444,7 +533,7 @@ class Grating(Coated):
         else:
             kernels = ('get_amplitude_grating_blazed_te', 'get_amplitude_grating_blazed_tm')
         requestedKernels = tuple(kernels[pol] for pol in polarizations)
-        scratchBytes = (29*nm*nm + 2*(2*nm-1) + 3*nm)*complexBytes
+        scratchBytes = (29*nm*nm + 2*(2*nm-1) + 3*nm + transmit*nm*orderCount)*complexBytes
         result, status = ucl.run_parallel(
             requestedKernels, scalarArgs + [np.int32(1)],
             slicedROArgs, nonSlicedROArgs, [result, status], dimension=nr,
@@ -473,7 +562,8 @@ class Grating(Coated):
 
     def get_amplitude_grating_numpy(
             self, dimensions, permittivities, kx, beta, betaSub, cutoff, laminar,
-            cThickness, cotBlaze, cotAntiblaze, tangents, *, polarizations=(0, 1)):
+            cThickness, cotBlaze, cotAntiblaze, tangents, *, polarizations=(0, 1),
+            load=None):
         """Propagate the selected polarizations with RK45 on the CPU."""
         from scipy.integrate import solve_ivp
 
@@ -489,6 +579,7 @@ class Grating(Coated):
         initialOperator = np.eye(2*nm, dtype=complex)
         tolerance = self.integrationTolerance
 
+        transmit = self.geom == 'transmitted'
         amplitudes = np.empty((2, len(dimensions), nm), dtype=complex)
         cosSquared, cosSin = tangents[:, coeffIndex]
         for i, ((k, period, grooveDepth, valley), (epsSub, epsCoat, invSub, invCoat)) in enumerate(
@@ -532,7 +623,8 @@ class Grating(Coated):
                 alphaSquared = np.diag(kxi**2)
                 # In vacuum the scaled companion has admittance beta/k for
                 # both polarizations. In the substrate TM divides by eps.
-                admittance = betaSubi / k / (epsSub if polarization else 1)
+                admittance = (betaSubi / k / (epsSub if polarization else 1)
+                              if load is None else load[i, polarization])
                 waveAdmittance = betaBasis / k
 
                 def field_derivative(height, fields):
@@ -559,6 +651,8 @@ class Grating(Coated):
                 # Bound growth in each transfer before applying the S matrix.
                 # Constant laminar layers also reuse their differential matrix.
                 reflection = np.zeros_like(identity)
+                if transmit:
+                    through = identity
                 for lower, upper in zip(interfaces[:-1], interfaces[1:]):
                     middle = lower + (upper-lower)/2
                     matrix = field_derivative(middle, initialOperator)
@@ -620,7 +714,12 @@ class Grating(Coated):
                             down, up = vacuumTransfer
                         down = down[:, :nm] + down[:, nm:] @ reflection
                         up = up[:, :nm] + up[:, nm:] @ reflection
-                        reflection = np.linalg.solve(down.T, up.T).T
+                        if transmit:
+                            # The same boundary elimination carries both fields.
+                            both = np.linalg.solve(down.T, np.vstack((up, through)).T).T
+                            reflection, through = both[:nm], both[nm:]
+                        else:
+                            reflection = np.linalg.solve(down.T, up.T).T
                         admittance = waveAdmittance
 
                 """Match the vacuum waves and normalize the selected orders."""
@@ -632,15 +731,97 @@ class Grating(Coated):
                     incoming = -2*betai*identity[:, N]
                     down = np.linalg.lstsq(
                         normal - betai[:, None]*field, incoming, rcond=None)[0]
-                    reflected = field @ down - identity[:, N]
+                    outgoing = through @ down if transmit else field @ down - identity[:, N]
                 else:
-                    reflected = reflection[:, N]
-                amplitudes[polarization, i] = reflected
+                    outgoing = (through if transmit else reflection)[:, N]
+                amplitudes[polarization, i] = outgoing
 
         if len(polarizations) == 1:
             pol = polarizations[0]
             amplitudes[1-pol] = amplitudes[pol]
         return amplitudes
+
+
+class ZonePlate(Grating):
+    """Finite binary transmission zones, with an optional uniform membrane.
+
+    Assign to a NormalFZP or GeneralFZP to trace a diffraction order over the
+    full aperture. For an ideal open/opaque mask use Material(kind='FZP').
+    """
+
+    hiddenParams = Grating.hiddenParams | {
+        'surfaceRoughness', 'substRoughness', 'integrationTolerance',
+        'reducedSolver'}
+
+    def __init__(self, coating='Au', cThickness=1000., substrate=None,
+                 substThickness=None, aspect=0.5, truncation=7,
+                 openCLWorkGroupSize='auto', name='', geom='transmitted', **kwargs):
+        """
+        *coating* and *substrate* accept element symbols or Material instances.
+        *cThickness* is the patterned coating height in Å (default 100 nm).
+        *substThickness* is the uniform support thickness in Å. Omit the
+        support for freestanding zones. For a reflective plate set
+        *geom* to 'reflected'. Its substrate is semi-infinite unless
+        *substThickness* is supplied. *aspect* is the material fraction
+        of one period. Gaps and exterior half-spaces are vacuum.
+        The solver retains harmonics from -truncation through +truncation
+        for both polarizations. Increase truncation to check convergence.
+        """
+        if coating is None or not 0 <= cThickness < np.inf or not 0 < aspect < 1:
+            raise ValueError('Specify a coating, finite cThickness >= 0 and 0 < aspect < 1')
+        unexpected = kwargs.keys() - {'bl', 'uuid'}
+        if unexpected:
+            raise TypeError('Unexpected zone plate parameters: ' + ', '.join(sorted(unexpected)))
+        super().__init__(coating=coating, cThickness=cThickness,
+                         substrate=substrate, substThickness=substThickness,
+                         geom=geom, name=name,
+                         truncation=truncation, openCLWorkGroupSize=openCLWorkGroupSize,
+                         **kwargs)
+        self.kind = 'FZP'
+        self.aspect = float(aspect)
+        self._check_support()
+
+    def _check_support(self):
+        if (self.geom == 'transmitted' and np.isinf(self.substThickness)) or (
+                (self.substrate is None) != (self.substThickness == 0)):
+            raise ValueError('Specify a substrate with a positive finite substThickness '
+                             'or omit both for a freestanding zone plate')
+
+    def get_amplitude(self, E, beamInDotNormal=1., fromVacuum=True, *, rho=None,
+                      order=1, beamInDotG=None, polarization=('s', 'p'),
+                      perRay=False, calculator=False, ucl=None):
+        """Return complex, flux-normalized s and p amplitudes for *geom*.
+
+        *E* is in eV. *rho* counts complete zone pairs per mm.
+        At the optical axis, zero density gives the large-period limit.
+        The origin is the center
+        of a material stripe. Reflection is referenced to the coating top.
+        Transmission is relative to vacuum propagation to the exit face.
+        At normal incidence s is along a stripe, p across it.
+        Oblique incidence uses the same local 2D projection as Grating.
+        *order* adds a leading axis for a sequence, unless *perRay* selects
+        one order per ray. A single polarization is returned in both outputs.
+        Pass a materials.cl runner as *ucl* for OpenCL, otherwise use NumPy.
+
+        Example for 30 nm outer zones and a 200 nm gold structure::
+
+            plate = ZonePlate('Au', cThickness=2000.)
+            s, p = plate.get_amplitude(1000., rho=1/60e-6, order=[-1, 0, 1])
+
+        For a supported plate with 100 nm of silicon below the zones::
+
+            plate = ZonePlate('Au', cThickness=2000., substrate='Si',
+                              substThickness=1000.)
+            s, p = plate.get_amplitude(1000., rho=1/60e-6, order=1)
+            efficiency = (abs(s)**2 + abs(p)**2)/2  # local, unpolarized
+        """
+        if rho is None or not fromVacuum:
+            raise ValueError('Zone plate diffraction requires rho and incidence from vacuum')
+        return self.get_amplitude_grating(
+            E, beamInDotNormal, rho, order, beamInDotG=beamInDotG,
+            polarization=polarization, perRay=perRay, calculator=calculator, ucl=ucl)
+
+    get_amplitudes = get_amplitude
 
 
 class MultilayerGrating(Grating):
@@ -654,11 +835,11 @@ class MultilayerGrating(Grating):
 
     hiddenParams = Grating.hiddenParams | {
         'coating', 'cThickness', 'surfaceRoughness', 'substRoughness',
-        'substThickness', 'geom', 'integrationTolerance', 'reducedSolver'}
+        'integrationTolerance', 'reducedSolver'}
 
     def __init__(self, substrate=None, ridge=(), groove=None, repeats=1,
                  preset='coated', truncation=7, openCLWorkGroupSize='auto',
-                 name='', **kwargs):
+                 name='', geom='reflected', substThickness=None, **kwargs):
         """
         *substrate*, *ridge*, *groove*
             Substrate material and bottom-to-top sequences of
@@ -675,6 +856,11 @@ class MultilayerGrating(Grating):
             'custom' accepts independent sequences at an arbitrary *depth*,
             including empty grooves. Omitted *depth* means zero for coated
             and custom stacks. Phase is referenced to the substrate ridge.
+
+        *geom*, *substThickness*
+            Select reflection or transmission as in Grating. The residual
+            substrate thickness below the patterned stack is in Å. The
+            repeated layers are additional to this thickness.
 
         *repeats*
             Positive integer, or a pair (ridge, groove) for custom stacks.
@@ -703,6 +889,7 @@ class MultilayerGrating(Grating):
         if unexpected:
             raise TypeError('Unexpected multilayer parameters: ' + ', '.join(sorted(unexpected)))
         super().__init__(substrate=material(substrate), name=name,
+                         geom=geom, substThickness=substThickness,
                          truncation=7 if truncation is None else truncation,
                          openCLWorkGroupSize=openCLWorkGroupSize, **kwargs)
         self.preset = preset

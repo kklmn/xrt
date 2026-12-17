@@ -8,7 +8,7 @@ from scipy.spatial.transform import Rotation
 
 from ... import raycing
 from .. import sources as rs
-from ..materials.grating import Grating
+from ..materials.grating import Grating, ZonePlate
 from ..physconsts import CH, CHBAR
 
 __author__ = "Konstantin Klementiev, Roman Chernikov"
@@ -821,13 +821,27 @@ class OEMainMethods(object):
         else:
             tX, tY, tZ = lb.x[good], lb.y[good], lb.z[good]
 
-        if self.use_rays_good_gn:
+        zoneCycles = None
+        matSur = material[self.curSurface] if raycing.is_sequence(material) else material
+        if isinstance(matSur, ZonePlate):
+            if not hasattr(self, '_zone_plate_rays'):
+                raise ValueError('ZonePlate requires a NormalFZP or GeneralFZP')
+            if not fromVacuum:
+                raise ValueError('Zone plate diffraction requires incidence from vacuum')
+            lb.state[good], gNormal, zoneCycles = self._zone_plate_rays(tX, tY, tZ)
+        elif self.use_rays_good_gn:
             lb.state[good], gNormal = self.rays_good_gn(tX, tY, tZ)
         else:
             gNormal = None
             lb.state[good] = self.rays_good(tX, tY, tZ, is2ndXtal)
         if _lost is not None:
-            lb.state[np.where(good)[0][_lost]] = self.lostNum
+            lostIndices = np.where(good)[0][_lost]
+            if zoneCycles is not None:
+                accepted = np.flatnonzero(good & (lb.state == 1))
+                keep = ~np.isin(accepted, lostIndices)
+                gNormal = tuple(component[keep] for component in gNormal)
+                zoneCycles = zoneCycles[keep]
+            lb.state[lostIndices] = self.lostNum
 
 #        goodN = (lb.state == 1) | (lb.state == 2)
         goodN = (lb.state == 1)
@@ -840,11 +854,6 @@ class OEMainMethods(object):
 
             toWhere = 0  # 0: reflect, 1: refract, 2: pass straight
             if material is not None:
-                if raycing.is_sequence(material):
-                    matSur = material[self.curSurface]
-                else:
-                    matSur = material
-
                 matKind = self._get_material_kind(matSur)
                 if matKind in ('plate', 'lens'):
                     toWhere = 1
@@ -972,12 +981,22 @@ class OEMainMethods(object):
                             print("Warning: "
                                   "local_g is not orthogonal to local_n!")
 
-                if (toWhere == 3 and fromVacuum and
+                if zoneCycles is not None:
+                    rho = np.sqrt(sum(g*g for g in gNormal))
+                    dot = (lb.a[goodN]*gNormal[0] + lb.b[goodN]*gNormal[1] +
+                           lb.c[goodN]*gNormal[2])
+                    zoneTangent = np.divide(dot, rho, out=np.zeros_like(dot), where=rho > 0)
+                elif (toWhere == 3 and fromVacuum and
                         isinstance(matSur, Grating) and
                         getattr(self, 'propagationMode', None) == 'rays' and
                         hasattr(self, '_get_grating_amplitude')):
                     gratingIncoming = lb.a[goodN], lb.b[goodN], lb.c[goodN]
-                giveSign = 1 if toWhere == 4 else -1
+                if isinstance(matSur, Grating):
+                    # The tangential grating equation is common to both
+                    # ports. Select the outgoing normal component by geom.
+                    giveSign = 1 if matSur.geom == 'transmitted' else -1
+                else:
+                    giveSign = 1 if toWhere == 4 else -1
                 lb.a[goodN], lb.b[goodN], lb.c[goodN] =\
                     self._grating_deflection(goodN, lb, gNormal, oeNormal,
                                              beamInDotSurfaceNormal,
@@ -1068,6 +1087,10 @@ class OEMainMethods(object):
             # rotate coherency matrix:
             # {np.arctan2: 0./0.: =0, 1./0.: =pi/2}
             rollAngle = roll + np.arctan2(oeNormal[-3], oeNormal[-1])
+            if zoneCycles is not None:
+                # The local s axis follows the zone, p crosses it.
+                zoneAngle = np.where(rho > 0, np.arctan2(gNormal[0], gNormal[1]), 0.)
+                rollAngle = rollAngle + zoneAngle
             localJ = rs.rotate_coherency_matrix(lb, goodN, -rollAngle)
             if hasattr(lb, 'Es'):
                 cosY, sinY = np.cos(rollAngle), np.sin(rollAngle)
@@ -1115,6 +1138,15 @@ class OEMainMethods(object):
                             lb.E[goodN], beamInDotSurfaceNormal,
                             beamOutDotSurfaceNormal, beamInDotNormal,
                             lb.x[goodN], lb.y[goodN])
+                elif zoneCycles is not None:
+                    orders = lb.order[goodN]
+                    fields = matSur.get_amplitude(
+                        lb.E[goodN], beamInDotSurfaceNormal, rho=rho,
+                        beamInDotG=zoneTangent, order=orders, perRay=True, ucl=self.ucl)
+                    # The Fourier calculation centers the material stripe.
+                    # Restore the focusing phase common to both polarizations.
+                    phase = np.exp(-2j*np.pi*orders*(zoneCycles-0.5*matSur.aspect))
+                    refl = fields[0]*phase, fields[1]*phase
                 elif gratingIncoming is not None:
                     refl = self._get_grating_amplitude(
                         matSur, lb.E[goodN], beamInDotSurfaceNormal,
@@ -1226,6 +1258,12 @@ class OEMainMethods(object):
                     lb.Ep[goodN] *= mPh
 
 # rotate coherency matrix back:
+            if zoneCycles is not None and matSur.geom == 'reflected':
+                # Reflection reverses the normal component. The same zone
+                # tangent has opposite azimuth in the outgoing s,p basis.
+                rollAngle = rollAngle - 2*zoneAngle
+                if hasattr(lb, 'Es'):
+                    cosY, sinY = np.cos(rollAngle), np.sin(rollAngle)
             vlb.Jss[goodN], vlb.Jpp[goodN], vlb.Jsp[goodN] =\
                 rs.rotate_coherency_matrix(lb, goodN, rollAngle)
             if hasattr(lb, 'Es'):

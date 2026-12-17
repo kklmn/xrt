@@ -2254,6 +2254,8 @@ typedef struct {
 
 typedef struct {
     __global float2 *state, *trial, *stages, *reflection;
+    __global float2 *through;  // selected rows of transmission, transposed
+    int throughCount;
     __global float2 *inverse, *epsilon, *a, *b, *op, *ey;
     GratingLU lu;
     __local int *pivots;
@@ -2476,13 +2478,13 @@ static void grating_vertical_slope(
 
 static inline GratingWorkspace grating_workspace(
         __global float2 *workspace, __local float2 *localWork, size_t ray,
-        int n, int localLU)
+        int n, int localLU, int throughCount)
 {
     // TE and TM run successively on the same buffers. The TM layout sets
     // the stride. A global LU factor needs one additional matrix per ray.
     int square = n*n;
     int harmonics = 2*n-1;
-    size_t stride = (30-localLU)*(size_t)square + 2*harmonics + 3*n;
+    size_t stride = (30-localLU)*(size_t)square + 2*harmonics + 3*n + n*throughCount;
     __global float2 *scratch = workspace + ray*stride;
 
     GratingWorkspace w;
@@ -2504,19 +2506,24 @@ static inline GratingWorkspace grating_workspace(
     w.vacuumY = w.epsHarmonics + 2*harmonics;
     w.substrateY = w.vacuumY + n;
     w.inverseY = w.substrateY + n;
+    w.through = w.inverseY + n;
+    w.throughCount = throughCount;
     return w;
 }
 
 static inline void grating_initialize(
         GratingInputs input, GratingWorkspace work,
-        __global const float2 *beta, __global const float2 *betaSub)
+        __global const float2 *beta, __global const float2 *betaSub,
+        int finiteBase, __global const int *orders)
 {
     int lane = get_local_id(0), groupSize = get_local_size(0);
     int n = input.n;
     float k = input.geometry.x;
     for (int i = lane; i < n; i += groupSize) {
         float2 vac = beta[i]/k, sub = betaSub[i]/k;
-        if (input.polarization)
+        if (finiteBase)
+            sub = betaSub[(1+input.polarization)*n+i];
+        else if (input.polarization)
             sub = div_c(sub, input.epsSub);
         work.vacuumY[i] = (float2)(-vac.y, vac.x);
         work.substrateY[i] = (float2)(-sub.y, sub.x);
@@ -2524,6 +2531,8 @@ static inline void grating_initialize(
     }
     for (int j = lane; j < n*n; j += groupSize)
         work.reflection[j] = cmp0;
+    for (int j = lane; j < n*work.throughCount; j += groupSize)
+        work.through[j] = j/work.throughCount == orders[j%work.throughCount] ? cmp1 : cmp0;
     barrier(CLK_GLOBAL_MEM_FENCE);
 }
 
@@ -2790,6 +2799,9 @@ static inline int grating_match_boundary(int n, GratingWorkspace work)
         return 0;
     }
     grating_solve(lu, pivots, inverse, n, n);
+    // T_new = T_old inv(down). Reuse the factors of down transposed.
+    if (work.throughCount)
+        grating_solve(lu, pivots, work.through, n, work.throughCount);
     for (int ij = lane; ij < square; ij += groupSize)
         reflection[ij] = inverse[(ij%n)*n+ij/n];
     barrier(CLK_GLOBAL_MEM_FENCE);
@@ -2820,10 +2832,13 @@ static inline int grating_final_match(
     grating_solve(work.lu, work.pivots, solution, n, 1);
     for (int j = lane; j < orderCount; j += groupSize) {
         int row = orders[j];
-        float2 reflected = cmp0;
-        for (int m = 0; m < n; ++m)
-            reflected += prod_c(up[row*n+m], solution[m]);
-        output[j] = reflected;
+        float2 field = cmp0;
+        for (int m = 0; m < n; ++m) {
+            float2 coefficient = work.throughCount ?
+                work.through[m*orderCount+j] : up[row*n+m];
+            field += prod_c(coefficient, solution[m]);
+        }
+        output[j] = field;
     }
     barrier(CLK_GLOBAL_MEM_FENCE);
     return 0;
@@ -2917,11 +2932,11 @@ static inline void grating_apply_transfer(int n, GratingWorkspace work)
 static inline int grating_propagate(
         GratingInputs input, GratingWorkspace work, float tolerance,
         __global const float2 *beta, __global const float2 *betaSub,
-        int orderCount, __global const int *orders, __global float2 *output,
+        int finiteBase, int orderCount, __global const int *orders, __global float2 *output,
         __local float4 *norms, __local float *errorSums)
 {
     int n = input.n;
-    grating_initialize(input, work, beta, betaSub);
+    grating_initialize(input, work, beta, betaSub, finiteBase, orders);
     float minimumGrowth = grating_minimum_growth(n, input.polarization, beta, betaSub, errorSums);
     float depth = input.geometry.z, coat = input.cThickness;
     float boundaries[4] = {0, fmin(depth, coat), fmax(depth, coat), depth+coat};
@@ -2977,7 +2992,8 @@ static inline int grating_propagate(
 static inline void grating_amplitude(
         int laminar, int polarization, int vertical, int n, int orderCount,
         float cThickness, float cotBlaze, float cotAntiblaze, float tolerance,
-        int sharedMaterial, int localLU, __global const float4 *geometry,
+        int sharedMaterial, int finiteBase, int transmit, int localLU,
+        __global const float4 *geometry,
         __global const float *kx, __global const float2 *beta,
         __global const float2 *betaSub, __global const int *orders,
         __global const float2 *permittivities, __global const float2 *tangentBasis,
@@ -2991,11 +3007,14 @@ static inline void grating_amplitude(
     GratingInputs input = {n, laminar, polarization, vertical, geometry[ray],
                            cThickness, cotBlaze, cotAntiblaze, eps[0], eps[1],
                            eps[2], eps[3], kx + ray*n, tangentBasis, weights};
-    GratingWorkspace work = grating_workspace(workspace, localWork, ray, n, localLU);
+    GratingWorkspace work = grating_workspace(workspace, localWork, ray, n, localLU,
+                                              transmit ? orderCount : 0);
     __global float2 *output = reflected + result*orderCount;
     __local float *errorSums = (__local float *)(norms + get_local_size(0));
-    int error = grating_propagate(input, work, tolerance, beta + ray*n, betaSub + ray*n,
-                                  orderCount, orders + ray*orderCount, output, norms, errorSums);
+    int error = grating_propagate(input, work, tolerance, beta + ray*n,
+                                  betaSub + ray*n*(finiteBase ? 3 : 1),
+                                  finiteBase, orderCount, orders + ray*orderCount,
+                                  output, norms, errorSums);
     if (get_local_id(0) == 0) {
         if (!error) {
             for (int j = 0; j < orderCount; ++j)
@@ -3008,7 +3027,7 @@ static inline void grating_amplitude(
 
 __kernel void get_amplitude_grating_laminar_te(
         int n, int orderCount, float cThickness, float cotBlaze, float cotAntiblaze,
-        float tolerance, int sharedMaterial, int localLU,
+        float tolerance, int sharedMaterial, int finiteBase, int transmit, int localLU,
         __global const float4 *geometry, __global const float *kx,
         __global const float2 *beta, __global const float2 *betaSub,
         __global const int *orders, __global const float2 *permittivities,
@@ -3017,14 +3036,15 @@ __kernel void get_amplitude_grating_laminar_te(
         __global float2 *workspace, __local float2 *localWork, __local float4 *norms)
 {
     grating_amplitude(1, 0, 0, n, orderCount, cThickness, cotBlaze, cotAntiblaze,
-                      tolerance, sharedMaterial, localLU, geometry, kx, beta, betaSub,
+                      tolerance, sharedMaterial, finiteBase, transmit, localLU,
+                      geometry, kx, beta, betaSub,
                       orders, permittivities, tangentBasis, weights, reflected, status,
                       workspace, localWork, norms);
 }
 
 __kernel void get_amplitude_grating_laminar_tm(
         int n, int orderCount, float cThickness, float cotBlaze, float cotAntiblaze,
-        float tolerance, int sharedMaterial, int localLU,
+        float tolerance, int sharedMaterial, int finiteBase, int transmit, int localLU,
         __global const float4 *geometry, __global const float *kx,
         __global const float2 *beta, __global const float2 *betaSub,
         __global const int *orders, __global const float2 *permittivities,
@@ -3033,14 +3053,15 @@ __kernel void get_amplitude_grating_laminar_tm(
         __global float2 *workspace, __local float2 *localWork, __local float4 *norms)
 {
     grating_amplitude(1, 1, 0, n, orderCount, cThickness, cotBlaze, cotAntiblaze,
-                      tolerance, sharedMaterial, localLU, geometry, kx, beta, betaSub,
+                      tolerance, sharedMaterial, finiteBase, transmit, localLU,
+                      geometry, kx, beta, betaSub,
                       orders, permittivities, tangentBasis, weights, reflected, status,
                       workspace, localWork, norms);
 }
 
 __kernel void get_amplitude_grating_blazed_te(
         int n, int orderCount, float cThickness, float cotBlaze, float cotAntiblaze,
-        float tolerance, int sharedMaterial, int localLU,
+        float tolerance, int sharedMaterial, int finiteBase, int transmit, int localLU,
         __global const float4 *geometry, __global const float *kx,
         __global const float2 *beta, __global const float2 *betaSub,
         __global const int *orders, __global const float2 *permittivities,
@@ -3049,14 +3070,15 @@ __kernel void get_amplitude_grating_blazed_te(
         __global float2 *workspace, __local float2 *localWork, __local float4 *norms)
 {
     grating_amplitude(0, 0, 0, n, orderCount, cThickness, cotBlaze, cotAntiblaze,
-                      tolerance, sharedMaterial, localLU, geometry, kx, beta, betaSub,
+                      tolerance, sharedMaterial, finiteBase, transmit, localLU,
+                      geometry, kx, beta, betaSub,
                       orders, permittivities, tangentBasis, weights, reflected, status,
                       workspace, localWork, norms);
 }
 
 __kernel void get_amplitude_grating_blazed_tm(
         int n, int orderCount, float cThickness, float cotBlaze, float cotAntiblaze,
-        float tolerance, int sharedMaterial, int localLU,
+        float tolerance, int sharedMaterial, int finiteBase, int transmit, int localLU,
         __global const float4 *geometry, __global const float *kx,
         __global const float2 *beta, __global const float2 *betaSub,
         __global const int *orders, __global const float2 *permittivities,
@@ -3065,14 +3087,15 @@ __kernel void get_amplitude_grating_blazed_tm(
         __global float2 *workspace, __local float2 *localWork, __local float4 *norms)
 {
     grating_amplitude(0, 1, 0, n, orderCount, cThickness, cotBlaze, cotAntiblaze,
-                      tolerance, sharedMaterial, localLU, geometry, kx, beta, betaSub,
+                      tolerance, sharedMaterial, finiteBase, transmit, localLU,
+                      geometry, kx, beta, betaSub,
                       orders, permittivities, tangentBasis, weights, reflected, status,
                       workspace, localWork, norms);
 }
 
 __kernel void get_amplitude_grating_vertical_tm(
         int n, int orderCount, float cThickness, float cotBlaze, float cotAntiblaze,
-        float tolerance, int sharedMaterial, int localLU,
+        float tolerance, int sharedMaterial, int finiteBase, int transmit, int localLU,
         __global const float4 *geometry, __global const float *kx,
         __global const float2 *beta, __global const float2 *betaSub,
         __global const int *orders, __global const float2 *permittivities,
@@ -3081,7 +3104,8 @@ __kernel void get_amplitude_grating_vertical_tm(
         __global float2 *workspace, __local float2 *localWork, __local float4 *norms)
 {
     grating_amplitude(0, 1, 1, n, orderCount, cThickness, cotBlaze, cotAntiblaze,
-                      tolerance, sharedMaterial, localLU, geometry, kx, beta, betaSub,
+                      tolerance, sharedMaterial, finiteBase, transmit, localLU,
+                      geometry, kx, beta, betaSub,
                       orders, permittivities, tangentBasis, weights, reflected, status,
                       workspace, localWork, norms);
 }
