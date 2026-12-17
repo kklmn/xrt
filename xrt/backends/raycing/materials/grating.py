@@ -146,7 +146,7 @@ class GratingDiffraction:
                 or np.any(np.abs(order) > self.truncation)):
             raise ValueError('Diffraction orders must be integers within truncation')
         order = order.astype(int)
-        if not stacked and self.reducedSolver is not None and not finite:
+        if not (stacked or plate or finite) and self.reducedSolver is not None:
             if blazed and (not cotBlaze or not cotAntiblaze):
                 raise ValueError('Vertical facets require RK45 (reducedSolver=None)')
             if self.reducedSolver == '4+4' and polarizations != (0,):
@@ -748,19 +748,19 @@ class Grating(GratingDiffraction, Coated):
 
 
 class ZonePlate(Grating):
-    """Finite binary transmission zones, with an optional uniform membrane.
+    """Finite binary zones in reflection or transmission, with an optional support.
 
     Assign to a NormalFZP or GeneralFZP to trace a diffraction order over the
     full aperture. For an ideal open/opaque mask use Material(kind='FZP').
     """
 
     hiddenParams = Grating.hiddenParams | {
-        'surfaceRoughness', 'substRoughness', 'integrationTolerance',
-        'reducedSolver'}
+        'surfaceRoughness', 'substRoughness', 'integrationTolerance'}
 
     def __init__(self, coating='Au', cThickness=1000., substrate=None,
                  substThickness=None, aspect=0.5, truncation=7,
-                 openCLWorkGroupSize='auto', name='', geom='transmitted', **kwargs):
+                 openCLWorkGroupSize='auto', name='', geom='transmitted',
+                 reducedSolver='auto', **kwargs):
         """
         *coating* and *substrate* accept element symbols or Material instances.
         *cThickness* is the patterned coating height in Å (default 100 nm).
@@ -769,17 +769,32 @@ class ZonePlate(Grating):
         *geom* to 'reflected'. Its substrate is semi-infinite unless
         *substThickness* is supplied. *aspect* is the material fraction
         of one period. Gaps and exterior half-spaces are vacuum.
-        The solver retains harmonics from -truncation through +truncation
-        for both polarizations. Increase truncation to check convergence.
+
+        *truncation* sets the Fourier range from -N through +N (default N=7).
+        At normal incidence *reducedSolver* pairs opposite orders exactly.
+        For larger N, '4+4+4', '8+4+4' and '16+4+4' retain the first 4, 8
+        or 16 order magnitudes, including zero. Request orders within that
+        range. Two blocks of four perturbative fields represent the higher
+        orders. If all N+1 pairs fit the chosen basis, no approximation is
+        needed.
+
+        The default 'auto' uses the estimated material phase k×height×|χ|/2
+        as a heuristic. It uses 8+4+4 up to π and 16+4+4 up to 2π, enlarging
+        the basis for higher requested orders. It keeps all pairs for larger
+        phases or if any Fourier order reaches cutoff. Oblique incidence
+        uses the full Fourier slab. Set *reducedSolver* to None to check
+        the approximation against that reference at the same truncation.
         """
         if coating is None or not 0 <= cThickness < np.inf or not 0 < aspect < 1:
             raise ValueError('Specify a coating, finite cThickness >= 0 and 0 < aspect < 1')
+        if reducedSolver == '4+4':
+            raise ValueError('Zone plates require two correction blocks. Use 4+4+4.')
         unexpected = kwargs.keys() - {'bl', 'uuid'}
         if unexpected:
             raise TypeError('Unexpected zone plate parameters: ' + ', '.join(sorted(unexpected)))
         super().__init__(coating=coating, cThickness=cThickness,
                          substrate=substrate, substThickness=substThickness,
-                         geom=geom, name=name,
+                         geom=geom, name=name, reducedSolver=reducedSolver,
                          truncation=truncation, openCLWorkGroupSize=openCLWorkGroupSize,
                          **kwargs)
         self.kind = 'FZP'

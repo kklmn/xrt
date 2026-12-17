@@ -1,13 +1,84 @@
 """Diffraction from a single binary layer on an optional uniform support.
 
-Use a symmetric Fourier basis, a single patterned slab and an optional
-uniform support. All internal lengths are in angstroms. The substrate
-enters as two scalar boundary coefficients per harmonic and polarization.
+Use the full symmetric Fourier slab as the reference. At normal incidence
+the reduced solver pairs opposite orders, then optionally projects the tail
+onto perturbative fields. Both solvers match the two faces of the slab.
+All internal lengths are in angstroms.
 """
+from functools import lru_cache
+
 import numpy as np
 
 from .grating_multilayer import _SLICE_LIMIT, _slice
-from .grating_reduced import _land_modes, _transpose
+from .grating_reduced import _SIZES, _land_modes, _transpose
+
+
+@lru_cache(maxsize=16)
+def _paired_basis(n, aspect, count):
+    """Return the normal-incidence modes and the even and odd land masks.
+
+    Unit cosine waves are (|j> + |-j>)/sqrt(2), except for the incident
+    wave |0>. A transverse derivative maps a cosine to a sine. Consequently
+    TM needs the odd mask between its two derivatives, even though the
+    incident and outgoing fields are both even.
+    """
+    j = np.arange(n+1)
+    difference = aspect*np.sinc(aspect*(j[:, None]-j))
+    total = aspect*np.sinc(aspect*(j[:, None]+j))
+    even, odd = difference + total, difference - total
+    even[0, :] *= np.sqrt(0.5)
+    even[:, 0] *= np.sqrt(0.5)
+    if not count:
+        return j, even, odd
+
+    # As in grating_reduced._projection, use the first four source waves.
+    # At normal incidence the detuning is proportional to j²-p². Keep
+    # both the direct coupling (thin slab) and the detuned response.
+    tail = j[count:, None]
+    coupling = even[count:, :4]
+    response = coupling/(tail**2 - j[:4]**2)
+    basis = np.linalg.qr(np.column_stack((coupling, response)))[0]
+    # Rotate only the auxiliary block so that the projected vacuum
+    # operator is diagonal. The explicit orders stay pure Fourier waves.
+    square, rotation = np.linalg.eigh(basis.T @ (tail**2*basis))
+    modes = np.r_[j[:count], np.sqrt(square)]
+    cosine = np.eye(n+1, len(modes))
+    cosine[count:, count:] = basis @ rotation
+    # The normalized derivatives form an orthonormal odd basis. Column
+    # zero is a dummy since the derivative of a constant vanishes.
+    sine = j[:, None]*cosine/np.maximum(modes, 1.)
+    return modes, cosine.T @ even @ cosine, sine.T @ odd @ sine
+
+
+@lru_cache(maxsize=16)
+def _paired_spectrum(n, aspect, count):
+    _, even, odd = _paired_basis(n, aspect, count)
+    return np.linalg.eigh(even), np.linalg.eigh(odd)
+
+
+def _basis_sizes(solver, n, highest, rays, chi, depth):
+    """Group rays by basis. -1 is the full slab, 0 the exact paired slab."""
+    count = np.full(len(rays), -1, dtype=int)
+    if solver is None:
+        return count
+    paired = abs(rays[:, 1]) <= np.finfo(float).eps
+    count[paired] = 0
+    if solver == 'auto':
+        # The perturbative tail loses accuracy as the material phase
+        # increases. Use a larger basis, then exact pairs for thick zones
+        # or when the retained Fourier range reaches a Rayleigh cutoff.
+        phase = 0.5*rays[:, 3]*depth*abs(chi)
+        propagating = paired & (n*rays[:, 2] < 1)
+        for size, limit in ((16, 2*np.pi), (8, np.pi)):
+            if highest < size and n+1 > size+8:
+                count[propagating & (phase <= limit)] = size
+    else:
+        size, aux = _SIZES[solver]
+        if highest >= size:
+            raise ValueError(f'{solver} supports orders of magnitude 0 to {size-1}')
+        if n+1 > size+aux:
+            count[paired] = size
+    return count
 
 
 def _support(beta, chi, length, pols):
@@ -89,7 +160,7 @@ def _forward(h, du, z, m, phase, length, degree, steps):
     return y, phase[:, None, None]*(eye+diff)
 
 
-def _match(a, b, beta, load, source, ref, reflect):
+def _match(a, b, beta, load, source, ref, reflect, center):
     """Eliminate the upward wave at the bottom, then illuminate order 0.
 
     With forward modes (a, b) = (Y, P). For the general scattering
@@ -109,11 +180,12 @@ def _match(a, b, beta, load, source, ref, reflect):
         field = eye+back if reflect else b+up+a @ up
     result = (field @ np.linalg.solve(lhs, source))[:, :, 0]
     if reflect:
-        result[:, len(eye)//2] -= 1
+        result[:, center] -= 1
     return result
 
 
-def _numpy(rays, chi, depth, selected, pols, mask, spectrum, carrier, support, reflect):
+def _numpy(rays, chi, depth, selected, pols, modes, center, mask, spectrum,
+           carrier, support, reflect):
     n = len(mask)
     eye = np.eye(n)
     result = np.empty((len(rays), len(pols), selected.shape[1]), complex)
@@ -123,19 +195,20 @@ def _numpy(rays, chi, depth, selected, pols, mask, spectrum, carrier, support, r
         for start in range(0, len(rows), tile):
             ix = rows[start:start+tile]
             normal, tangent, step, k = rays[ix].T
-            shift = step[:, None]*(np.arange(n)-n//2)
+            shift = step[:, None]*modes
             delta = -shift*(2*tangent[:, None]+shift)
             z = normal[:, None, None]
             beta = np.sqrt(z*z+delta[:, :, None]+0j)
             value = chi[ix, None, None]
-            source = 2*z*eye[:, n//2:n//2+1]
+            source = 2*z*eye[:, center:center+1]
             for ipol, tm in enumerate(pols):
                 h = delta[:, :, None]*eye
                 if tm:
-                    eigen, vectors = spectrum
-                    g = vectors.T*(tangent[:, None]+shift)[:, None, :]
-                    f = value*eigen[:, None]
+                    (eigen, vectors), (deriv_eigen, deriv_vectors) = spectrum
+                    g = deriv_vectors.T*(tangent[:, None]+shift)[:, None, :]
+                    f = value*deriv_eigen[:, None]
                     h = h + _transpose(g) @ ((f/(1+f))*g)
+                    f = value*eigen[:, None]
                     du = vectors @ ((f/(1+value-f))*vectors.T)
                     m = eye - (value/(1+value))*mask
                 else:
@@ -153,29 +226,33 @@ def _numpy(rays, chi, depth, selected, pols, mask, spectrum, carrier, support, r
                     u = eye+du if tm else None
                     a, b, _ = _slice(k*depth, h+z*z*eye, u, ref, eye)
                 load = beta if support is None else support[ix, ipol, 0, :, None]
-                out = _match(a, b, beta, load, source, ref, reflect)
+                out = _match(a, b, beta, load, source, ref, reflect, center)
                 if support is not None and not reflect:
                     out *= support[ix, ipol, 1]
                 result[ix, ipol] = np.take_along_axis(out, selected[ix], axis=1)
     return result
 
 
-def _opencl(rays, chi, depth, selected, pols, mask, spectrum, carrier, support, reflect,
-            ucl, group_size):
+def _opencl(rays, chi, depth, selected, pols, modes, center, mask, spectrum,
+            carrier, support, reflect, ucl, group_size):
     real, comp = ucl.cl_precisionF, ucl.cl_precisionC
     n = len(mask)
     normal, tangent, step, _ = rays.T
-    limit = (n//2)*step
+    limit = modes[-1]*step
     # Include the incident harmonic, even if the outer ones are at cutoff.
     ref = np.sqrt(np.maximum(normal**2, abs(normal**2-limit**2) +
                              2*limit*abs(tangent)) + abs(chi))
     rays = np.column_stack((rays, ref, carrier))
-    table = np.concatenate((spectrum[0], spectrum[1].ravel())) if spectrum else [0.]
+    table = [0.]
+    if spectrum:
+        # In the full Fourier basis both operators share one eigensystem.
+        blocks = spectrum[:1] if center else spectrum
+        table = np.concatenate([a.ravel() for block in blocks for a in block])
     shape = (len(rays), len(pols), selected.shape[1])
     kernel = 'get_amplitude_zone_plate'
     dims = [np.int32(n), real(depth), np.int32(shape[2]), np.int32(pols[0]),
             np.int32(len(pols)), real(_SLICE_LIMIT[real]), np.int32(support is not None),
-            np.int32(reflect)]
+            np.int32(reflect), np.int32(center)]
     if support is None:
         support = np.zeros(len(rays), dtype=comp)
     size = np.dtype(comp).itemsize
@@ -186,7 +263,8 @@ def _opencl(rays, chi, depth, selected, pols, mask, spectrum, carrier, support, 
          np.ascontiguousarray(chi, dtype=comp),
          np.ascontiguousarray(selected, dtype=np.int32),
          np.ascontiguousarray(support, dtype=comp)],
-        [np.ascontiguousarray(mask, dtype=real), np.asarray(table, dtype=real)],
+        [np.ascontiguousarray(mask, dtype=real), np.asarray(table, dtype=real),
+         np.ascontiguousarray(modes, dtype=real)],
         [np.empty(shape, dtype=comp)], dimension=len(rays),
         workGroupSize=group_size, workGroupSizeHint=n*n,
         scratchBytesPerPoint=size, localMemoryBytes=workspace,
@@ -199,7 +277,6 @@ def _opencl(rays, chi, depth, selected, pols, mask, spectrum, carrier, support, 
 def solve(plate, energy, k, normal, tangent, density, orders, aspect, depth, pols, ucl):
     """Solve one local period per ray and return only the requested orders."""
     n = plate.truncation
-    modes = np.arange(-n, n+1)
     norm = np.hypot(normal, tangent)
     z, x = abs(normal)/norm, tangent/norm
     step = 2*np.pi*1e-7*abs(density)/k
@@ -223,38 +300,60 @@ def solve(plate, energy, k, normal, tangent, density, orders, aspect, depth, pol
     centered = plate.kind == 'FZP'
     chi = contrast(plate.coating if centered else plate.substrate)
     rays = np.column_stack((z, x, step, k))[rows]
-    selected = n+harmonic[rows]
-    support = None
     thickness = plate.substThickness
-    if thickness:
-        offset = step[rows, None]*modes
-        beta = np.sqrt(z[rows, None]**2-offset*(2*x[rows, None]+offset)+0j)
-        length = None if np.isinf(thickness) else k[rows]*thickness
-        support = _support(beta, contrast(plate.substrate), length, pols)
+    substrate = contrast(plate.substrate) if thickness else None
+
+    def support_at(ix, modes):
+        if substrate is None:
+            return None
+        normal, tangent, spacing, wave = rays[ix].T
+        offset = spacing[:, None]*modes
+        beta = np.sqrt(normal[:, None]**2-offset*(2*tangent[:, None]+offset)+0j)
+        length = None if np.isinf(thickness) else wave*thickness
+        return _support(beta, substrate[ix], length, pols)
 
     # Exact specular limit for zero relief or vacuum stripes.
     empty = (depth == 0) | (chi == 0)
     if empty.any():
-        zero = (selected[empty, None, :] == n)
+        zero = (harmonic[rows[empty], None, :] == 0)
+        support = support_at(empty, np.array([0]))
         if support is None:
             if not reflect:
                 out[rows[empty]] = zero
         else:
-            load, factor = support[empty, :, :, n].transpose(2, 0, 1)
+            load, factor = support[:, :, :, 0].transpose(2, 0, 1)
             incident = z[rows[empty], None]
             flat = ((incident-load) if reflect else 2*incident*factor)/(incident+load)
             out[rows[empty]] = flat[:, :, None]*zero
 
-    keep = ~empty
-    if keep.any():
-        mask = aspect*np.sinc(aspect*(modes[:, None]-modes))
-        spectrum = _land_modes(n, aspect) if 1 in pols else None
+    solver = plate.reducedSolver if centered else None
+    sizes = _basis_sizes(solver, n, np.max(abs(orders)), rays, chi, depth)
+    for count in np.unique(sizes[~empty]):
+        ix = np.flatnonzero((sizes == count) & ~empty)
+        spectrum = None
+        if count < 0:
+            modes = np.arange(-n, n+1)
+            mask = aspect*np.sinc(aspect*(modes[:, None]-modes))
+            center = n
+            selected = center+harmonic[rows[ix]]
+            if 1 in pols:
+                spectrum = (_land_modes(n, aspect),)*2
+        else:
+            modes, mask, _ = _paired_basis(n, aspect, count)
+            center = 0
+            selected = abs(harmonic[rows[ix]])
+            rays[ix, 1] = 0.
+            if 1 in pols:
+                spectrum = _paired_spectrum(n, aspect, count)
         real = np.float64 if ucl is None else ucl.cl_precisionF
-        carrier = _carrier(rays[keep], chi[keep], depth, n, real)
-        args = (rays[keep], chi[keep], depth, selected[keep], pols, mask, spectrum,
-                carrier, None if support is None else support[keep], reflect)
-        out[rows[keep]] = (_numpy(*args) if ucl is None else
-                           _opencl(*args, ucl, plate.openCLWorkGroupSize))
+        carrier = _carrier(rays[ix], chi[ix], depth, modes[-1], real)
+        args = (rays[ix], chi[ix], depth, selected, pols, modes, center, mask,
+                spectrum, carrier, support_at(ix, modes), reflect)
+        field = (_numpy(*args) if ucl is None else
+                 _opencl(*args, ucl, plate.openCLWorkGroupSize))
+        if count >= 0:
+            field *= np.where(selected[:, None, :] == 0, 1., np.sqrt(0.5))
+        out[rows[ix]] = field
 
     if not np.isfinite(out).all():
         raise FloatingPointError('Nonfinite zone plate amplitude')

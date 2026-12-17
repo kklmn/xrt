@@ -23,43 +23,20 @@ static void MG(series)(int n, int root, int degree, MG_MEM const reduced_complex
 static void MG(forward)(
         int n, int tm, reduced_real height, __global const reduced_real *ray,
         reduced_complex chi, __global const reduced_real *mask,
-        __global const reduced_real *spectrum, MG_MEM reduced_complex *a)
+        __global const reduced_real *spectrum, __global const reduced_real *paired,
+        MG_MEM reduced_complex *a)
 {
     int nn = n*n, lane = get_local_id(0), lanes = get_local_size(0);
     MG_MEM reduced_complex *b = a+nn, *residual = b+nn, *root = residual+nn;
     MG_MEM reduced_complex *temp = root+nn, *prop = temp+nn, *aux = prop+nn;
     reduced_real normal = ray[0];
-    if (tm) {
-        for (int i = lane; i < n; i += lanes) {
-            reduced_complex f = spectrum[i]*chi;
-            aux[i] = div_c(f, cmp1+f);
-            aux[n+i] = div_c(f, cmp1+chi-f);
-        }
-        barrier(MG_FENCE);
-    }
-    for (int p = lane; p < nn; p += lanes) {
-        int i = p/n, j = p%n;
-        reduced_real shift = (i-n/2)*ray[2];
-        reduced_complex h = i == j ? r2cmp(-shift*(2*ray[1]+shift)) : cmp0;
-        if (tm) {
-            reduced_complex s = cmp0, u = cmp0;
-            for (int m = 0; m < n; ++m) {
-                reduced_real w = spectrum[n+i*n+m]*spectrum[n+j*n+m];
-                s += w*aux[m];
-                u += w*aux[n+m];
-            }
-            a[p] = h + (ray[1]+shift)*(ray[1]+(j-n/2)*ray[2])*s;
-            b[p] = u;
-        } else
-            residual[p] = (h+mask[p]*chi)/(normal*normal);
-    }
-    barrier(MG_FENCE);
-    if (tm) {
+    MG(operators)(n, tm, 1, chi, cmp0, ray, mask, spectrum, paired, a, b, aux);
+    if (tm)
         MG(product)(n, b, a, residual, 0, 0, 0);
-        for (int p = lane; p < nn; p += lanes)
-            residual[p] = b[p] + (a[p]+residual[p])/(normal*normal);
-        barrier(MG_FENCE);
-    }
+    for (int p = lane; p < nn; p += lanes)
+        residual[p] = tm ? b[p] + (a[p]+residual[p])/(normal*normal)
+                         : a[p]/(normal*normal);
+    barrier(MG_FENCE);
     MG(series)(n, 1, (int)ray[7], residual, root, temp, prop);
     int steps = (int)ray[8];
     reduced_real length = ldexp(height*ray[3]*normal, -steps);
@@ -99,22 +76,24 @@ static void MG(binary)(
         reduced_real limit, __global const reduced_real *ray, reduced_complex chi,
         __global const int *selected, __global const reduced_complex *support,
         __global const reduced_real *mask, __global const reduced_real *spectrum,
+        __global const reduced_real *modes, int center,
         __global reduced_complex *output, MG_MEM reduced_complex *a)
 {
     int nn = n*n, lane = get_local_id(0), lanes = get_local_size(0);
     MG_MEM reduced_complex *b = a+nn, *u = b+nn, *v = u+nn;
     MG_MEM reduced_complex *w = v+nn, *up = w+nn, *aux = up+nn;
     int forward = ray[7] > 0;
+    __global const reduced_real *paired = center == 0 ? modes : 0;
     reduced_complex ref = r2cmp(ray[4]);
     for (int pol = 0; pol < pols; ++pol) {
         if (forward)
-            MG(forward)(n, firstPol+pol, height, ray, chi, mask, spectrum, a);
+            MG(forward)(n, firstPol+pol, height, ray, chi, mask, spectrum, paired, a);
         else
             MG(slice)(n, firstPol+pol, height*ray[3], ray[4], limit, chi, cmp0,
-                      ray, mask, spectrum, a, b, u);
+                      ray, mask, spectrum, paired, a, b, u);
 
         for (int i = lane; i < n; i += lanes) {
-            reduced_real b2 = mg_beta2(ray, i-n/2);
+            reduced_real b2 = mg_beta2(ray, modes[i]);
             v[i] = sqrt(fabs(b2))*(b2 < 0 ? cmpi1 : cmp1);
         }
         barrier(MG_FENCE);
@@ -142,7 +121,7 @@ static void MG(binary)(
         MG(product)(n, b, up, v, 0, 0, 0);
         for (int p = lane; p < nn; p += lanes) {
             int i = p/n;
-            reduced_real b2 = mg_beta2(ray, i-n/2);
+            reduced_real b2 = mg_beta2(ray, modes[i]);
             reduced_complex beta = sqrt(fabs(b2))*(b2 < 0 ? cmpi1 : cmp1);
             if (forward) {
                 reduced_complex d = i == p%n ? beta : cmp0;
@@ -168,11 +147,11 @@ static void MG(binary)(
                 reduced_complex boundary = reflect ?
                     (i == k ? cmp1 : cmp0)+v[p]+(forward ? cmp0 : a[p]) :
                     b[p]+up[p]+(forward ? cmp0 : v[p]);
-                field += prod_c(boundary, u[k*n+n/2]);
+                field += prod_c(boundary, u[k*n+center]);
             }
             if (support && !reflect)
                 field = prod_c(field, support[(2*pol+1)*n+i]);
-            output[pol*orders+j] = (2*ray[0])*field - (reflect && i == n/2 ? cmp1 : cmp0);
+            output[pol*orders+j] = (2*ray[0])*field - (reflect && i == center ? cmp1 : cmp0);
         }
         barrier(MG_FENCE);
     }

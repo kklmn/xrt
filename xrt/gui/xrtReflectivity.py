@@ -339,7 +339,7 @@ class PlotWidget(gr.PlotWidget):
         _GRATING['Cff'], _GRATING['Cff order'],
         ('Scan range', LIMITS[ENERGY]), _GRATING['Scan points'], _GRATING['Orders'],
         ('Calculation',),
-        *[_GRATING[key] for key in ('Solver', 'Basis', 'RK45 tolerance',
+        *[_GRATING[key] for key in ('Solver', 'Basis', 'Zone solver', 'RK45 tolerance',
                                     'Fourier truncation', 'Radial points',
                                     'Backend', 'OpenCL target')],
         ('Plot',),
@@ -441,6 +441,7 @@ class PlotWidget(gr.PlotWidget):
                 item.setText(m.itemText(index)) if index >= 0 else None)
             menu.setToolTip('Select a preset or enter a formula. Check the density below.')
         self.widget(root, 'OpenCL target').setToolTip('Local device or ZMQ host:port.')
+        self.widget(root, 'Zone solver').setToolTip(gr.ZONE_SOLVER_TIP)
         self.widget(root, 'Output beam').setToolTip(
             'One beam per curve. Clone the configuration to compare both beams. '
             'Transmission through a mirror changes the optic to a finite plate.')
@@ -665,6 +666,8 @@ class PlotWidget(gr.PlotWidget):
                 active.update(('Support', 'Support (nm)'))
             if axis != ANGLE:
                 active.add('Calculation mode')
+                if whole or axis == RADIUS or gr.normal_incidence(v[gr.ANGLE]):
+                    active.add('Zone solver')
             active.add('Outer zone width (nm)' if whole or axis == RADIUS else 'Local period (nm)')
             if whole:
                 active.add('Central stop / diameter')
@@ -718,7 +721,7 @@ class PlotWidget(gr.PlotWidget):
                         active.add('RK45 tolerance')
         if grating or zone:
             active.update(('Orders', 'Fourier truncation'))
-            solver = '' if 'Solver' in active else (
+            solver = '' if 'Solver' in active or 'Zone solver' in active else (
                 'RK45' if 'RK45 tolerance' in active else 'Fourier slab')
             device = True
         if device:

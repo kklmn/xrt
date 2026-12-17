@@ -8,7 +8,7 @@ __constant reduced_real mg_tangent[] = {
     (reduced_real)8.769843839288283e-7, (reduced_real)8.885707928780018e-8
 };
 
-static inline reduced_real mg_beta2(__global const reduced_real *ray, int m)
+static inline reduced_real mg_beta2(__global const reduced_real *ray, reduced_real m)
 {
     reduced_real shift = m*ray[2];
     return ray[0]*ray[0] - shift*(2*ray[1]+shift);
@@ -33,11 +33,12 @@ static inline reduced_real mg_beta2(__global const reduced_real *ray, int m)
 
 __kernel void get_amplitude_zone_plate(
         int n, reduced_real height, int orders, int firstPol, int pols,
-        reduced_real sliceLimit, int membrane, int reflect, int useGlobal,
+        reduced_real sliceLimit, int membrane, int reflect, int center, int useGlobal,
         __global const reduced_real *rays,
         __global const reduced_complex *chi, __global const int *selected,
         __global const reduced_complex *support,
         __global const reduced_real *mask, __global const reduced_real *spectrum,
+        __global const reduced_real *modes,
         __global reduced_complex *output, __global reduced_complex *scratch,
         __local reduced_complex *work)
 {
@@ -47,11 +48,11 @@ __kernel void get_amplitude_zone_plate(
     support = membrane ? support + ray*pols*2*n : 0;
     if (useGlobal)
         mg_global_binary(n, height, orders, firstPol, pols, reflect, sliceLimit, rays+9*ray,
-                           chi[ray], selected, support, mask, spectrum, output,
-                           scratch + ray*(6*n*n+3*n));
+                         chi[ray], selected, support, mask, spectrum, modes, center, output,
+                         scratch + ray*(6*n*n+3*n));
     else
         mg_local_binary(n, height, orders, firstPol, pols, reflect, sliceLimit, rays+9*ray,
-                          chi[ray], selected, support, mask, spectrum, output, work);
+                        chi[ray], selected, support, mask, spectrum, modes, center, output, work);
 }
 
 __kernel void get_amplitude_grating_multilayer(

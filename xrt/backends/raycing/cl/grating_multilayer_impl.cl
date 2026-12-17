@@ -119,47 +119,65 @@ static void MG(load)(int n, MG_MEM reduced_complex *y, MG_MEM const reduced_comp
     barrier(MG_FENCE);
 }
 
-// Symmetric slab, as in grating_multilayer._slice. The four temporary
-// matrices hold H, U=M^-1, x^2 U H and the thin-layer tangent series.
-static void MG(slice)(int n, int tm, reduced_real length, reduced_real ref,
-                      reduced_real limit,
-                      reduced_complex land, reduced_complex groove,
-                      __global const reduced_real *ray, __global const reduced_real *mask,
-                      __global const reduced_real *spectrum,
-                      MG_MEM reduced_complex *a, MG_MEM reduced_complex *b,
-                      MG_MEM reduced_complex *work)
+// Assemble H and U. The forward solver removes the vacuum carrier first
+// and needs H - normal^2 I and U - I directly, especially in FP32.
+// A paired zone plate supplies effective frequencies and a second (odd)
+// eigensystem for the TM term between the transverse derivatives.
+static inline void MG(operators)(
+        int n, int tm, int forward, reduced_complex land, reduced_complex groove,
+        __global const reduced_real *ray, __global const reduced_real *mask,
+        __global const reduced_real *spectrum, __global const reduced_real *paired,
+        MG_MEM reduced_complex *h, MG_MEM reduced_complex *u, MG_MEM reduced_complex *aux)
 {
     int lane = get_local_id(0), lanes = get_local_size(0), nn = n*n;
-    MG_MEM reduced_complex *h = work, *u = h+nn, *z = u+nn, *k = z+nn;
-    MG_MEM reduced_complex *aux = k+nn;
     reduced_complex delta = land-groove;
+    __global const reduced_real *deriv = tm && paired ? spectrum+n+nn : spectrum;
     if (tm) {
         // Store the eigenvalues of I-epsilon^-1 and U-I without subtracting
         // nearly equal permittivities. The real eigenvectors follow them.
         for (int i = lane; i < n; i += lanes) {
             reduced_complex f = groove + spectrum[i]*delta;
-            aux[i] = div_c(f, cmp1+f);
+            reduced_complex g = groove + deriv[i]*delta;
+            aux[i] = div_c(g, cmp1+g);
             aux[n+i] = div_c(f + prod_c(land, groove), cmp1+land-spectrum[i]*delta);
         }
         barrier(MG_FENCE);
     }
     for (int p = lane; p < nn; p += lanes) {
         int i = p/n, j = p%n;
-        reduced_complex v = i == j ? r2cmp(mg_beta2(ray, i-n/2)) : cmp0;
+        reduced_real shift = (paired ? paired[i] : i-n/2)*ray[2];
+        reduced_real base = forward ? 0 : ray[0]*ray[0];
+        reduced_complex v = i == j ? r2cmp(base-shift*(2*ray[1]+shift)) : cmp0;
         if (tm) {
             reduced_complex s = cmp0, t = cmp0;
             for (int m = 0; m < n; ++m) {
-                reduced_real weight = spectrum[n+i*n+m]*spectrum[n+j*n+m];
-                s += weight*aux[m];
-                t += weight*aux[n+m];
+                s += (deriv[n+i*n+m]*deriv[n+j*n+m])*aux[m];
+                t += (spectrum[n+i*n+m]*spectrum[n+j*n+m])*aux[n+m];
             }
-            v += (ray[1]+ray[2]*(i-n/2))*(ray[1]+ray[2]*(j-n/2))*s;
-            u[p] = (i == j ? cmp1 : cmp0) + t;
+            reduced_real other = (paired ? paired[j] : j-n/2)*ray[2];
+            v += (ray[1]+shift)*(ray[1]+other)*s;
+            u[p] = (!forward && i == j ? cmp1 : cmp0) + t;
         } else
             v += (i == j ? groove : cmp0) + mask[p]*delta;
         h[p] = v;
     }
     barrier(MG_FENCE);
+}
+
+// Symmetric slab, as in grating_multilayer._slice. The four temporary
+// matrices hold H, U=M^-1, x^2 U H and the thin-layer tangent series.
+static void MG(slice)(int n, int tm, reduced_real length, reduced_real ref,
+                      reduced_real limit,
+                      reduced_complex land, reduced_complex groove,
+                      __global const reduced_real *ray, __global const reduced_real *mask,
+                      __global const reduced_real *spectrum, __global const reduced_real *paired,
+                      MG_MEM reduced_complex *a, MG_MEM reduced_complex *b,
+                      MG_MEM reduced_complex *work)
+{
+    int lane = get_local_id(0), lanes = get_local_size(0), nn = n*n;
+    MG_MEM reduced_complex *h = work, *u = h+nn, *z = u+nn, *k = z+nn;
+    MG_MEM reduced_complex *aux = k+nn;
+    MG(operators)(n, tm, 0, land, groove, ray, mask, spectrum, paired, h, u, aux);
     if (tm)
         MG(product)(n, u, h, z, 0, 0, 0);
     else {
@@ -271,7 +289,7 @@ static void MG(solve)(
         int newCell = 1;
         for (int j = 0; j < layers; ++j) {
             MG(slice)(n, tm, widths[j]*ray[3], ref, limit, chi[plan[3*j]], chi[plan[3*j+1]],
-                      ray, mask, spectrum, r, t, work);
+                      ray, mask, spectrum, 0, r, t, work);
             if (newCell) {
                 for (int p = lane; p < nn; p += lanes) {
                     a[p] = c[p] = r[p];
