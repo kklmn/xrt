@@ -4,6 +4,7 @@ __date__ = "21 Jun 2022"
 
 import numpy as np
 import pickle
+from uuid import uuid4
 from ... import raycing
 
 defaultEnergy = 9.0e3
@@ -109,6 +110,11 @@ class Beam(object):
     def __init__(self, nrays=raycing.nrays, copyFrom=None, forceState=False,
                  withNumberOfReflections=False, withAmplitudes=False,
                  xyzOnly=False, bl=None):
+        # Copies share their sampling identity. Filtering records the indices
+        # in that original layout.
+        self._rayLayoutId = (
+            getattr(copyFrom, '_rayLayoutId', None) or str(uuid4()))
+        self._rayIndices = getattr(copyFrom, '_rayIndices', None)
         # if type(copyFrom) == type(self):
         if hasattr(copyFrom, 'a') and hasattr(copyFrom, 'x'):
             try:
@@ -236,9 +242,15 @@ class Beam(object):
         nself = len(self.x)
         if nself == 0:
             self.parentId = beam.parentId
-        elif len(beam.x) and self.parentId != beam.parentId:
-            # A merged beam has no unique producer for center-based alignment.
-            self.parentId = None
+            self._rayLayoutId = (
+                getattr(beam, '_rayLayoutId', None) or str(uuid4()))
+            self._rayIndices = getattr(beam, '_rayIndices', None)
+        elif len(beam.x):
+            self._rayLayoutId = str(uuid4())
+            self._rayIndices = None
+            if self.parentId != beam.parentId:
+                # A merged beam has no unique producer for alignment.
+                self.parentId = None
 
         self.state = np.concatenate((self.state, beam.state))
         self.x = np.concatenate((self.x, beam.x))
@@ -302,6 +314,10 @@ class Beam(object):
             self.Ep = np.concatenate((self.Ep, beam.Ep))
 
     def filter_by_index(self, indarr):
+        rayIndices = getattr(self, '_rayIndices', None)
+        if rayIndices is None:
+            rayIndices = np.arange(len(self.x))
+        self._rayIndices = rayIndices[indarr]
         self.state = self.state[indarr]
         self.x = self.x[indarr]
         self.y = self.y[indarr]
@@ -412,6 +428,139 @@ class Beam(object):
     def diffract(self, wave):
         from .. import waves as rw
         return rw.diffract(self, wave)
+
+
+def merge_beams(beams):
+    """Merge a nonempty sequence of beams in a common coordinate frame.
+
+    Return the new :class:`~xrt.backends.raycing.sources.Beam` and a list of
+    index pairs that map each input to its contribution to the output.
+
+    **Choosing the merge mode**
+
+    The function creates one output ray per index when all four conditions
+    hold.
+
+    1. Every beam has the same ray layout ID. The ID identifies the original
+       ray sampling and is inherited by beam copies.
+    2. Every beam has the same number of rays.
+    3. Every beam has the same original ray indices in the same order.
+       ``Beam.filter_by_index`` records the original indices. An
+       unfiltered beam uses the index sequence ``0, 1, ...``.
+    4. At each index, at most one input is ``good`` (state 1) or ``out``
+       (state 2). Both states count toward the same overlap check.
+
+    If any condition fails, the function concatenates every ray from every
+    beam in input order, including dead rays and any rays at overlapping
+    indices. A single overlap switches the whole merge to concatenation.
+    The concatenated beam has a new ray layout ID.
+
+    **Selecting a ray at each index**
+
+    When the inputs can be merged by index, the following criteria apply in
+    order. See :ref:`raycing-beam-categories` for the ray state definitions.
+
+    1. Take the ``good`` or ``out`` ray, if present.
+    2. Otherwise, take the ``over`` ray (state 3) with the longest ``path``,
+       if present.
+    3. Otherwise, take the dead ray (negative state) with the shortest
+       ``path``, if present.
+    4. For all other states, including ``undefined`` (state 0), take the ray
+       from the earliest input.
+
+    Equal paths within the same priority keep the earliest input. Path
+    comparisons are strict, so a comparison involving NaN also keeps the
+    current candidate. The output keeps the selected ray's exact state and
+    copies its per-ray fields together. For example, aligned inputs with
+    states ``[1, -2, 3]`` and ``[-4, 2, 3]`` produce ``[1, 2, 3]`` with
+    the longer path at index 2. If the second input also had state 2 at
+    index 0, all six rays would be concatenated.
+
+    **Output fields and ray correspondence**
+
+    Per-ray fields come from :attr:`~xrt.backends.raycing.sources.Beam.listOfAttrs`.
+    If at least one input has a field with one value per ray, missing or
+    mis-sized values in other inputs are filled with zeros. If any input
+    provides ``sourceWeight``, scalar weights are broadcast and missing
+    weights are filled with 1. Beam-wide values copied by the constructor
+    come from the first input. The output has a ``parentId`` of ``None`` when
+    input parent IDs differ.
+
+    Each returned ``(input_index, output_index)`` pair corresponds to one
+    input beam, in input order. For a merge by index, both arrays contain
+    the indices selected from that input. For concatenation, the pair maps
+    the entire input to its contiguous output slice. Glow uses these pairs
+    to connect the corresponding rays through the merge.
+    """
+    first = beams[0]
+    counts = [len(beam.state) for beam in beams]
+    layout = getattr(first, '_rayLayoutId', None)
+    aligned = layout is not None and all(
+        getattr(beam, '_rayLayoutId', None) == layout and
+        len(beam.state) == counts[0] for beam in beams[1:])
+    if aligned and any(
+            getattr(beam, '_rayIndices', None) is not None for beam in beams):
+        indices = [getattr(beam, '_rayIndices', None) for beam in beams]
+        indices = [np.arange(count) if index is None else index
+                   for index, count in zip(indices, counts)]
+        aligned = all(np.array_equal(indices[0], index) for index in indices[1:])
+
+    good = [(beam.state == 1) | (beam.state == 2) for beam in beams]
+    concatenate = not aligned or np.any(np.count_nonzero(good, axis=0) > 1)
+    result = Beam(copyFrom=first)
+    if concatenate:
+        result._rayLayoutId = str(uuid4())
+        result._rayIndices = None
+        offsets = np.cumsum([0] + counts)
+        mapping = [(slice(None), slice(start, stop))
+                   for start, stop in zip(offsets[:-1], offsets[1:])]
+    else:
+        winner = np.zeros(counts[0], dtype=np.intp)
+        bestPath = first.path.copy()
+
+        def priority(state, isGood):
+            return np.select([isGood, state == 3, state < 0], [3, 2, 1])
+
+        bestPriority = priority(first.state, good[0])
+        for i, (beam, isGood) in enumerate(zip(beams[1:], good[1:]), 1):
+            rank = priority(beam.state, isGood)
+            take = (rank > bestPriority) | ((rank == bestPriority) & (
+                ((rank == 2) & (beam.path > bestPath)) |
+                ((rank == 1) & (beam.path < bestPath))))
+            winner[take] = i
+            bestPath[take] = beam.path[take]
+            bestPriority[take] = rank[take]
+        mapping = [(indices, indices) for indices in
+                   (np.flatnonzero(winner == i) for i in range(len(beams)))]
+
+    for attr in Beam.listOfAttrs:
+        fields = [getattr(beam, attr, None) for beam in beams]
+        exemplar = next((np.asarray(field) for field, count in zip(fields, counts)
+                         if np.ndim(field) and len(field) == count), None)
+        if exemplar is None and attr != 'sourceWeight':
+            continue
+        if all(field is None for field in fields):
+            continue
+        if attr == 'sourceWeight':
+            fields = [np.broadcast_to(1 if field is None else field, count)
+                      for count, field in zip(counts, fields)]
+        else:
+            fields = [
+                np.zeros((count,) + exemplar.shape[1:], dtype=exemplar.dtype)
+                if not np.ndim(field) or len(field) != count
+                else np.asarray(field)
+                for count, field in zip(counts, fields)]
+        if concatenate:
+            value = np.concatenate(fields)
+        else:
+            value = np.empty_like(fields[0], dtype=np.result_type(*fields))
+            for field, (source, target) in zip(fields, mapping):
+                value[target] = field[source]
+        setattr(result, attr, value)
+
+    if any(beam.parentId != first.parentId for beam in beams[1:]):
+        result.parentId = None
+    return result, mapping
 
 
 def copy_beam(

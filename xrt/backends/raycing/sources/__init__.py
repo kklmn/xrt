@@ -271,6 +271,8 @@ Beam container
 .. autoclass:: Beam
    :members: export_beam, concatenate
 
+.. autofunction:: xrt.backends.raycing.sources.beams.merge_beams
+
 Geometric sources
 ^^^^^^^^^^^^^^^^^
 

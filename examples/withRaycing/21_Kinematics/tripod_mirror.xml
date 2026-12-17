@@ -7,11 +7,11 @@
 		<Toroid33_global type="flat"></Toroid33_global>
 		<Toroid33_local type="flat"></Toroid33_local>
 		<Exit33_local type="flat"></Exit33_local>
-		<screen01_local type="flat"></screen01_local>
+		<Aperture77_local type="flat"></Aperture77_local>
 		<Toroid77_global type="flat"></Toroid77_global>
 		<Toroid77_local type="flat"></Toroid77_local>
 		<Exit77_local type="flat"></Exit77_local>
-		<Aperture77_local type="flat"></Aperture77_local>
+		<screen01_local type="flat"></screen01_local>
 	</Beams>
 	<Materials type="prop">
 	</Materials>
@@ -63,13 +63,41 @@
 				</output>
 			</shine>
 		</geometricSource01>
+		<Aperture77 type="value">
+			<properties type="prop">
+				<bl type="param">BeamLine</bl>
+				<name type="param">Aperture77</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<blades type="param">{'left': -10, 'right': 10, 'bottom': -10, 'top': 10}</blades>
+				<outerLimits type="param">{'left': -80.0, 'right': 40.0, 'bottom': -40.0, 'top': 40.0}</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<renderStyle type="param">mask</renderStyle>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'color': 'auto'}</renderOptions>
+				<mount type="param">Xmovable</mount>
+				<mountOffset type="param">{'center': [-30.0, -620.0, 25.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">geometricSource01_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">Aperture77_local</beamLocal>
+				</output>
+			</propagate>
+		</Aperture77>
 		<Aperture33 type="value">
 			<properties type="prop">
 				<bl type="param">BeamLine</bl>
 				<name type="param">Aperture33</name>
 				<center type="param">[0.0, 0.0, 0.0]</center>
 				<blades type="param">{'left': -10, 'right': 10, 'bottom': -10, 'top': 10}</blades>
-				<outerLimits type="param">None</outerLimits>
+				<outerLimits type="param">{'left': -40.0, 'right': 80.0, 'bottom': -40.0, 'top': 40.0}</outerLimits>
 				<x type="param">auto</x>
 				<z type="param">auto</z>
 				<alarmLevel type="param">None</alarmLevel>
@@ -91,113 +119,6 @@
 				</output>
 			</propagate>
 		</Aperture33>
-		<Toroid33 type="value">
-			<properties type="prop">
-				<bl type="param">BeamLine</bl>
-				<name type="param">Toroid33</name>
-				<center type="param">[0.0, 0.0, 0.0]</center>
-				<pitch type="param">0</pitch>
-				<roll type="param">0</roll>
-				<yaw type="param">0</yaw>
-				<mount type="param">Xmovable</mount>
-				<mountOffset type="param">{'center': [30.0, 0.0, 25.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
-				<positionRoll type="param">0</positionRoll>
-				<extraPitch type="param">0</extraPitch>
-				<extraRoll type="param">0</extraRoll>
-				<extraYaw type="param">0</extraYaw>
-				<rotationSequence type="param">RzRyRx</rotationSequence>
-				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
-				<surface type="param">None</surface>
-				<material type="param">None</material>
-				<alpha type="param">None</alpha>
-				<limPhysX type="param">[-20.0, 20.0]</limPhysX>
-				<limOptX type="param">None</limOptX>
-				<limPhysY type="param">[-600.0, 600.0]</limPhysY>
-				<limOptY type="param">None</limOptY>
-				<isParametric type="param">False</isParametric>
-				<shape type="param">rect</shape>
-				<gratingDensity type="param">None</gratingDensity>
-				<order type="param">1</order>
-				<shouldCheckCenter type="param">False</shouldCheckCenter>
-				<R type="param">5000000.0</R>
-				<r type="param">33</r>
-				<alarmLevel type="param">None</alarmLevel>
-				<targetOpenCL type="param">None</targetOpenCL>
-				<precisionOpenCL type="param">float32</precisionOpenCL>
-				<figureError type="param">None</figureError>
-				<renderOptions type="param">{'color': 'auto'}</renderOptions>
-			</properties>
-			<_object type="param">xrt.backends.raycing.oes.ToroidMirror</_object>
-			<reflect type="prop">
-				<parameters type="prop">
-					<beam type="param">geometricSource01_global</beam>
-					<noIntersectionSearch type="param">False</noIntersectionSearch>
-				</parameters>
-				<_object type="param">xrt.backends.raycing.oes.ToroidMirror.reflect</_object>
-				<output type="prop">
-					<beamGlobal type="param">Toroid33_global</beamGlobal>
-					<beamLocal type="param">Toroid33_local</beamLocal>
-				</output>
-			</reflect>
-		</Toroid33>
-		<Exit33 type="value">
-			<properties type="prop">
-				<bl type="param">BeamLine</bl>
-				<name type="param">Exit33</name>
-				<center type="param">[0.0, 0.0, 0.0]</center>
-				<blades type="param">{'left': -10, 'right': 10, 'bottom': -10, 'top': 10}</blades>
-				<outerLimits type="param">None</outerLimits>
-				<x type="param">auto</x>
-				<z type="param">auto</z>
-				<alarmLevel type="param">None</alarmLevel>
-				<renderStyle type="param">mask</renderStyle>
-				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
-				<renderColor type="param">auto</renderColor>
-				<renderOptions type="param">{'style': 'mask', 'color': 'auto'}</renderOptions>
-				<mount type="param">Xmovable</mount>
-				<mountOffset type="param">{'center': [30.0, 620.0, 25.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
-			</properties>
-			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
-			<propagate type="prop">
-				<parameters type="prop">
-					<beam type="param">Toroid33_global</beam>
-				</parameters>
-				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
-				<output type="prop">
-					<beamLocal type="param">Exit33_local</beamLocal>
-				</output>
-			</propagate>
-		</Exit33>
-		<screen01 type="value">
-			<properties type="prop">
-				<bl type="param">BeamLine</bl>
-				<name type="param">screen01</name>
-				<center type="param">[0, 12000, 'auto']</center>
-				<x type="param">auto</x>
-				<z type="param">auto</z>
-				<compressX type="param">None</compressX>
-				<compressZ type="param">None</compressZ>
-				<limPhysX type="param">[-20.0, 20.0]</limPhysX>
-				<limPhysY type="param">[-20.0, 20.0]</limPhysY>
-				<mount type="param">None</mount>
-				<mountOffset type="param">None</mountOffset>
-				<renderOptions type="param">{'color': 'auto', 'width': 40.0, 'height': 40.0}</renderOptions>
-				<cLimits type="param">[0.0, 0.0]</cLimits>
-				<histShape type="param">[256, 256]</histShape>
-			</properties>
-			<_object type="param">xrt.backends.raycing.detectors.DetectorScreen</_object>
-			<expose type="prop">
-				<parameters type="prop">
-					<beam type="param">Toroid33_global</beam>
-					<onlyPositivePath type="param">False</onlyPositivePath>
-					<withHistogram type="param">True</withHistogram>
-				</parameters>
-				<_object type="param">xrt.backends.raycing.detectors.DetectorScreen.expose</_object>
-				<output type="prop">
-					<beamLocal type="param">screen01_local</beamLocal>
-				</output>
-			</expose>
-		</screen01>
 		<Toroid77 type="value">
 			<properties type="prop">
 				<bl type="param">BeamLine</bl>
@@ -253,7 +174,7 @@
 				<name type="param">Exit77</name>
 				<center type="param">[0.0, 0.0, 0.0]</center>
 				<blades type="param">{'left': -10, 'right': 10, 'bottom': -10, 'top': 10}</blades>
-				<outerLimits type="param">None</outerLimits>
+				<outerLimits type="param">{'left': -40.0, 'right': 40.0, 'bottom': -40.0, 'top': 40.0}</outerLimits>
 				<x type="param">auto</x>
 				<z type="param">auto</z>
 				<alarmLevel type="param">None</alarmLevel>
@@ -275,13 +196,62 @@
 				</output>
 			</propagate>
 		</Exit77>
-		<Aperture77 type="value">
+		<Toroid33 type="value">
 			<properties type="prop">
 				<bl type="param">BeamLine</bl>
-				<name type="param">Aperture77</name>
+				<name type="param">Toroid33</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<mount type="param">Xmovable</mount>
+				<mountOffset type="param">{'center': [30.0, 0.0, 25.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionRoll type="param">0</positionRoll>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<surface type="param">None</surface>
+				<material type="param">None</material>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-20.0, 20.0]</limPhysX>
+				<limOptX type="param">None</limOptX>
+				<limPhysY type="param">[-600.0, 600.0]</limPhysY>
+				<limOptY type="param">None</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">rect</shape>
+				<gratingDensity type="param">None</gratingDensity>
+				<order type="param">1</order>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<R type="param">5000000.0</R>
+				<r type="param">33</r>
+				<alarmLevel type="param">None</alarmLevel>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float32</precisionOpenCL>
+				<figureError type="param">None</figureError>
+				<renderOptions type="param">{'color': 'auto'}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.oes.ToroidMirror</_object>
+			<reflect type="prop">
+				<parameters type="prop">
+					<beam type="param">geometricSource01_global</beam>
+					<noIntersectionSearch type="param">False</noIntersectionSearch>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.oes.ToroidMirror.reflect</_object>
+				<output type="prop">
+					<beamGlobal type="param">Toroid33_global</beamGlobal>
+					<beamLocal type="param">Toroid33_local</beamLocal>
+				</output>
+			</reflect>
+		</Toroid33>
+		<Exit33 type="value">
+			<properties type="prop">
+				<bl type="param">BeamLine</bl>
+				<name type="param">Exit33</name>
 				<center type="param">[0.0, 0.0, 0.0]</center>
 				<blades type="param">{'left': -10, 'right': 10, 'bottom': -10, 'top': 10}</blades>
-				<outerLimits type="param">None</outerLimits>
+				<outerLimits type="param">{'left': -40.0, 'right': 40.0, 'bottom': -40.0, 'top': 40.0}</outerLimits>
 				<x type="param">auto</x>
 				<z type="param">auto</z>
 				<alarmLevel type="param">None</alarmLevel>
@@ -290,19 +260,49 @@
 				<renderColor type="param">auto</renderColor>
 				<renderOptions type="param">{'style': 'mask', 'color': 'auto'}</renderOptions>
 				<mount type="param">Xmovable</mount>
-				<mountOffset type="param">{'center': [-30.0, -620.0, 25.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mountOffset type="param">{'center': [30.0, 620.0, 25.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
 			</properties>
 			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
 			<propagate type="prop">
 				<parameters type="prop">
-					<beam type="param">None</beam>
+					<beam type="param">Toroid33_global</beam>
 				</parameters>
 				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
 				<output type="prop">
-					<beamLocal type="param">Aperture77_local</beamLocal>
+					<beamLocal type="param">Exit33_local</beamLocal>
 				</output>
 			</propagate>
-		</Aperture77>
+		</Exit33>
+		<screen01 type="value">
+			<properties type="prop">
+				<bl type="param">BeamLine</bl>
+				<name type="param">screen01</name>
+				<center type="param">[0, 12000, 'auto']</center>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<compressX type="param">None</compressX>
+				<compressZ type="param">None</compressZ>
+				<limPhysX type="param">[-20.0, 20.0]</limPhysX>
+				<limPhysY type="param">[-20.0, 20.0]</limPhysY>
+				<mount type="param">None</mount>
+				<mountOffset type="param">None</mountOffset>
+				<renderOptions type="param">{'color': 'auto', 'width': 40.0, 'height': 40.0}</renderOptions>
+				<cLimits type="param">[0.0, 0.0]</cLimits>
+				<histShape type="param">[256, 256]</histShape>
+			</properties>
+			<_object type="param">xrt.backends.raycing.detectors.DetectorScreen</_object>
+			<expose type="prop">
+				<parameters type="prop">
+					<beam type="param">['Toroid33_global', 'Toroid77_global']</beam>
+					<onlyPositivePath type="param">False</onlyPositivePath>
+					<withHistogram type="param">True</withHistogram>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.detectors.DetectorScreen.expose</_object>
+				<output type="prop">
+					<beamLocal type="param">screen01_local</beamLocal>
+				</output>
+			</expose>
+		</screen01>
 	</BeamLine>
 	<FigureErrors type="prop">
 	</FigureErrors>
@@ -413,7 +413,7 @@
 			<properties type="prop">
 				<name type="param">Xstage1</name>
 				<axis type="param">x</axis>
-				<position type="param">-25.0</position>
+				<position type="param">40.0</position>
 				<center type="param">[0.0, 0.0, 0.0]</center>
 				<pitch type="param">0.0</pitch>
 				<roll type="param">0.0</roll>
@@ -435,7 +435,7 @@
 			<properties type="prop">
 				<name type="param">Xstage2</name>
 				<axis type="param">x</axis>
-				<position type="param">-25.0</position>
+				<position type="param">40.0</position>
 				<center type="param">[0.0, 0.0, 0.0]</center>
 				<pitch type="param">0.0</pitch>
 				<roll type="param">0.0</roll>
@@ -494,4 +494,55 @@
 		<_object type="param">xrt.runner.run_ray_tracing</_object>
 	</run_ray_tracing>
 <description>None</description>
+	<xrtGlow type="prop">
+		<scanDescription type="param"><![CDATA[
+{
+  "version": 1,
+  "kind": "timeline_recipe",
+  "frames": 101,
+  "output": {
+    "glowFrameName": "frame{index:04d}.jpg"
+  },
+  "items": [
+    {
+      "type": "track",
+      "id": "Stage: Xstage1.position",
+      "start": 0,
+      "duration": 101,
+      "target": "Stage: Xstage1",
+      "property": "position",
+      "values": {
+        "type": "linspace",
+        "start": -50.0,
+        "stop": 50.0,
+        "steps": 101
+      }
+    },
+    {
+      "type": "track",
+      "id": "Stage: Xstage2.position",
+      "start": 0,
+      "duration": 101,
+      "target": "Stage: Xstage2",
+      "property": "position",
+      "values": {
+        "type": "linspace",
+        "start": -50.0,
+        "stop": 50.0,
+        "steps": 101
+      }
+    }
+  ],
+  "scanTargets": [
+    {
+      "beam": "screen01_local",
+      "source": "intensity",
+      "rayFlag": [
+        1
+      ]
+    }
+  ]
+}
+		]]></scanDescription>
+	</xrtGlow>
 </Project>

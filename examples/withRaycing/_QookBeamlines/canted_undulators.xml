@@ -80,7 +80,6 @@
 			<propagate type="prop">
 				<parameters type="prop">
 					<beam type="param">bendingMagnet01_global</beam>
-					<needNewGlobal type="param">False</needNewGlobal>
 				</parameters>
 				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
 				<output type="prop">

@@ -857,17 +857,20 @@ class InstanceInspector(qt.QDialog):
             incomingIds = []
             flowLine = self.beamLine.flowU.get(self.elementId, {})
             for operation in flowLine.values():
-                incomingId = operation.get('beam')
-                if incomingId in self.beamLine.oesDict and\
-                        incomingId != self.elementId and\
-                        incomingId not in incomingIds:
-                    incomingIds.append(incomingId)
+                for incomingId in raycing.beam_input_ids(
+                        operation.get('beam')):
+                    if (incomingId in self.beamLine.oesDict and
+                            incomingId != self.elementId and
+                            incomingId not in incomingIds):
+                        incomingIds.append(incomingId)
 
             if pTuple[1] is None or pTuple[0] == self.elementId or\
                     pTuple[0] in incomingIds:
                 values = {arg: '—' for arg in oeDiagnosticArgs}
                 if len(incomingIds) > 1:
-                    values['incoming from'] = 'ambiguous'
+                    values['incoming from'] = ', '.join(
+                        self.beamLine.oesDict[source][0].name
+                        for source in incomingIds)
                 elif len(incomingIds) == 1:
                     incomingObj = self.beamLine.oesDict[incomingIds[0]][0]
                     currentLine = self.beamLine.oesDict.get(self.elementId)
@@ -1367,20 +1370,25 @@ class ConfigurablePlotWidget(qt.QWidget):
         plot.beam = beamTag
 
         flowLine = self.beamLine.flowU.get(self.elementId)
-        incomingElementId = None
+        incomingIds = ()
         beamAbsorb = None
         plot.beamAbsorb = None
         _ = self.beamDict.pop('beamAbsorb', None)
 
         if flowLine is not None:
             for prpMeth, prpProps in flowLine.items():
-                incomingElementId = prpProps.get('beam')
+                incomingIds = raycing.beam_input_ids(prpProps.get('beam'))
 
-        if incomingElementId is not None:
+        if incomingIds:
             if beamKey in ['beamLocal', 'beamLocal1', 'beamGlobal']:
-                incomingDict = bdu.get(incomingElementId)
-                if incomingDict is not None:
-                    beamAbsorb = incomingDict.get('beamGlobal')
+                inputs = [bdu.get(source, {}).get('beamGlobal')
+                          for source in incomingIds]
+                if all(beam is not None for beam in inputs):
+                    if len(inputs) == 1:
+                        beamAbsorb = inputs[0]
+                    else:
+                        from ....backends.raycing.sources.beams import merge_beams
+                        beamAbsorb, _ = merge_beams(inputs)
             elif beamKey in ['beamLocal2']:
                 beamAbsorb = sourceBeamDict.get('beamLocal1')
 

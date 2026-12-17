@@ -695,10 +695,31 @@ class XrtQookBase(qt.QMainWindow):
         if value_item is None:
             return
 
-        if value_item.text() == beam_name:
+        selected = raycing.beam_input_ids(self.getParamItemValue(value_item))
+        if (beam_name in selected or
+                beam_name not in self.beamInputChoices(value_item.index())):
             return
 
-        self.setParamItemValue(value_item, 'beam', beam_name)
+        self.setParamItemValue(
+            value_item, 'beam', list(selected) + [beam_name])
+
+    def beamInputChoices(self, index):
+        element = index.parent().parent().parent()
+        excluded = {str(element.data(qt.Qt.UserRole))}
+        while True:
+            downstream = {
+                elementId for elementId, operations in self.beamLine.flowU.items()
+                for operation in operations.values()
+                if excluded.intersection(
+                    raycing.beam_input_ids(operation.get('beam')))}
+            if downstream <= excluded:
+                break
+            excluded.update(downstream)
+        return [
+            self.beamModel.item(row, 0).text()
+            for row in range(self.beamModel.rowCount())
+            if self.beamModel.item(row, 1).text() == 'beamGlobal'
+            and self.beamModel.item(row, 2).text() not in excluded]
 
     def refreshFlowPanel(self):
         if (not hasattr(self, 'flowGraphWidget') or
@@ -740,11 +761,12 @@ class XrtQookBase(qt.QMainWindow):
 
         for target_id, target_operations in self.beamLine.flowU.items():
             for kwargset in target_operations.values():
-                source_id = kwargset.get('beam')
-                edge = (source_id, target_id)
-                if source_id in nodes and target_id in nodes and edge not in seen:
-                    edges.append(edge)
-                    seen.add(edge)
+                for source_id in raycing.beam_input_ids(kwargset.get('beam')):
+                    edge = (source_id, target_id)
+                    if (source_id in nodes and target_id in nodes and
+                            edge not in seen):
+                        edges.append(edge)
+                        seen.add(edge)
 
         self.flowGraphWidget.set_graph(nodes, edges, order)
 
@@ -1715,6 +1737,10 @@ class XrtQookBase(qt.QMainWindow):
         return str(value)
 
     def setParamItemValue(self, item, paramName, value):
+        if paramName == 'beam' and isinstance(value, list):
+            names = raycing.beam_input_ids(value)
+            value = repr(list(names)) if len(names) > 1 else (
+                names[0] if names else 'None')
         editorHint = item.data(qt.EDITOR_HINT_ROLE)
         rawValue = raycing.serialize_editor_value(
             value, editorHint, getattr(self, 'beamLine', None))

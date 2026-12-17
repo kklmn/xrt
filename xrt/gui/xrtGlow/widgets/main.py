@@ -1608,12 +1608,12 @@ class xrtGlow(GlowScanMixin, qt.QWidget):
             if target_id not in nodes:
                 continue
             for kwargset in target_operations.values():
-                source_id = kwargset.get('beam', None)
-                edge = (source_id, target_id)
-                if (raycing.is_valid_uuid(source_id) and source_id in nodes and
-                        edge not in seen_edges and source_id != target_id):
-                    edges.append(edge)
-                    seen_edges.add(edge)
+                for source_id in raycing.beam_input_ids(kwargset.get('beam')):
+                    edge = (source_id, target_id)
+                    if (source_id in nodes and edge not in seen_edges and
+                            source_id != target_id):
+                        edges.append(edge)
+                        seen_edges.add(edge)
 
         return nodes, edges, order
 
@@ -1854,7 +1854,7 @@ class xrtGlow(GlowScanMixin, qt.QWidget):
             if operations and all(
                     method != 'shine' and
                     'beam' in kwargs and
-                    kwargs['beam'] in (None, 'None')
+                    not raycing.beam_input_ids(kwargs['beam'])
                     for method, kwargs in operations.items()):
                 continue
             modelRow = tmpDict.pop(segment, None)
@@ -1875,7 +1875,7 @@ class xrtGlow(GlowScanMixin, qt.QWidget):
             for targetuuid, targetoperations in\
                     self.customGlWidget.beamline.flowU.items():
                 for kwargset in targetoperations.values():
-                    if kwargset.get('beam', 'none') == uuid:
+                    if uuid in raycing.beam_input_ids(kwargset.get('beam')):
                         try:
                             targetName = self.customGlWidget.beamline.oesDict[
                                         targetuuid][0].name
@@ -3204,7 +3204,7 @@ class xrtGlow(GlowScanMixin, qt.QWidget):
         if self.customGlWidget.renderingMode == 'dynamic':
             for elid, operations in self.customGlWidget.beamline.flowU.items():
                 for kwargset in operations.values():
-                    if 'beam' in kwargset and kwargset['beam'] == oeuuid:
+                    if oeuuid in raycing.beam_input_ids(kwargset.get('beam')):
                         oeEnd = self.customGlWidget.beamline.oesDict[elid][0]
                         bEnd0 = oeEnd.center
                         break

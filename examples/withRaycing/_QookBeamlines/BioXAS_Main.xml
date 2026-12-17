@@ -209,7 +209,6 @@
 		<propagate type="prop">
 			<parameters type="prop">
 				<beam type="param">WigglerbeamGlobal01</beam>
-				<needNewGlobal type="param">False</needNewGlobal>
 			</parameters>
 			<_object type="object">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
 			<output type="prop">
@@ -274,7 +273,6 @@
 		<propagate type="prop">
 			<parameters type="prop">
 				<beam type="param">C_FilterbeamGlobal01</beam>
-				<needNewGlobal type="param">False</needNewGlobal>
 			</parameters>
 			<_object type="object">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
 			<output type="prop">
@@ -342,7 +340,6 @@
 		<propagate type="prop">
 			<parameters type="prop">
 				<beam type="param">M1beamGlobal01</beam>
-				<needNewGlobal type="param">False</needNewGlobal>
 			</parameters>
 			<_object type="object">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
 			<output type="prop">
@@ -492,7 +489,6 @@
 		<propagate type="prop">
 			<parameters type="prop">
 				<beam type="param">M2beamGlobal01</beam>
-				<needNewGlobal type="param">False</needNewGlobal>
 			</parameters>
 			<_object type="object">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
 			<output type="prop">
@@ -603,7 +599,6 @@
 		<propagate type="prop">
 			<parameters type="prop">
 				<beam type="param">DBHR2beamGlobal01</beam>
-				<needNewGlobal type="param">False</needNewGlobal>
 			</parameters>
 			<_object type="object">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
 			<output type="prop">

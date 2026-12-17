@@ -76,7 +76,6 @@
 			<propagate type="prop">
 				<parameters type="prop">
 					<beam type="param">geometricSource01_global</beam>
-					<needNewGlobal type="param">False</needNewGlobal>
 				</parameters>
 				<_object type="param">xrt.backends.raycing.apertures.GridAperture.propagate</_object>
 				<output type="prop">
@@ -103,7 +102,6 @@
 			<propagate type="prop">
 				<parameters type="prop">
 					<beam type="param">geometricSource01_global</beam>
-					<needNewGlobal type="param">False</needNewGlobal>
 				</parameters>
 				<_object type="param">xrt.backends.raycing.apertures.GridBeamStop.propagate</_object>
 				<output type="prop">
