@@ -325,13 +325,18 @@ class Multilayer(object):
 #       f = np.random.normal(size=len(x))*self.tError + 1 if self.tError else 1
         return self.dbi[iPair] * f
 
-    def get_amplitude(self, E, beamInDotNormal, x=None, y=None, ucl=None):
+    def get_amplitude(self, E, beamInDotNormal, x=None, y=None, ucl=None,
+                      *, singlePass=False):
         r"""
         Calculates amplitude of reflectivity [Als-Nielsen]_. *E* is energy,
         *beamInDotNormal* is cosine of the angle between the incoming beam and
         the normal (:math:`\theta_0` below), both can be scalars or arrays. The
         top interface of the multilayer is assumed to be with vacuum. Returns a
         tuple of the amplitudes of s and p polarizations.
+
+        In transmission, *singlePass* suppresses returns from the rear
+        substrate surface. The exit transmission, propagation through the
+        substrate and all interference within the front stack are retained.
 
         The calculation starts from the bottommost layer (with index
         :math:`N`). The reflectivity from its top into the adjacent layer
@@ -464,6 +469,8 @@ class Multilayer(object):
             rj_s, rj_p = rbs_s, rbs_p  # bottom layer to substrate
             extraLayer = 0
         elif 'tran' in self.geom:
+            if singlePass:
+                rsv_s, rsv_p = np.zeros_like(rsv_s), np.zeros_like(rsv_p)
             rj_s, rj_p = rsv_s, rsv_p  # substrate to vacuum
             tj_s, tj_p = tsv_s, tsv_p  # substrate to vacuum
             extraLayer = 1

@@ -89,7 +89,7 @@ MATERIALS = {
 }
 
 
-def parse_stack(text):
+def parse_stack(text, medium_for=None):
     """Read bottom-to-top layer pairs in nm, including explicit vacuum gaps."""
     if text.strip().lower() in ('', 'none'):
         return ()
@@ -97,10 +97,18 @@ def parse_stack(text):
     for pair in text.split(','):
         try:
             name, width = pair.split()
-            medium = None if name.lower() == 'vacuum' else MATERIALS[name]()
-            layers.append((medium, 10*float(width)))
-        except (KeyError, ValueError):
+            width = 10*float(width)
+        except ValueError:
             raise ValueError('Enter layers from bottom to top, e.g. Cr 5, C 5 (nm).') from None
+        if name.lower() == 'vacuum':
+            medium = None
+        elif medium_for is not None:
+            medium = medium_for(name)
+        elif name in MATERIALS:
+            medium = MATERIALS[name]()
+        else:
+            raise ValueError(f'Unknown layer material {name}.')
+        layers.append((medium, width))
     return layers
 
 
@@ -268,6 +276,12 @@ class Scan:
             pass  # Replace an invalid range on the previously inactive axis.
         return ', '.join(f'{v:.12g}' for v in limits)
 
+    def medium(self, field):
+        return MATERIALS[self.values[field]]()
+
+    def stack(self, field):
+        return parse_stack(self.values[field])
+
     def material(self):
         v = self.values
         truncation = v['Fourier truncation']
@@ -287,15 +301,15 @@ class Scan:
             if not 0 < fraction < 1:
                 raise ValueError('Zone / period must be between 0 and 1, exclusive.')
             return rm.ZonePlate(
-                coating=MATERIALS[v['Zone material']](), cThickness=10*height,
-                substrate=MATERIALS[support]() if support != 'None' else None,
+                coating=self.medium('Zone material'), cThickness=10*height,
+                substrate=self.medium('Support') if support != 'None' else None,
                 substThickness=thickness, aspect=fraction, geom=geom,
                 truncation=7 if truncation is None else truncation)
 
         base = float(v['Base (nm)'])
         if not base >= 0 or (geom == 'transmitted' and np.isinf(base)):
             raise ValueError('Use a nonnegative base thickness, finite for transmission.')
-        common = dict(substrate=MATERIALS[v['Substrate']](), geom=geom,
+        common = dict(substrate=self.medium('Substrate'), geom=geom,
                       substThickness=10*base, truncation=truncation)
         if v['Geometry'] == 'Multilayer':
             preset = v['Stack preset'].lower()
@@ -304,15 +318,15 @@ class Scan:
                 raise ValueError('Use one repeat count, or two for custom stacks.')
             return rm.MultilayerGrating(
                 preset=preset,
-                ridge=parse_stack(v['Ridge stack (nm)']),
-                groove=parse_stack(v['Groove stack (nm)']) if preset == 'custom' else None,
+                ridge=self.stack('Ridge stack (nm)'),
+                groove=self.stack('Groove stack (nm)') if preset == 'custom' else None,
                 repeats=counts[0] if len(counts) == 1 else counts, **common)
-        coating = v['Coating']
+        coating = v.get('Coating', 'None')
         roughness = float(v.get('RMS roughness (nm)', 0))
         if not 0 <= roughness < np.inf:
             raise ValueError('RMS roughness must be nonnegative and finite.')
         return rm.Grating(
-            coating=MATERIALS[coating]() if coating != 'None' else None,
+            coating=self.medium('Coating') if coating != 'None' else None,
             cThickness=10*float(v.get('Coating (nm)', 0)),
             surfaceRoughness=10*roughness,
             reducedSolver=v.get('Basis'),
@@ -362,7 +376,7 @@ class ScanWorker(qt.QObject):
         self.contexts = {}
 
     def context(self, values):
-        precision = BACKENDS[values['Backend']]
+        precision = BACKENDS[values.get('Backend', 'NumPy')]
         if precision is None:
             return
         target = values['OpenCL target']
@@ -420,6 +434,8 @@ class ScanWorker(qt.QObject):
 
 class PlotWidget(CurvePlotWidget):
     request = qt.Signal(object)
+    scan_class = Scan
+    app_name = 'xrtGrating'
     legend_options = dict(fontsize='small', ncol=2)
     fields = [
         ('Optic',),
@@ -489,14 +505,7 @@ class PlotWidget(CurvePlotWidget):
         axis_layout = qt.QHBoxLayout()
         axis_layout.addWidget(qt.QLabel('Scan axis'))
         self.axis = qt.QComboBox()
-        self.axis.addItems([ENERGY, ANGLE, RADIUS])
-        self.axis.model().item(2).setEnabled(False)
-        self.axis.setToolTip(
-            'Shared horizontal axis. Fixed cff converts the limits when switching axes. '
-            'Normalized radius is available for zone plates at fixed energy and '
-            'normal incidence. Gratings are hidden on this axis.')
-        self.axis.currentTextChanged.connect(self.set_axis)
-        axis_layout.addWidget(self.axis, 1)
+        self.setup_axis(axis_layout)
         self.tree_layout.insertLayout(1, axis_layout)
         self.error = qt.QLabel()
         self.error.setWordWrap(True)
@@ -519,6 +528,16 @@ class PlotWidget(CurvePlotWidget):
         self.worker_thread.start()
         self.resize(1150, 720)
         self.mainSplitter.setSizes([730, 420])
+
+    def setup_axis(self, axis_layout):
+        self.axis.addItems([ENERGY, ANGLE, RADIUS])
+        self.axis.model().item(2).setEnabled(False)
+        self.axis.setToolTip(
+            'Shared horizontal axis. Fixed cff converts the limits when switching axes. '
+            'Normalized radius is available for zone plates at fixed energy and '
+            'normal incidence. Gratings are hidden on this axis.')
+        self.axis.currentTextChanged.connect(self.set_axis)
+        axis_layout.addWidget(self.axis, 1)
 
     def about(self):
         qt.QMessageBox.about(self, 'xrtGrating', __doc__.split('\n\n', 1)[1] +
@@ -856,6 +875,10 @@ class PlotWidget(CurvePlotWidget):
             root.scan.cancelled.set()
         root.scan = None
 
+    def inactive_reason(self, root, axis):
+        if axis == RADIUS and not root.zone_plate:
+            return 'Energy / angle only'
+
     def recalculate(self, root):
         values = self.settings(root)
         axis = self.axis.currentText()
@@ -869,13 +892,14 @@ class PlotWidget(CurvePlotWidget):
 
         self.cancel(root)
         root.error = ''
-        if axis == RADIUS and not root.zone_plate:
-            root.status.setText('Energy / angle only')
+        reason = self.inactive_reason(root, axis)
+        if reason:
+            root.status.setText(reason)
         elif not curves:
             root.status.setText('Hidden')
         else:
             try:
-                root.scan = Scan(values, axis, curves)
+                root.scan = self.scan_class(values, axis, curves)
             except (ValueError, OverflowError, MemoryError) as error:
                 root.error = str(error)
                 root.status.setText('Check inputs')
@@ -950,13 +974,14 @@ class PlotWidget(CurvePlotWidget):
             color = 'tab:' + root.values['Curve Color'].text()
             markers = [None, 'o', '^', 's', 'v', 'D', '+', 'x']
             for i, order in enumerate(root.scan.orders):
+                order_label = '' if order is None else f'  m={order}'
                 for name in self.active(root):
                     axes = self.ax2 if name == 'Δφ' else self.axes
                     line, = axes.plot(
                         [], [], color=color, linestyle=CURVES[name],
                         marker=markers[i % len(markers)], markersize=4,
                         markevery=max(1, root.scan.x.size // 18),
-                        label=f'{root.text()}  m={order}  {self.curve_label(root.scan, name)}')
+                        label=f'{root.text()}{order_label}  {self.curve_label(root.scan, name)}')
                     lines.append(line)
         self.update_plot_labels()
         self.update_data(root)
@@ -964,7 +989,7 @@ class PlotWidget(CurvePlotWidget):
     def update_plot_labels(self):
         # Plate and ring means average power. There is no single amplitude
         # for them, even when plotted alongside local s and p curves.
-        averaged = any(root.scan and root.scan.whole and self.plot_lines[root.number]
+        averaged = any(root.scan and 'η' in self.active(root)
                        for root in self.roots())
         self.axes.set_ylabel('Diffraction efficiency' if averaged else self.amplitude_label)
         self.add_legend()
@@ -992,24 +1017,24 @@ class PlotWidget(CurvePlotWidget):
         if root is None or root.scan is None or not root.scan.done.all():
             return
         scan = root.scan
-        header = [f'xrtGrating  {root.text()}']
+        header = [f'{self.app_name}  {root.text()}']
         header.extend(f'{key} = {value}' for key, value in scan.values.items())
         if scan.whole or scan.axis == RADIUS:
             header.append('Normal incidence, paraxial zones, outer width = half the rim period')
         if scan.whole:
             header.append('Azimuthal mean of s and p efficiencies' if scan.axis == RADIUS
                           else 'Mean efficiency over the illuminated annulus')
-        labels, columns = [scan.axis], [scan.x]
+        labels, columns = [self.axes.get_xlabel()], [scan.x]
         if scan.fixed_cff:
             labels.append(scan.other_axis)
             columns.append(scan.other)
         for i, order in enumerate(scan.orders):
             for name in self.active(root):
                 label = 'Δφ (rad)' if name == 'Δφ' else self.curve_label(scan, name)
-                labels.append(f'{label} m={order}')
+                labels.append(label if order is None else f'{label} m={order}')
                 columns.append(scan.curve(i, name))
         header.append('\t'.join(labels))
-        self.save_curve('xrtGrating', root.text(), columns, '\n'.join(header),
+        self.save_curve(self.app_name, root.text(), columns, '\n'.join(header),
                         fmt='%.12g')
 
     def closeEvent(self, event):

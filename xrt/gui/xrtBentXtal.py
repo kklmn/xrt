@@ -37,7 +37,6 @@ __version__ = "1.0.1"
 __license__ = "MIT license"
 
 import os, sys; sys.path.append(os.path.join(*['..']*2))  # analysis:ignore
-import re
 import uuid
 import time
 import multiprocessing
@@ -55,9 +54,8 @@ from xrt.gui.commons import qt
 from xrt.gui.commons.curveplot import CurvePlotWidget
 
 from xrt.backends.raycing.pyTTE_x.elastic_tensors import CRYSTALS
-from xrt.backends.raycing.pyTTE_x import TTcrystal, TTscan, Quantity
-from xrt.backends.raycing.pyTTE_x.pyTTE_rkpy_qt import TakagiTaupin,\
-    CalculateAmplitudes  # , integrate_single_scan_step
+from xrt.gui.commons.crystalscan import parse_hkl, direction_cosines, prepare_tt
+from xrt.backends.raycing.pyTTE_x.pyTTE_rkpy_qt import CalculateAmplitudes
 from xrt.backends.raycing.materials import crystals as rxtl
 from xrt.backends.raycing.physconsts import CH
 path_to_xrt = os.path.dirname(os.path.dirname(os.path.dirname(
@@ -74,20 +72,6 @@ try:
 except (ImportError, OSError):  # OSError is here for rtfd.io
     isOpenCL = False
 
-
-def parse_hkl(s):
-    """
-    Separator allows: commas, spaces, commas with spaces, no separator.
-    Any of hkl can have a sign.
-    """
-    nums = re.findall(r'[+-]?\d', s)
-    if len(nums) != 3:
-        return []
-    return tuple(map(int, nums))
-# print(parse_hkl("220"))        # (2, 2, 0)
-# print(parse_hkl("2 2 0"))      # (2, 2, 0)
-# print(parse_hkl("2,2,0"))      # (2, 2, 0)
-# print(parse_hkl("(-2-20)"))    # (-2, -2, 0)
 
 
 def run_calculation(params, progress_queue):
@@ -864,14 +848,7 @@ class PlotWidget(CurvePlotWidget):
                     min(limits), max(limits), npoints) + theta0
             xaxis = theta - theta0
 
-        if geometry.startswith("B"):
-            gamma0 = -np.sin(theta+phi)
-            gammah = np.sin(theta-phi)
-        else:
-            gamma0 = -np.cos(theta+phi)
-            gammah = -np.cos(theta-phi)
-        hns0 = np.sin(phi)*np.cos(theta+phi) -\
-            np.cos(phi)*np.sin(theta+phi)
+        gamma0, gammah, hns0 = direction_cosines(geometry, theta, phi)
 
         if backend == "xrtCL" and geometry == "Bragg transmitted":
             self.statusUpdate.emit(
@@ -894,25 +871,11 @@ class PlotWidget(CurvePlotWidget):
                                          np.zeros(len(theta),
                                                   dtype=np.complex128)))
             plot_item.curProgress = 0
-            geotag = 0 if geometry.startswith('B') else np.pi*0.5
-            ttx = TTcrystal(crystal=crystal, hkl=crystalInstance.hkl,
-                            thickness=Quantity(float(thickness), 'mm'),
-                            debye_waller=1, xrt_crystal=crystalInstance,
-                            Rx=Quantity(float(Rm), 'm'),
-                            Ry=Quantity(float(Rs), 'm'),
-                            asymmetry=Quantity(phi+geotag, 'rad'),
-                            in_plane_rotation=Quantity(ipr_rad, 'rad'))
-            if units == 'eV':
-                tts = TTscan(constant=Quantity(theta0, 'rad'),
-                             scan=Quantity(xaxis, 'eV'),
-                             polarization='sigma')
-            else:
-                tts = TTscan(constant=Quantity(energy, 'eV'),
-                             scan=Quantity(xaxis, 'rad'),
-                             polarization='sigma')
             isRefl = geometry.endswith("flected")
-            amps_calculator = TakagiTaupin(ttx, tts)
-            integrationParams = amps_calculator.prepare_arrays()
+            integrationParams = prepare_tt(
+                crystal, crystalInstance, phi, ipr_rad, float(Rm), float(Rs),
+                theta0 if units == 'eV' else energy, xaxis,
+                'eV' if units == 'eV' else 'rad')
 
             progress_queue = multiprocessing.Manager().Queue()
             self.poolsDict[plot_nr] = multiprocessing.Pool(
