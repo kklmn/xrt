@@ -60,8 +60,10 @@ def _plan(grating, depth):
         return start, start + count*period, period, ends, ids
 
     crest = _height(depth)
-    ridge = column(grating.ridge, crest, grating.repeats[0])
-    groove = column(grating.groove, 0, grating.repeats[1])
+    layers = grating.ridge
+    groove_layers = layers if grating.preset in ('coated', 'checkerboard') else grating.groove
+    ridge = column(layers, crest, grating.repeats[0])
+    groove = column(groove_layers or (), 0, grating.repeats[1])
     boundaries = sorted(set((0, crest, ridge[1], groove[1])))
 
     def at(col, z, end):

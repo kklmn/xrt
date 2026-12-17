@@ -46,7 +46,7 @@ reflectivity, transmittivity, refractive index, absorption coefficient etc.
    :members: __init__, get_amplitude, get_amplitude_grating
 
 .. autoclass:: MultilayerGrating()
-   :members: __init__
+   :members: __init__, get_amplitude
 
 .. autoclass:: ZonePlate()
     :members: __init__, get_amplitude
