@@ -53,6 +53,7 @@ reflectivity, transmittivity, refractive index, absorption coefficient etc.
 
 .. autoclass:: Crystal(Material)
    :members: __init__, get_Darwin_width, get_amplitude, get_amplitude_pytte,
+             get_amplitude_pytte_numpy, get_amplitude_pytte_opencl,
              get_dtheta_symmetric_Bragg, get_dtheta, get_dtheta_regular,
              get_refractive_correction
 
