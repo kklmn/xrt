@@ -33,7 +33,7 @@ static inline reduced_real mg_beta2(__global const reduced_real *ray, int m)
 
 __kernel void get_amplitude_grating_multilayer(
         int n, int layers, int materials, int orders, int firstPol, int pols,
-        int useGlobal, __global const reduced_real *rays,
+        reduced_real sliceLimit, int useGlobal, __global const reduced_real *rays,
         __global const reduced_complex *chi, __global const int *selected,
         __global const reduced_real *widths, __global const int *plan,
         __global const reduced_real *mask, __global const reduced_real *spectrum,
@@ -45,10 +45,10 @@ __kernel void get_amplitude_grating_multilayer(
     selected += ray*orders;
     output += ray*pols*orders;
     if (useGlobal)
-        mg_global_solve(n, layers, orders, firstPol, pols, rays+5*ray, chi,
+        mg_global_solve(n, layers, orders, firstPol, pols, sliceLimit, rays+5*ray, chi,
                         selected, widths, plan, mask, spectrum, output,
                         scratch + ray*(10*n*n+3*n));
     else
-        mg_local_solve(n, layers, orders, firstPol, pols, rays+5*ray, chi,
+        mg_local_solve(n, layers, orders, firstPol, pols, sliceLimit, rays+5*ray, chi,
                        selected, widths, plan, mask, spectrum, output, work);
 }

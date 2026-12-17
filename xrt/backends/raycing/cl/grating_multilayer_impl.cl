@@ -114,6 +114,7 @@ static void MG(load)(int n, MG_MEM reduced_complex *y, MG_MEM const reduced_comp
 // Symmetric slab, as in grating_multilayer._slice. The four temporary
 // matrices hold H, U=M^-1, x^2 U H and the thin-layer tangent series.
 static void MG(slice)(int n, int tm, reduced_real length, reduced_real ref,
+                      reduced_real limit,
                       reduced_complex land, reduced_complex groove,
                       __global const reduced_real *ray, __global const reduced_real *mask,
                       __global const reduced_real *spectrum,
@@ -168,7 +169,6 @@ static void MG(slice)(int n, int tm, reduced_real length, reduced_real ref,
     reduced_real norm = 0;
     for (int i = 0; i < n; ++i)
         norm = fmax(norm, aux[i].x);
-    reduced_real limit = sizeof(reduced_real) == 4 ? (reduced_real)1 : (reduced_real)0.3;
     int steps = (int)ceil(log2(fmax(ONE, length*sqrt(norm)/limit)));
     reduced_real x = ldexp(length, -steps);
     for (int p = lane; p < nn; p += lanes) {
@@ -221,7 +221,7 @@ static void MG(slice)(int n, int tm, reduced_real length, reduced_real ref,
 }
 
 static void MG(solve)(
-        int n, int layers, int orders, int firstPol, int pols,
+        int n, int layers, int orders, int firstPol, int pols, reduced_real limit,
         __global const reduced_real *ray, __global const reduced_complex *chi,
         __global const int *selected, __global const reduced_real *widths,
         __global const int *plan, __global const reduced_real *mask,
@@ -249,7 +249,7 @@ static void MG(solve)(
         barrier(MG_FENCE);
         int newCell = 1;
         for (int j = 0; j < layers; ++j) {
-            MG(slice)(n, tm, widths[j]*ray[3], ref, chi[plan[3*j]], chi[plan[3*j+1]],
+            MG(slice)(n, tm, widths[j]*ray[3], ref, limit, chi[plan[3*j]], chi[plan[3*j+1]],
                       ray, mask, spectrum, r, t, work);
             if (newCell) {
                 for (int p = lane; p < nn; p += lanes) {

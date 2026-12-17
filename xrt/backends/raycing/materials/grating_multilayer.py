@@ -11,6 +11,10 @@ import numpy as np
 
 from .grating_reduced import _land_modes, _transpose
 
+# Maximum x*sqrt(||Q²||) for the thin-slice tangent expansion. Pass this
+# as a typed scalar to OpenCL so ZMQ workers can identify the precision.
+_SLICE_LIMIT = {np.float32: 1., np.float64: 0.3}
+
 
 def material(value):
     if isinstance(value, str):
@@ -126,10 +130,17 @@ def _slice(length, h, u, ref, eye):
     """
     q2 = u @ h if u is not None else h
     norm = np.linalg.norm(q2, ord=np.inf, axis=(1, 2))
-    steps = int(np.ceil(np.log2(max(1., np.max(length*np.sqrt(norm)) / 0.025))))
+    limit = _SLICE_LIMIT[np.float64]
+    steps = int(np.ceil(np.log2(max(1., np.max(length*np.sqrt(norm))/limit))))
     x = np.ldexp(length, -steps)[:, None, None]
     z = x*x*q2
-    k = eye + (z + z @ z/10)/12
+    # Same seventh degree polynomial as mg_tangent in OpenCL. A thicker
+    # starting slice reduces the number of matrix inversions and doublings.
+    k = z*8.885707928780018e-8
+    for c in (8.769843839288283e-7, 8.655503447170113e-6,
+              8.542768959435626e-5, 17/20160, 1/120, 1/12):
+        k = z @ k + c*z
+    k += eye
     even = np.linalg.inv(eye - (0.5j*x/ref)*(h @ k))
     odd = np.linalg.inv(eye - (0.5j*x*ref)*(k @ u if u is not None else k))
     a, b = even - odd, even + odd - eye
@@ -205,6 +216,7 @@ def _opencl(rays, chi, layers, selected, pols, mask, spectrum, ucl, group_size):
     shape = (len(rays), len(pols), selected.shape[1])
     dims = [np.int32(v) for v in (n, len(layers), chi.shape[1], shape[2],
                                   pols[0], len(pols))]
+    dims.append(real(_SLICE_LIMIT[real]))
     size = np.dtype(comp).itemsize
     workspace = (10*n*n + 3*n)*size
     reply = ucl.run_parallel(

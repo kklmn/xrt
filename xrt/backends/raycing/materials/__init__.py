@@ -108,7 +108,7 @@ allArguments = (
     'power', 'substRoughness', 'substThickness', 'geom', 'hkl', 'd', 'V',
     'factDW', 'volumetricDiffraction', 'useTT', 'nu', 'mosaicity', 'a', 'b',
     'c', 'alpha', 'beta', 'gamma', 'atoms', 'atomsXYZ', 'atomsFraction',
-    'tK', 'truncation', 'integrationTolerance')
+    'tK', 'preset', 'ridge', 'groove', 'repeats', 'truncation', 'integrationTolerance')
 
 import collections
 __allSectioned__ = collections.OrderedDict([

@@ -183,6 +183,8 @@ class Grating(Coated):
             if blaze is not None or antiblaze is not None:
                 raise ValueError('Multilayer gratings require a laminar profile')
             depth = self.substrate_depth(depth)
+            if not np.isfinite(depth):
+                raise ValueError('Multilayer gratings require finite substrate relief')
             if aspect is None:
                 aspect = 0.5
         laminar = depth is not None and aspect is not None
@@ -650,6 +652,10 @@ class MultilayerGrating(Grating):
     with ``propagationMode='rays'``. The external grating equation is unchanged.
     """
 
+    hiddenParams = Grating.hiddenParams | {
+        'coating', 'cThickness', 'surfaceRoughness', 'substRoughness',
+        'substThickness', 'geom', 'integrationTolerance', 'reducedSolver'}
+
     def __init__(self, substrate=None, ridge=(), groove=None, repeats=1,
                  preset='coated', truncation=7, openCLWorkGroupSize='auto',
                  name='', **kwargs):
@@ -693,8 +699,9 @@ class MultilayerGrating(Grating):
             raise ValueError('Only custom stacks accept a separate groove')
         if substrate is None:
             raise ValueError('A multilayer grating requires a substrate')
-        if kwargs.keys() - {'bl', 'uuid'}:
-            raise TypeError('Unexpected multilayer parameters: ' + ', '.join(kwargs))
+        unexpected = kwargs.keys() - {'bl', 'uuid'}
+        if unexpected:
+            raise TypeError('Unexpected multilayer parameters: ' + ', '.join(sorted(unexpected)))
         super().__init__(substrate=material(substrate), name=name,
                          truncation=7 if truncation is None else truncation,
                          openCLWorkGroupSize=openCLWorkGroupSize, **kwargs)
@@ -706,8 +713,8 @@ class MultilayerGrating(Grating):
             self.groove = () if preset == 'etched' else self.ridge
         if not (self.ridge or self.groove):
             raise ValueError('At least one stack must contain layers')
-        if preset == 'checkerboard' and (len(self.ridge) != 2 or
-                self.ridge[0][1] != self.ridge[1][1]):
+        if preset == 'checkerboard' and (
+                len(self.ridge) != 2 or self.ridge[0][1] != self.ridge[1][1]):
             raise ValueError('Checkerboard requires two equally thick layers')
         if preset == 'custom' and isinstance(repeats, (tuple, list)):
             self.repeats = tuple(map(index, repeats))
