@@ -661,13 +661,11 @@ class PlotWidget(gr.PlotWidget):
                     active.add('Solver')
                 solver = 'Takagi–Taupin' if device else 'pyTTE'
         elif zone:
-            active.update(('Zone material', 'Zone / period', 'Zone height (nm)'))
+            active.update(('Zone material', 'Zone / period', 'Zone height (nm)', 'Zone solver'))
             if coated:
                 active.update(('Support', 'Support (nm)'))
             if axis != ANGLE:
                 active.add('Calculation mode')
-                if whole or axis == RADIUS or gr.normal_incidence(v[gr.ANGLE]):
-                    active.add('Zone solver')
             active.add('Outer zone width (nm)' if whole or axis == RADIUS else 'Local period (nm)')
             if whole:
                 active.add('Central stop / diameter')
