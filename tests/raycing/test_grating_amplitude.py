@@ -1,10 +1,12 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
 
 from xrt.backends import raycing
 from xrt.backends.raycing import materials as rm, oes as roe
+from xrt.backends.raycing.materials import grating_layers, grating_reduced
 from xrt.backends.raycing.physconsts import CHBAR
 from xrt.backends.raycing.sources import Beam
 from xrt.backends.raycing import myopencl as mcl
@@ -102,6 +104,127 @@ class GratingAmplitudeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Infinite depth'):
             self.material.get_amplitude(500., self.cosAlpha, rho=800., order=-1,
                                         depth=np.inf, aspect=0.6)
+
+    def test_reduced_retries_only_bad_device_rays(self):
+        material = rm.Grating(substrate=self.substrate, reducedSolver='auto')
+        scan = dict(E=[200., 300., 400., 500.], beamInDotNormal=.058,
+                    rho=[790., 800., 810., 820.], order=[-1, 0, -2, 0],
+                    perRay=True, depth=35e-6, aspect=.6)
+        reference = np.array(material.get_amplitude(**scan))
+        device = SimpleNamespace(useZMQ=True)
+        original = grating_layers.solve_layers
+        retried = []
+
+        def solve(*args):
+            if args[-2] is device:
+                values = original(*args[:-2], None, args[-1])
+                values[1, 0] = np.nan
+                values[3, 1] = 2.
+                return values
+            retried.extend(args[8]*CHBAR)
+            return original(*args)
+
+        with patch.object(grating_layers, 'solve_layers', side_effect=solve):
+            actual = material.get_amplitude(**scan, ucl=device)
+        np.testing.assert_allclose(retried, [300., 500.])
+        np.testing.assert_allclose(actual, reference, atol=1e-11)
+        with patch.object(grating_layers, 'solve_layers', side_effect=RuntimeError('offline')):
+            with self.assertRaisesRegex(RuntimeError, 'offline'):
+                material.get_amplitude(**scan, ucl=device, allowPartial=True)
+
+    def test_singular_reduced_ray_uses_rk45(self):
+        material = rm.Grating(substrate=self.substrate, reducedSolver='auto', truncation=8)
+        scan = dict(E=[300., 400., 500.], beamInDotNormal=.058, rho=800.,
+                    order=[0, -1, -1], perRay=True, depth=35e-6, aspect=.6)
+        reference = np.array(material.get_amplitude(**scan))
+        full = rm.Grating(substrate=self.substrate, truncation=8)
+        reference[:, 1] = full.get_amplitude(400., .058, rho=800., order=-1,
+                                              depth=35e-6, aspect=.6)
+        original = grating_layers._numpy
+
+        def singular(*args):
+            if np.any(np.isclose(args[8]*CHBAR, 400.)):
+                raise np.linalg.LinAlgError('Singular matrix')
+            return original(*args)
+
+        with patch.object(grating_layers, '_numpy', side_effect=singular), \
+                patch.object(material, 'get_amplitude_grating_numpy',
+                             wraps=material.get_amplitude_grating_numpy) as rk45:
+            actual = material.get_amplitude(**scan)
+        rk45.assert_called_once()
+        np.testing.assert_allclose(rk45.call_args.args[0][:, 0]*CHBAR, [400.])
+        np.testing.assert_allclose(actual, reference, atol=1e-11)
+
+    def test_infinite_depth_failure_cannot_use_rk45(self):
+        material = rm.Grating(substrate=self.substrate, reducedSolver='auto')
+        scan = dict(E=[300., 400., 500.], beamInDotNormal=.058, rho=800.,
+                    order=[0, -1, -1], perRay=True, depth=np.inf, aspect=.6)
+        reference = np.array(material.get_amplitude(**scan))
+        reference[:, 1] = 0.
+        original = grating_reduced._numpy
+
+        def corrupt(*args):
+            values = original(*args)
+            values[1, 1] = np.inf
+            return values
+
+        with patch.object(grating_reduced, '_numpy', side_effect=corrupt), \
+                patch.object(material, 'get_amplitude_grating_numpy') as rk45:
+            with self.assertRaisesRegex(FloatingPointError, 'ray 1, E=400'):
+                material.get_amplitude(**scan)
+            with self.assertWarnsRegex(RuntimeWarning, '1 of 3 rays'):
+                actual = material.get_amplitude(**scan, allowPartial=True)
+        rk45.assert_not_called()
+        np.testing.assert_allclose(actual, reference, atol=1e-11)
+
+    def test_rk45_device_status_retries_only_failed_row(self):
+        def run(kernels, scalars, sliced, shared, output, **kwargs):
+            amplitudes, status = output
+            amplitudes[:] = .25
+            status[1, 0] = 2  # RK45 failed to converge for one polarization.
+            return amplitudes, status
+
+        device = SimpleNamespace(useZMQ=True, cl_precisionF=np.float32,
+                                 cl_precisionC=np.complex64, run_parallel=run)
+        scan = dict(E=[300., 400., 500.], beamInDotNormal=.058,
+                    rho=800., order=0, perRay=True, **self.geometry)
+        expected = self.material.get_amplitude(400., .058, rho=800., order=0, **self.geometry)
+        with patch.object(self.material, 'get_amplitude_grating_numpy',
+                          wraps=self.material.get_amplitude_grating_numpy) as solve:
+            actual = np.array(self.material.get_amplitude(**scan, ucl=device, allowPartial=True))
+        solve.assert_called_once()
+        np.testing.assert_allclose(solve.call_args.args[0][:, 0]*CHBAR, [400.])
+        np.testing.assert_allclose(actual[:, 1], expected)
+        np.testing.assert_allclose(actual[:, [0, 2]], .25)
+        with self.assertRaisesRegex(RuntimeError, 'RK45 did not converge'):
+            self.material.get_amplitude(**scan, ucl=device)
+
+    def test_wwg_unrecoverable_ray_warns_without_losing_beam(self):
+        material = rm.Grating(substrate=self.substrate, reducedSolver='auto', name='wwgGold')
+        wwg = roe.VLSLaminarGrating(bl=raycing.BeamLine(), rho=800., order=-1,
+                                    material=material, propagationMode='rays',
+                                    depth=35e-6, aspect=.6, coeffs=[1., .00044875])
+        beam = Beam(nrays=3)
+        beam.state[:] = 1
+        beam.E[:] = [300., 400., 500.]
+        beam.z[:] = .001
+        beam.c[:] = -.058
+        beam.b[:] = np.sqrt(1-beam.c**2)
+        expected, _ = wwg.reflect(beam)
+        original = grating_layers._numpy
+
+        def corrupt(*args):
+            values = original(*args)
+            values[1] = np.nan
+            return values
+
+        with patch.object(grating_layers, '_numpy', side_effect=corrupt), \
+                patch.object(material, 'get_amplitude_grating_numpy',
+                             side_effect=np.linalg.LinAlgError('Singular matrix')), \
+                self.assertWarnsRegex(RuntimeWarning, 'wwgGold.*1 of 3 rays.*E=400'):
+            actual, _ = wwg.reflect(beam)
+        np.testing.assert_allclose(actual.Jss, expected.Jss*[1, 0, 1])
+        np.testing.assert_allclose(actual.Jpp, expected.Jpp*[1, 0, 1])
 
     def test_rk45_at_rayleigh_cutoff(self):
         # Order +1 is at cutoff. The reference amplitudes for 0 and -1
@@ -427,6 +550,20 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
         # energies. Check the complex phase as well as the power.
         ucl = mcl.XRT_CL('materials.cl', targetOpenCL=self.deviceIndex,
                          precisionOpenCL='float32')
+        # WWG at the QCT beamline reaches a pole six doublings before
+        # the final match. The original FP32 kernel returned NaN or gain.
+        wwg = rm.Grating(substrate='Au', truncation=25, reducedSolver='auto')
+        scan = dict(E=[9820.624401652276, 9832.77863303011, 9822.446938991217],
+                    beamInDotNormal=[.057914061315938556, .057902357136208664,
+                                     .057903220689677806],
+                    rho=[750.9184041890632, 785.6458303858134, 762.9662000425512],
+                    aspect=.6, order=[0, -1, -2])
+        # Doubling the thickness moves the same pole one step earlier
+        # and exercises the host retry for the bounded device loop.
+        for depth in (35e-6, 70e-6):
+            expected = wwg.get_amplitude(**scan, depth=depth)
+            actual = wwg.get_amplitude(**scan, depth=depth, ucl=ucl)
+            np.testing.assert_allclose(actual, expected, atol=5e-5, rtol=0)
         args = dict(E=[517., 790., 937., 965.], beamInDotNormal=np.sin(np.deg2rad(2.)),
                     rho=800., depth=85e-6, aspect=0.6, order=-np.arange(8))
         for solver in ('8+4+4', '16+4+4'):

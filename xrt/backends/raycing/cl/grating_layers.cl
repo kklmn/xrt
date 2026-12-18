@@ -61,7 +61,7 @@ static inline reduced_complex layer_entry(
 // The layer starts at a thickness x/k small enough for the series in
 // grating_layers._propagate. A and the load Y may live in device scratch
 // on devices with limited local memory. The products and sweeps stay local.
-static void layer_propagate(
+static int layer_propagate(
         int n, int count, int modes, int tm, int compact, reduced_real length,
         reduced_complex land, reduced_complex groove,
         __global const reduced_real *rays, __global const reduced_real *mask,
@@ -169,19 +169,23 @@ static void layer_propagate(
         __local reduced_complex *tmp = inv == first ? second : first;
         // A^-1 E grows near a pole of cot(x Q). In single precision
         // finish with repeated matches of the current layer if doubling
-        // would lose significant digits. Limit this to the final five
-        // doublings so work stays bounded for optically thick gratings.
-        int check = sizeof(reduced_real) == 4 && !match && steps-step <= 5;
+        // would lose significant digits. Check every doubling, including
+        // early poles in optically thick gratings.
+        int check = sizeof(reduced_real) == 4 && !match;
         __local int *pole = (__local int *)adj;
         if (check && lane == 0)
             *pole = 0;
         layer_product(n, inv, e, tmp, ONE);
         if (check) {
             for (int p = lane; p < nn; p += lanes)
-                if (abs_c2(tmp[p]) > 24*24)
+                if (!(abs_c2(tmp[p]) <= 24*24))
                     atomic_or(pole, 1);
             barrier(CLK_LOCAL_MEM_FENCE);
             if (*pole) {
+                // Bound the work at 64 matches. For earlier poles the host
+                // retries this ray in double precision.
+                if (steps-step > 6)
+                    return 0;
                 repeats = 1 << (steps-step);
                 step = steps-1;
                 barrier(CLK_LOCAL_MEM_FENCE);
@@ -208,6 +212,7 @@ static void layer_propagate(
         }
         barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE);
     }
+    return 1;
 }
 
 __kernel void get_amplitude_grating_layers(
@@ -279,10 +284,14 @@ __kernel void get_amplitude_grating_layers(
                 land = film;
                 groove = cmp0;
             }
-            if (width > 0)
-                layer_propagate(n, count, modes, tm, compact, width*rays[5], land, groove,
-                                rays, mask, spectrum, projected, e, first, second,
-                                adj, column, a, y, saved);
+            if (width > 0 && !layer_propagate(
+                    n, count, modes, tm, compact, width*rays[5], land, groove,
+                    rays, mask, spectrum, projected, e, first, second,
+                    adj, column, a, y, saved)) {
+                for (int j = lane; j < orders*pols; j += lanes)
+                    output[j] = (reduced_complex)(NAN, NAN);
+                return;
+            }
         }
         if (compact) {
             for (int p = lane; p < nn; p += lanes)

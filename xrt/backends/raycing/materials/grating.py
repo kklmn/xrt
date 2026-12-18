@@ -2,6 +2,7 @@
 """Locally periodic diffraction amplitudes of gratings and zone plates."""
 
 from operator import index
+import warnings
 
 import numpy as np
 
@@ -11,6 +12,10 @@ from .multilayer import Coated, Multilayer
 
 
 _POLARIZATION_INDICES = {('s',): (0,), ('p',): (1,), ('s', 'p'): (0, 1)}
+
+
+class _IntegrationError(RuntimeError):
+    """Numerical failure of an individual RK45 solve."""
 
 
 def _polarization_indices(polarization):
@@ -80,13 +85,15 @@ class GratingDiffraction:
     def get_amplitude_grating(
             self, E, beamInDotNormal, rho, order=1, *, ucl=None, depth=None,
             aspect=None, blaze=None, antiblaze=None, beamInDotG=None,
-            perRay=False, calculator=False, polarization=('s', 'p')):
+            perRay=False, calculator=False, polarization=('s', 'p'), allowPartial=False):
         """Prepare the local diffraction problem, solve it, and select orders.
 
         With *perRay*, select one diffraction order per ray. *beamInDotG* is
         the signed incident direction cosine across the grooves. If supplied,
         project the incoming direction onto that plane for the efficiency.
         A single *polarization* returns its amplitude in both outputs.
+        Optical elements set *allowPartial* to warn and zero only rays
+        that fail numerical recovery. Standalone calculations raise instead.
         """
         polarizations = _polarization_indices(polarization)
         stacked = isinstance(self, MultilayerGrating)
@@ -193,6 +200,17 @@ class GratingDiffraction:
             values = amplitudes[:, :, restore.ravel()] if calculator else amplitudes
             return values[0].reshape(shape), values[1].reshape(shape)
 
+        def unresolved(indices, reason):
+            first = indices[0]
+            message = (f'{self.name or "Grating"}: {reason} for {len(indices)} of '
+                       f'{E.size} rays. First failure at ray {first}, '
+                       f'E={E.flat[first]:.9g} eV, rho={rho.flat[first]:.9g} lines/mm, '
+                       f'orders={requested[:, first].tolist()}')
+            if not allowPartial:
+                raise FloatingPointError(message)
+            warnings.warn(message + '. Setting failed rays to zero amplitude.',
+                          RuntimeWarning, stacklevel=3)
+
         rays = np.flatnonzero(beamInDotNormal.ravel())
         if not rays.size:
             return result()
@@ -238,11 +256,14 @@ class GratingDiffraction:
                 normalIndex = np.sqrt(nSurface**2 - sinAlpha**2).real
                 values *= np.exp(
                     -2*(k*roughness)**2 * abs(sinAlpha)*normalIndex)[:, None, None]
-            if not retry.any():
+            if not retry.any() or (laminar and (depth == 0 or np.isinf(depth))):
+                # RK45 requires a nonzero finite relief.
+                if retry.any():
+                    unresolved(rays[retry], f'reduced solver {solver} failed at depth {depth}')
                 amplitudes[:, :, rays] = values.transpose(1, 2, 0)
                 return result()
 
-            # Retain successful C-method rays. The usual RK45 dispatch,
+            # Retain successful reduced rays. The usual RK45 dispatch,
             # including device selection and cutoff handling, does the rest.
             amplitudes[:, :, rays[~retry]] = values[~retry].transpose(1, 2, 0)
             rays = rays[retry]
@@ -311,15 +332,31 @@ class GratingDiffraction:
                 dimensions[onDevice], material, kx[onDevice], beta[onDevice],
                 betaSub[onDevice], *geometry, ucl=ucl, selected=selected[onDevice],
                 sharedMaterial=calculator, polarizations=polarizations,
+                allowPartial=allowPartial,
                 load=None if support is None else support[onDevice, :, 0])
+            if allowPartial:
+                onHost |= ~np.isfinite(chosen).all(axis=(0, 2))
         if np.any(onHost):
-            fields = self.get_amplitude_grating_numpy(
-                dimensions[onHost], permittivities[onHost], kx[onHost],
-                beta[onHost], betaSub[onHost], cutoff[onHost], *geometry,
-                polarizations=polarizations,
-                load=None if support is None else support[onHost, :, 0])
+            def host(rows):
+                fields = self.get_amplitude_grating_numpy(
+                    dimensions[rows], permittivities[rows], kx[rows],
+                    beta[rows], betaSub[rows], cutoff[rows], *geometry,
+                    polarizations=polarizations,
+                    load=None if support is None else support[rows, :, 0])
+                chosen[:, rows] = np.take_along_axis(fields, selected[None, rows], axis=2)
 
-            chosen[:, onHost] = np.take_along_axis(fields, selected[None, onHost], axis=2)
+            numerical = (_IntegrationError, np.linalg.LinAlgError, FloatingPointError)
+            try:
+                host(onHost)
+            except numerical:
+                if not allowPartial:
+                    raise
+                # Isolate numerical failures without discarding the batch.
+                for i in np.flatnonzero(onHost):
+                    try:
+                        host(slice(i, i+1))
+                    except numerical:
+                        chosen[:, i] = np.nan
 
         # Normalize in xrt's phase convention.
         normal = beta.real[:, N]
@@ -339,6 +376,10 @@ class GratingDiffraction:
                     -2*(k*roughness)**2 * abs(sinAlpha)*normalIndex)[:, None]
             values = np.conj(chosen * phase * flux)
         values = np.where(propagating, values, 0).transpose(0, 2, 1)
+        failed = ~np.isfinite(values).all(axis=(0, 1))
+        if failed.any():
+            unresolved(rays[failed], 'RK45 failed')
+            values[:, :, failed] = 0.
         amplitudes[:, :, rays] = values
         return result()
 
@@ -400,7 +441,10 @@ class Grating(GratingDiffraction, Coated):
             use the TE admittance to start two TM updates. Finite layers use
             matrix doubling from the substrate towards vacuum. Blazed
             gratings use the same C-method propagation for both polarizations.
-            Rays failing the mode count or power check use RK45.
+            Laminar OpenCL rays with nonfinite amplitudes or excess power
+            are retried in double precision with NumPy. Remaining failures
+            use RK45 where the groove depth is finite and positive, as do
+            blazed rays failing the mode count or power check.
             Check against RK45 for steep facets and near Rayleigh cutoffs.
 
             '4+4' requires ``polarization=('s',)`` and truncation >= 4.
@@ -493,7 +537,7 @@ class Grating(GratingDiffraction, Coated):
     def get_amplitude_grating_opencl(
             self, dimensions, permittivities, kx, beta, betaSub, laminar, cThickness,
             cotBlaze, cotAntiblaze, tangents, *, ucl, selected=None, sharedMaterial=False,
-            polarizations=(0, 1), load=None):
+            polarizations=(0, 1), load=None, allowPartial=False):
         """Pack the grating inputs for xrt's shared OpenCL runner."""
         clFloat, clComplex = ucl.cl_precisionF, ucl.cl_precisionC
         nr, nm = kx.shape
@@ -552,7 +596,10 @@ class Grating(GratingDiffraction, Coated):
         if isinstance(result, str) and result == 'ERROR':
             raise RuntimeError(status)
         failed = np.argwhere(status != 0)
-        if failed.size:
+        if failed.size and allowPartial:
+            # Signal only the failing rows to the NumPy retry above.
+            result[failed[:, 0]] = np.nan
+        elif failed.size:
             ray, polarization = failed[0]
             message = {1: 'singular matrix', 2: 'RK45 did not converge'}
             reason = message.get(status[ray, polarization], 'nonfinite amplitude')
@@ -704,7 +751,7 @@ class Grating(GratingDiffraction, Coated):
                                 rhs, interval, initial.ravel(), method='RK45',
                                 t_eval=[interval[1]], rtol=tolerance, atol=tolerance)
                             if not step.success:
-                                raise RuntimeError(
+                                raise _IntegrationError(
                                     'Grating integration failed: ' + step.message)
                             fields = step.y[:, -1]
                             field, normal = fields.reshape(2, nm, 2*nm)
