@@ -1,0 +1,35 @@
+# Save this file in an empty folder. From that folder, run
+#     pixi run xrtReflectivity
+# To pick up later fixes from grating-reflectivity, close the calculator and run
+#     pixi update xrt
+#     pixi reinstall xrt
+
+[workspace]
+name = "xrt-reflectivity"
+channels = ["conda-forge"]
+platforms = ["linux-64", "osx-64", "osx-arm64", "win-64"]
+
+[dependencies]
+python = "3.12.*"
+numpy = "*"
+scipy = "*"
+matplotlib-base = "*"
+pyopencl = "*"
+
+# Supply one Qt binding for Matplotlib and xrt's shared Qt module.
+pyqt = "5.15.*"
+pyqtwebengine = "5.15.*"
+qtpy = "*"
+
+# Install the remaining core xrt requirements from conda-forge.
+sphinx = "*"
+sphinxcontrib-jquery = "*"
+distro = "*"
+colorama = "*"
+pyopengl = "*"
+siphash24 = "*"
+freetype-py = "*"
+
+[pypi-dependencies]
+# Use the branch archive so a separate Git installation isn't needed.
+xrt = { url = "https://github.com/kklmn/xrt/archive/refs/heads/grating-reflectivity.zip" }
