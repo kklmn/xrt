@@ -8,7 +8,7 @@ import numpy as np
 
 from xrt.backends import raycing
 from xrt.backends.raycing import materials as rm, oes as roe
-from xrt.backends.raycing.materials import elemental, grating_reduced
+from xrt.backends.raycing.materials import elemental, grating_blazed, grating_reduced
 from xrt.backends.raycing.physconsts import CHBAR
 from xrt.backends.raycing.sources import Beam
 
@@ -387,6 +387,25 @@ class ReducedGratingTests(unittest.TestCase):
             blaze=angles['antiblaze'], antiblaze=angles['blaze'])
         np.testing.assert_allclose(reversedBeam, reversedProfile, atol=0.003, rtol=0)
         self.assertGreater(abs(reversedBeam[0][1]-scan[0, 1]), 0.1)
+
+    def test_blazed_slow_sign_convergence_near_cutoff(self):
+        # The vacuum operator for this scan needs more than seven iterations.
+        # Check its outgoing subspace independently by diagonalization.
+        energy = np.array([800., 813.9, 814., 814.5, 850.])
+        coeffs = grating_blazed._geometry(
+            '8+4+4', 25, np.deg2rad(1.5), np.deg2rad(6.))[-1]
+        normal = np.full_like(energy, self.normal)
+        step = 2*np.pi*CHBAR*1e-7*400./energy
+        args = coeffs, normal, np.sqrt(1-normal**2), step, 0.
+        actual, failed = grating_blazed._admittance(*args, sign=1)
+        self.assertFalse(failed.any())
+        z, scale = grating_blazed._operator(*args)
+        n = z.shape[-1]//2
+        for i, matrix in enumerate(z):
+            roots, vectors = np.linalg.eig(matrix*grating_blazed._ROTATION)
+            modes = vectors[:, roots.real > 0]
+            expected = scale[i]*(modes[n:] @ np.linalg.inv(modes[:n]))
+            np.testing.assert_allclose(actual[i], expected, atol=1e-10, rtol=0)
 
     def test_blazed_retry_only_failed_rays(self):
         g = rm.Grating(substrate=self.substrate, reducedSolver='auto')

@@ -67,18 +67,29 @@ def _operator(coeffs, normal, tangent, step, chi):
     return z, scale
 
 
+def _sign_pass(z):
+    """Continue the scaled Newton iteration and check the outgoing mode count."""
+    for _ in range(7):
+        inverse = np.linalg.inv(z)
+        gain = np.sqrt(_norm(inverse)/_norm(z))
+        z = 0.5*(gain*z + inverse/gain)
+    trace = np.trace(z, axis1=1, axis2=2)
+    return z, ~(abs(trace) <= _TRACE_TOLERANCE)
+
+
 def _admittance(coeffs, normal, tangent, step, chi, sign):
     """Select the outgoing subspace with (I +/- sign(Z))/2."""
     z, scale = _operator(coeffs, normal, tangent, step, chi)
     n = z.shape[-1]//2
     z *= _ROTATION
-    for _ in range(7):
-        inverse = np.linalg.inv(z)
-        gain = np.sqrt(_norm(inverse)/_norm(z))
-        z = 0.5*(gain*z + inverse/gain)
+    z, failed = _sign_pass(z)
+    slow = np.flatnonzero(failed)
+    if slow.size:
+        # Close to a Rayleigh cutoff a small root can converge slowly.
+        # Continue only those rays before falling back to RK45.
+        z[slow], failed[slow] = _sign_pass(z[slow])
 
     # Solve for W/U using the right block column of the outgoing projector.
-    failed = abs(np.trace(z, axis1=1, axis2=2)) > _TRACE_TOLERANCE
     y = np.linalg.solve(z[:, :n, n:].transpose(0, 2, 1),
                         z[:, n:, n:].transpose(0, 2, 1) + sign*np.eye(n))
     return scale*y.transpose(0, 2, 1), failed
