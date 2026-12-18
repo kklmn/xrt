@@ -577,13 +577,17 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
     def test_blazed_reduced_mixed_rk45_retry(self):
         g = rm.Grating(substrate=rm.Material('Ni', rho=8.902), reducedSolver='auto')
         args = dict(rho=800., order=-1, blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.))
-        normal = np.sin(np.deg2rad([2., 5.]))
+        # Ordinary convergence, slow convergence near cutoff, wrong mode count.
+        energy = np.array([200., 407., 750.])
+        normal = np.sin(np.deg2rad([2., 2., 5.]))
         with patch.object(self.ucl, 'run_parallel', wraps=self.ucl.run_parallel) as run:
-            actual = np.array(g.get_amplitude([200., 750.], normal, ucl=self.ucl, **args))
-        self.assertEqual([call.kwargs['dimension'] for call in run.call_args_list], [2, 1])
+            actual = np.array(g.get_amplitude(energy, normal, ucl=self.ucl, **args))
+        self.assertEqual([call.kwargs['dimension'] for call in run.call_args_list], [3, 1])
+        reduced = g.get_amplitude(energy[:2], normal[:2], **args)
+        np.testing.assert_allclose(actual[:, :2], reduced, rtol=0, atol=self.atol)
         full = rm.Grating(substrate=g.substrate, truncation=g.truncation)
-        expected = full.get_amplitude(750., normal[1], ucl=self.ucl, **args)
-        np.testing.assert_allclose(actual[:, 1], expected, rtol=0, atol=self.atol)
+        expected = full.get_amplitude(energy[2], normal[2], ucl=self.ucl, **args)
+        np.testing.assert_allclose(actual[:, 2], expected, rtol=0, atol=self.atol)
 
     def test_variable_work_group_matches_explicit_size(self):
         materialArgs = dict(substrate=rm.Material('Au', rho=19.3),

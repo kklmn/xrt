@@ -137,7 +137,10 @@ static int blaze_admittance(
     reduced_real scale = blaze_operator(n, normal, tangent, step, chi, rotation,
                                         normC, coeff, matrix);
 
-    for (int iter = 0; iter < 7; ++iter) {
+    // A root close to a Rayleigh cutoff may need a second Newton pass.
+    // Continue from the current iterate only for the affected work-groups.
+    const int passLength = 7;
+    for (int iter = 1; iter <= 2*passLength; ++iter) {
         for (int p = lane; p < packed; p += lanes) {
             if (compact)
                 saved[p] = matrix[p];
@@ -164,21 +167,25 @@ static int blaze_admittance(
             matrix[v] = HALF*(gain*oldV - invU/gain);
         }
         barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE);
-    }
 
-    // The two diagonal blocks of Z are transposes. Their combined trace
-    // should vanish when the sign selects n modes in each direction.
-    if (lane == 0) {
-        reduced_complex trace = cmp0;
-        for (int i = 0; i < n; ++i)
-            trace += matrix[blaze_index(i, n+i)];
-        sums[0] = trace;
+        if (iter % passLength != 0)
+            continue;
+        // The two diagonal blocks of Z are transposes. Their combined trace
+        // should vanish when the sign selects n modes in each direction.
+        if (lane == 0) {
+            reduced_complex trace = cmp0;
+            for (int i = 0; i < n; ++i)
+                trace += matrix[blaze_index(i, n+i)];
+            sums[0] = trace;
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        int balanced = 2*abs_c(sums[0]) <= traceTolerance;
+        barrier(CLK_LOCAL_MEM_FENCE);
+        if (balanced)
+            break;
+        if (iter == 2*passLength)
+            return 0;
     }
-    barrier(CLK_LOCAL_MEM_FENCE);
-    int failed = !(2*abs_c(sums[0]) <= traceTolerance);
-    barrier(CLK_LOCAL_MEM_FENCE);
-    if (failed)
-        return 0;
 
     // W/U = scale (Z22 + sign I) Z12^-1.
     for (int i = lane; i < n; i += lanes)
