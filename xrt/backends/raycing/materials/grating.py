@@ -828,9 +828,16 @@ class ZonePlate(Grating):
         The default 'auto' uses the estimated material phase k×height×|χ|/2
         as a heuristic. It uses 8+4+4 up to π and 16+4+4 up to 2π, enlarging
         the basis for higher requested orders. It keeps all pairs for larger
-        phases or if any Fourier order reaches cutoff. Oblique incidence
-        uses the full Fourier slab. Set *reducedSolver* to None to check
-        the approximation against that reference at the same truncation.
+        phases or if any Fourier order reaches cutoff.
+
+        For a diverging beam, the reduced solver keeps both signs of the
+        low orders and projects the higher orders onto four auxiliary
+        fields per side. For N=7 and first order, 'auto' keeps 0 and ±1
+        explicitly. The signed reduction is experimental. It requires
+        |tangent| + Nλ/period < 0.5, a material phase along the ray of at
+        most π/2 and an estimated phase spread of at most 8 radians across
+        the omitted orders. Other rays retain the full Fourier slab.
+        Set *reducedSolver* to None to check against the full reference.
         """
         if coating is None or not 0 <= cThickness < np.inf or not 0 < aspect < 1:
             raise ValueError('Specify a coating, finite cThickness >= 0 and 0 < aspect < 1')

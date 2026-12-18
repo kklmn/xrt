@@ -1,8 +1,9 @@
 """Diffraction from a single binary layer on an optional uniform support.
 
 Use the full symmetric Fourier slab as the reference. At normal incidence
-the reduced solver pairs opposite orders, then optionally projects the tail
-onto perturbative fields. Both solvers match the two faces of the slab.
+the reduced solver pairs opposite orders. For a diverging beam it keeps
+the two signs separate and projects each tail onto four auxiliary fields.
+Both solvers match the two faces of the slab.
 All internal lengths are in angstroms.
 """
 from functools import lru_cache
@@ -56,19 +57,52 @@ def _paired_spectrum(n, aspect, count):
     return np.linalg.eigh(even), np.linalg.eigh(odd)
 
 
+@lru_cache(maxsize=16)
+def _signed_basis(n, aspect, count):
+    """Keep orders -(count-1)..(count-1) and four fields on each side.
+
+    For a tilted ray the vacuum diagonal contains both j² and j. The
+    linear term splits opposite orders. Construct the positive tail from
+    the coupling to orders 0 and 1 and its first transverse derivatives.
+    Reflect this subspace to obtain an independent negative tail.
+    """
+    j = np.arange(count, n+1, dtype=float)[:, None]
+    coupling = aspect*np.sinc(aspect*(j - np.arange(2)))
+    basis = np.linalg.qr(np.column_stack((coupling, j*coupling)))[0]
+    # Diagonalize j² within the tail. Use the signed square roots as
+    # effective frequencies in the tilt term, TM operators and support.
+    square, rotation = np.linalg.eigh(basis.T @ (j*j*basis))
+    tail = basis @ rotation
+    freq = np.sqrt(square)
+    modes = np.r_[-freq[::-1], np.arange(1-count, count), freq]
+    projection = np.zeros((2*n+1, len(modes)))
+    projection[:len(j), :4] = tail[::-1, ::-1]
+    projection[-len(j):, -4:] = tail
+    projection[len(j):-len(j), 4:-4] = np.eye(2*count-1)
+    orders = np.arange(-n, n+1)
+    land = aspect*np.sinc(aspect*(orders[:, None]-orders))
+    mask = projection.T @ land @ projection
+    return modes, mask, np.linalg.eigh(mask)
+
+
 def _basis_sizes(solver, n, highest, rays, chi, depth):
-    """Group rays by basis. -1 is the full slab, 0 the exact paired slab."""
+    """Select the basis from the geometry of each ray.
+
+    -1 denotes the full slab, 0 exact pairs. A positive count denotes
+    compressed pairs and a count below -1 keeps both signs independently.
+    """
     count = np.full(len(rays), -1, dtype=int)
     if solver is None:
         return count
-    paired = abs(rays[:, 1]) <= np.finfo(float).eps
+    normal, tangent, step, k = rays.T
+    paired = abs(tangent) <= np.finfo(float).eps
     count[paired] = 0
+    phase = 0.5*k*depth*abs(chi)
     if solver == 'auto':
         # The perturbative tail loses accuracy as the material phase
         # increases. Use a larger basis, then exact pairs for thick zones
         # or when the retained Fourier range reaches a Rayleigh cutoff.
-        phase = 0.5*rays[:, 3]*depth*abs(chi)
-        propagating = paired & (n*rays[:, 2] < 1)
+        propagating = paired & (n*step < 1)
         for size, limit in ((16, 2*np.pi), (8, np.pi)):
             if highest < size and n+1 > size+8:
                 count[propagating & (phase <= limit)] = size
@@ -78,6 +112,24 @@ def _basis_sizes(solver, n, highest, rays, chi, depth):
             raise ValueError(f'{solver} supports orders of magnitude 0 to {size-1}')
         if n+1 > size+aux:
             count[paired] = size
+
+    # Retain at least 0 and ±1. Increase the explicit band with truncation
+    # up to eight magnitudes, always including every requested order.
+    if solver == 'auto':
+        size = max(2, highest+1, min(8, (n+1)//4))
+    if size+4 <= n and np.any(~paired):
+        # Bound the spread of vacuum phases across both omitted tails.
+        # Four fields per side are an approximation. Restrict them to weak
+        # material phases, a narrow phase spread and propagating orders
+        # well away from cutoff. Outside that range keep the full slab.
+        outer = abs(tangent)+n*step
+        inner = np.maximum(0., size*step-abs(tangent))
+        low = np.sqrt(np.maximum(0., 1.-outer**2))
+        high = np.sqrt(1.-np.minimum(1., inner)**2)
+        span = k*depth*(high-low)
+        eligible = (~paired & (outer < 0.5) & (span <= 8.) &
+                    (phase <= normal*np.pi/2))
+        count[eligible] = -size
     return count
 
 
@@ -108,7 +160,7 @@ def _support(beta, chi, length, pols):
     return np.stack(result, axis=1)
 
 
-def _carrier(rays, chi, depth, truncation, real):
+def _carrier(rays, chi, depth, truncation, real, signed=False):
     """Separate the vacuum phase before converting any ray data to FP32.
 
     The spectrum of the land mask lies in [0, 1]. Bound the spectral
@@ -125,7 +177,9 @@ def _carrier(rays, chi, depth, truncation, real):
         1., (abs(tangent)+shift)**2)
     bound = (1+contrast)*h/normal**2 + contrast
     phase = k*depth*normal
-    small = bound <= 0.0625
+    # The angular cross term can push a tilted plate just above 1/16.
+    # Allow a longer convergent series there instead of slab doubling.
+    small = bound <= (0.125 if signed else 0.0625)
     scale = np.maximum(bound[small], np.finfo(float).tiny)
     degree = np.zeros_like(phase)
     degree[small] = np.ceil(np.log(np.finfo(real).eps)/np.log(scale))
@@ -189,7 +243,8 @@ def _numpy(rays, chi, depth, selected, pols, modes, center, mask, spectrum,
     n = len(mask)
     eye = np.eye(n)
     result = np.empty((len(rays), len(pols), selected.shape[1]), complex)
-    tile = max(1, (4*1024**2)//(n*n*np.dtype(complex).itemsize))
+    # Several powers and interface matrices are live simultaneously.
+    tile = max(1, (128*1024)//(n*n*np.dtype(complex).itemsize))
     for forward in (True, False):
         rows = np.flatnonzero((carrier[:, 2] > 0) == forward)
         for start in range(0, len(rows), tile):
@@ -331,13 +386,19 @@ def solve(plate, energy, k, normal, tangent, density, orders, aspect, depth, pol
     for count in np.unique(sizes[~empty]):
         ix = np.flatnonzero((sizes == count) & ~empty)
         spectrum = None
-        if count < 0:
+        if count == -1:
             modes = np.arange(-n, n+1)
             mask = aspect*np.sinc(aspect*(modes[:, None]-modes))
             center = n
             selected = center+harmonic[rows[ix]]
             if 1 in pols:
                 spectrum = (_land_modes(n, aspect),)*2
+        elif count < -1:
+            modes, mask, eigen = _signed_basis(n, aspect, -count)
+            center = len(modes)//2
+            selected = center+harmonic[rows[ix]]
+            if 1 in pols:
+                spectrum = (eigen,)*2
         else:
             modes, mask, _ = _paired_basis(n, aspect, count)
             center = 0
@@ -346,7 +407,7 @@ def solve(plate, energy, k, normal, tangent, density, orders, aspect, depth, pol
             if 1 in pols:
                 spectrum = _paired_spectrum(n, aspect, count)
         real = np.float64 if ucl is None else ucl.cl_precisionF
-        carrier = _carrier(rays[ix], chi[ix], depth, modes[-1], real)
+        carrier = _carrier(rays[ix], chi[ix], depth, modes[-1], real, signed=count < -1)
         args = (rays[ix], chi[ix], depth, selected, pols, modes, center, mask,
                 spectrum, carrier, support_at(ix, modes), reflect)
         field = (_numpy(*args) if ucl is None else

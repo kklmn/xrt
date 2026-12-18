@@ -6,6 +6,7 @@ from scipy.linalg import expm
 
 from xrt.backends import raycing
 from xrt.backends.raycing import materials as rm, myopencl as mcl, oes as roe
+from xrt.backends.raycing.materials import compounds
 from xrt.backends.raycing.physconsts import CH, CHBAR
 from xrt.backends.raycing.sources import Beam
 
@@ -45,6 +46,44 @@ def reference(plate, energy, normal, rho, tm):
 
 
 class ZonePlateTests(unittest.TestCase):
+    def test_diverging_beam(self):
+        # Representative radial components and local periods for the Ni
+        # zone plate behind the capillary on the QCT beamline.
+        tangent = np.array([-.030, -.025, -.016, -.010, -.008])
+        scan = dict(E=520., beamInDotNormal=-np.sqrt(1-tangent**2),
+                    rho=[12400., 10100., 6500., 4300., 2800.], order=[-1, 0, 1])
+        for geom in ('transmitted', 'reflected'):
+            plate = rm.ZonePlate('Ni', 1000., compounds.SiliconNitride(), 1000., geom=geom)
+            actual = np.array(plate.get_amplitude(**scan, beamInDotG=tangent))
+            reverse = np.array(plate.get_amplitude(**scan, beamInDotG=-tangent))
+            # Reversing incidence interchanges the two distinct orders.
+            np.testing.assert_allclose(actual, reverse[:, ::-1], atol=1e-12, rtol=0)
+            self.assertGreater(abs(actual[:, 0]-actual[:, 2]).max(), 1e-4)
+            selected = np.array([1, 0, -1, 1, -1])
+            per_ray = plate.get_amplitude(**dict(scan, order=selected),
+                                          beamInDotG=tangent, perRay=True)
+            np.testing.assert_allclose(per_ray, actual[:, selected+1, np.arange(5)], atol=1e-12)
+            plate.reducedSolver = None
+            full = np.array(plate.get_amplitude(**scan, beamInDotG=tangent))
+            error = abs(actual-full).max()
+            self.assertGreater(error, 1e-9)
+            self.assertLess(error, 1.5e-4 if geom == 'transmitted' else 2e-5)
+
+    def test_divergent_and_full_rays_in_one_call(self):
+        plate = rm.ZonePlate('Ni', 1000.)
+        # First ray uses exact pairs, second a signed projection. High tilt,
+        # a wide propagation phase range and a cutoff need the full basis.
+        tangent = np.array([0., -.015, .55, -.04, -.05])
+        scan = dict(E=520., beamInDotNormal=np.sqrt(1-tangent**2), beamInDotG=tangent,
+                    rho=[6000., -6000., 5000., 20000., 65000.], order=1)
+        auto = np.array(plate.get_amplitude(**scan))
+        plate.reducedSolver = None
+        full = np.array(plate.get_amplitude(**scan))
+        np.testing.assert_allclose(auto[:, [0, 2, 3, 4]], full[:, [0, 2, 3, 4]],
+                                   rtol=0, atol=1e-10)
+        self.assertGreater(abs(auto[:, 1]-full[:, 1]).max(), 1e-10)
+        np.testing.assert_allclose(auto[:, 1], full[:, 1], rtol=0, atol=1e-4)
+
     def test_paired_reference(self):
         # Include an oblique ray, signed densities, an evanescent tail and
         # all signed orders so an incorrect cosine normalization is visible.
@@ -212,6 +251,13 @@ class ZonePlateTests(unittest.TestCase):
             actual = plate.get_amplitude(8000., ucl=device, **kwargs)
             np.testing.assert_allclose(actual, expected, rtol=0, atol=min(tol, 2e-6))
             for geom in ('reflected', 'transmitted'):
+                plate = rm.ZonePlate('Ni', 1000., compounds.SiliconNitride(), 1000., geom=geom)
+                tangent = np.array([-.03, -.018, 0., .012, .024])
+                args = dict(E=520., beamInDotNormal=np.sqrt(1-tangent**2),
+                            beamInDotG=tangent, rho=[12400., 7200., 6000., 4500., -10000.],
+                            order=[-1, 0, 1])
+                np.testing.assert_allclose(plate.get_amplitude(**args, ucl=device),
+                                           plate.get_amplitude(**args), rtol=0, atol=tol)
                 plate = rm.ZonePlate('Au', 800., 'Si', 1000., truncation=25,
                                      geom=geom, aspect=.37)
                 for pols in [('s',), ('p',), ('s', 'p')]:

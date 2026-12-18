@@ -19,9 +19,9 @@ The paraxial model uses twice the outer zone width as the rim period
 and scales line density with r/R. Scan normalized radius at fixed energy
 to see local s and p or the mean of each ring. Angle scans are local.
 At normal incidence s is along the zone and p across it.
-The reduced solver pairs opposite orders and can compress higher orders.
-Select Fourier slab for a full reference at the same truncation. Tilted
-plates and angle scans always use the full slab.
+The reduced solver pairs opposite orders at normal incidence. For tilted
+rays it keeps the two signs separate and can compress the higher orders.
+Select Fourier slab for a full reference at the same truncation.
 
 For gratings, the base is the substrate below the
 groove bottoms. Auto means a semi-infinite base in reflection and no
@@ -71,11 +71,11 @@ ZONE_SOLVERS = {'Reduced (auto)': 'auto', 'Reduced 4+4+4': '4+4+4',
                 'Reduced 8+4+4': '8+4+4', 'Reduced 16+4+4': '16+4+4',
                 'Fourier slab': None}
 ZONE_SOLVER_TIP = (
-    'At normal incidence, Reduced pairs opposite orders exactly and can '
-    'approximate higher orders with eight auxiliary fields. The first number '
-    'counts explicit order magnitudes starting at zero. At the default '
-    'truncation of 7 all eight magnitudes fit exactly. Fourier slab keeps '
-    'every signed order for comparison.')
+    'Reduced pairs opposite orders at normal incidence. At a tilt it keeps '
+    'both signs and can approximate higher orders with four fields per side. '
+    'The first number counts explicit order magnitudes starting at zero. '
+    'Rays outside the approximation use the full Fourier slab. Select '
+    'Fourier slab to use it for every ray.')
 BACKENDS = {'NumPy': None, 'OpenCL FP32': 'float32', 'OpenCL FP64': 'float64'}
 CURVES = {'s': '-', 'p': '--', 'Δφ': ':', 'η': '-'}
 
@@ -122,13 +122,6 @@ def parse_stack(text, medium_for=None):
             raise ValueError(f'Unknown layer material {name}.')
         layers.append((medium, width))
     return layers
-
-
-def normal_incidence(angle):
-    try:
-        return float(angle) == 90.
-    except ValueError:
-        return False  # The scan reports invalid input.
 
 
 def scan_limits(text):
@@ -349,7 +342,7 @@ class Scan:
                 coating=self.medium('Zone material'), cThickness=10*height,
                 substrate=self.medium('Support') if support != 'None' else None,
                 substThickness=thickness, aspect=fraction, geom=geom,
-                reducedSolver=ZONE_SOLVERS[v.get('Zone solver', 'Fourier slab')],
+                reducedSolver=ZONE_SOLVERS[v.get('Zone solver', 'Reduced (auto)')],
                 truncation=7 if truncation is None else truncation)
 
         base = float(v['Base (nm)'])
@@ -957,13 +950,11 @@ class PlotWidget(CurvePlotWidget):
         else:
             root.optic_summary.clear()
 
-        zone_solver = plate and axis != ANGLE and (
-            whole or radial or normal_incidence(values[ANGLE]))
         selectable = (laminar or blazed) and reflected and not finite
         reduced = selectable and values['Solver'] == 'Reduced'
         rk45 = (blazed or selectable) and not reduced
         root.calculation_summary.setText(
-            '' if selectable or zone_solver else 'RK45' if rk45 else 'Fourier slab')
+            '' if selectable or plate else 'RK45' if rk45 else 'Fourier slab')
         buttons = self.tree_view.indexWidget(fields['Curves'].index())
         s_only = reduced and values['Basis'] == '4+4'
         if s_only and buttons.buttons[1].isEnabled():
@@ -998,7 +989,7 @@ class PlotWidget(CurvePlotWidget):
             'Ridge stack (nm)': multilayer and preset == 'Custom',
             'Groove stack (nm)': multilayer and preset == 'Custom',
             'Repeats': multilayer, 'Solver': selectable,
-            'Zone solver': zone_solver,
+            'Zone solver': plate,
             'Coating': laminar or blazed,
             'RMS roughness (nm)': reflected and (selectable or blazed),
             'Coating (nm)': (laminar or blazed) and values['Coating'] != 'None',

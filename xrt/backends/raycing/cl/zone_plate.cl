@@ -23,14 +23,14 @@ static void MG(series)(int n, int root, int degree, MG_MEM const reduced_complex
 static void MG(forward)(
         int n, int tm, reduced_real height, __global const reduced_real *ray,
         reduced_complex chi, __global const reduced_real *mask,
-        __global const reduced_real *spectrum, __global const reduced_real *paired,
+        __global const reduced_real *spectrum, __global const reduced_real *modes,
         MG_MEM reduced_complex *a)
 {
     int nn = n*n, lane = get_local_id(0), lanes = get_local_size(0);
     MG_MEM reduced_complex *b = a+nn, *residual = b+nn, *root = residual+nn;
     MG_MEM reduced_complex *temp = root+nn, *prop = temp+nn, *aux = prop+nn;
     reduced_real normal = ray[0];
-    MG(operators)(n, tm, 1, chi, cmp0, ray, mask, spectrum, paired, a, b, aux);
+    MG(operators)(n, tm, 1, chi, cmp0, ray, mask, spectrum, modes, a, b, aux);
     if (tm)
         MG(product)(n, b, a, residual, 0, 0, 0);
     for (int p = lane; p < nn; p += lanes)
@@ -83,14 +83,13 @@ static void MG(binary)(
     MG_MEM reduced_complex *b = a+nn, *u = b+nn, *v = u+nn;
     MG_MEM reduced_complex *w = v+nn, *up = w+nn, *aux = up+nn;
     int forward = ray[7] > 0;
-    __global const reduced_real *paired = center == 0 ? modes : 0;
     reduced_complex ref = r2cmp(ray[4]);
     for (int pol = 0; pol < pols; ++pol) {
         if (forward)
-            MG(forward)(n, firstPol+pol, height, ray, chi, mask, spectrum, paired, a);
+            MG(forward)(n, firstPol+pol, height, ray, chi, mask, spectrum, modes, a);
         else
             MG(slice)(n, firstPol+pol, height*ray[3], ray[4], limit, chi, cmp0,
-                      ray, mask, spectrum, paired, a, b, u);
+                      ray, mask, spectrum, modes, a, b, u);
 
         for (int i = lane; i < n; i += lanes) {
             reduced_real b2 = mg_beta2(ray, modes[i]);
