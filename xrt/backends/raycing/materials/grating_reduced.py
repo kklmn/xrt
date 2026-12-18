@@ -221,6 +221,45 @@ def solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
                   norm, signedStep, orders, polarizations, ucl, groupSize,
                   *, k, depth, thickness, coating, blazeAngles=None):
     """Return flux-normalized amplitudes and the rays requiring RK45."""
+    def evaluate(rows, device):
+        # Individual numerical failures are checked after flux normalization.
+        # Leave transport errors, bad inputs and kernel errors visible.
+        with np.errstate(invalid='ignore', divide='ignore', over='ignore'):
+            return _solve_reduced(
+                solver, truncation, aspect, contrast[rows], normal[rows], tangent[rows],
+                norm[rows], signedStep[rows], orders[rows], polarizations, device,
+                groupSize, k[rows], depth, thickness,
+                coating[rows] if coating is not None else None, blazeAngles)
+
+    def host(rows):
+        try:
+            return evaluate(rows, None)
+        except np.linalg.LinAlgError:
+            # A singular matrix aborts an entire NumPy batch. Subdivide only
+            # on that exceptional path to identify the offending rays.
+            if isinstance(rows, slice):
+                rows = np.arange(len(orders))
+            if len(rows) == 1:
+                shape = (1, len(polarizations), orders.shape[1])
+                return np.zeros(shape, complex), np.ones(1, bool)
+            mid = len(rows)//2
+            left, right = host(rows[:mid]), host(rows[mid:])
+            return np.concatenate((left[0], right[0])), np.r_[left[1], right[1]]
+
+    if ucl is None:
+        return host(slice(None))
+    result, retry = evaluate(slice(None), ucl)
+    if blazeAngles is None and retry.any():
+        # Recompute just the affected rays in double precision with the
+        # same projection, including the flat and infinite-depth limits.
+        failed = np.flatnonzero(retry)
+        result[failed], retry[failed] = host(failed)
+    return result, retry
+
+
+def _solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
+                   norm, signedStep, orders, polarizations, ucl, groupSize,
+                   k, depth, thickness, coating, blazeAngles):
     # A film of the same material simply translates the whole grating.
     # Keep its phase shift, but skip propagation through an artificial interface.
     if thickness and not np.any(coating):
@@ -276,8 +315,6 @@ def solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
                 values = solve_layers(*args, k[rows], depth, film, coat, ucl, groupSize)
             else:
                 values = _numpy(*args) if ucl is None else _opencl(*args, ucl, groupSize)
-            if not np.all(np.isfinite(values)):
-                raise FloatingPointError(f'Nonfinite amplitude in reduced solver {solver}')
         result[rows] += np.where(keep[rows, None, :], values, 0.)
 
     # Restore xrt's groove origin and outgoing phase convention.
@@ -289,10 +326,13 @@ def solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
         result *= np.exp(-1j*phase)[:, None, :]
     flux = np.sqrt(np.sqrt(np.maximum(exitSquared, 0.))/normal[:, None])
     result = np.conj(result)*flux[:, None, :]
-    if blazeAngles is not None:
-        # A scan may request a given order multiple times. Per-ray calls
-        # have one column, otherwise the order list is common to all rays.
+    # Count each propagating order once. A bad matrix can give finite
+    # amplitudes but reflect more power than was incident on the grating.
+    if orders.shape[1] == 1:
+        power = abs(result[:, :, 0])**2
+    else:
         unique = np.unique(orders[0], return_index=True)[1]
         power = (abs(result[:, :, unique])**2).sum(axis=2)
-        retry |= ~np.all(np.isfinite(power) & (power <= 1.00001), axis=1)
+    retry |= ~np.all(np.isfinite(power) & (power <= 1.00001), axis=1)
+    result[retry] = 0.
     return result, retry

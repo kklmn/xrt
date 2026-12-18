@@ -449,7 +449,7 @@ class ProfiledGrating(OE):
             geometry['polarization'] = ('s',)
         return material.get_amplitude_grating(
             E, beamInDotNormal, rho, order, beamInDotG=beamInDotG,
-            perRay=True, ucl=self.ucl, **geometry)
+            perRay=True, ucl=self.ucl, allowPartial=True, **geometry)
 
     @property
     def targetE(self):
