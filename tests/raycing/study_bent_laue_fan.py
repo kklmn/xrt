@@ -76,17 +76,18 @@ class Patch:
         return self.t*(self.d0.real + self.d_per_urad*np.asarray(offsets)
                        - self.gradient*self.t/2)
 
-    def transfer(self, q, ucl=None):
-        """Flux-normalized complex sigma and pi transfer at fixed geometry."""
+    def transfer(self, q, ucl=None, *, returnDerivative=False):
+        """Flux-normalized sigma and pi transfer, optionally followed by d/dq."""
         q = np.atleast_1d(q)
         d = q/self.t + self.gradient*self.t/2 + 1j*self.d0.imag
         args = (d, np.full(q.size, self.gradient), np.full(q.size, self.B),
                 np.full(q.size, self.H), np.full(q.size, self.pi_factor),
                 self.t, True, False)
         if ucl is None:
-            values = pytte_reduced.numpy(*args)
+            values = pytte_reduced.numpy(*args, returnDerivative=returnDerivative)
         else:
-            values = pytte_reduced.opencl(*args, ucl, None)
+            values = pytte_reduced.opencl(
+                *args, ucl, None, returnDerivative=returnDerivative)
         phase = self.g0*self.t - (q + 1j*self.d0.imag*self.t)/2
         return np.asarray(values)*self.flux_factor*np.exp(1j*phase)
 

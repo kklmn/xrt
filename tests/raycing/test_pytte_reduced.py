@@ -37,6 +37,56 @@ class GradientExpansionTests(unittest.TestCase):
                 expected = (u if transmitted else v) if laue else v/u
                 np.testing.assert_allclose(result, expected, rtol=0, atol=3e-7)
 
+    def test_laue_endpoint_derivative(self):
+        # Integrate the physical two-wave system and its tangent in positive
+        # depth, independently of the endpoint identity. Include a crossing,
+        # both wings, weak bending, zero gradient and a diffraction zero.
+        t = 80.
+        d0 = np.array([-0.4, 0.2, 3., -4., 0.3, -0.2, 0.01, 0., 0.]) + 0.001j
+        g = np.array([-0.05, 0.03, 0.02, -0.02, 0., 1e-15, -1.9/t**2, 2.1/t**2, 0.])
+        B = np.full_like(d0, 0.08-0.001j)
+        H = np.full_like(d0, -0.07+0.002j)
+        d0[-1], B[-1], H[-1] = 0., np.pi/t, -np.pi/t
+        pol = np.linspace(0.8, 1., d0.size)
+        args = (d0, g, B, H, pol, t, True)
+        phase = np.exp(-0.5j*t*(d0-g*t/2))
+        for transmitted in (False, True):
+            result = pytte_reduced.numpy(*args, transmitted, returnDerivative=True)
+            plain = pytte_reduced.numpy(*args, transmitted)
+            np.testing.assert_allclose(result[:2], plain, atol=1e-13, rtol=0)
+            for i, p in enumerate((1., pol)):
+                def rhs(z, fields):
+                    u, v, du, dv = fields.reshape(4, -1)
+                    d = d0-g*z
+                    return 1j*np.concatenate((
+                        p*B*v, -p*H*u-d*v, p*B*dv, -p*H*du-d*dv-v/t))
+
+                y0 = np.zeros((4, d0.size), complex)
+                y0[0] = 1.
+                ref = solve_ivp(rhs, (0., t), y0.ravel(), method='DOP853',
+                                rtol=1e-12, atol=1e-14)
+                self.assertTrue(ref.success)
+                channel = 0 if transmitted else 1
+                expected = ref.y[:, -1].reshape(4, -1)[channel::2]
+                np.testing.assert_allclose(result[i::2]*phase, expected,
+                                           rtol=0, atol=3e-7)
+
+    def test_laue_derivative_interface(self):
+        crystal = rm.CrystalSi(t=0.5)
+        with self.assertRaisesRegex(ValueError, 'Laue'):
+            crystal.get_amplitude_pytte_numpy(30000., -0.1, returnDerivative=True)
+        for geom in ('Laue reflected', 'Laue transmitted'):
+            crystal.geom = geom
+            empty = crystal.get_amplitude_pytte_numpy([], [], returnDerivative=True)
+            self.assertEqual(np.shape(empty), (4, 0))
+            theta = crystal.get_Bragg_angle(30000.) + np.array([0., 1.e-6])
+            args = (np.array([[30000.], [30001.]]), -np.cos(theta),
+                    -np.cos(theta), -np.sin(theta))
+            full = crystal.get_amplitude_pytte_numpy(*args, returnDerivative=True)
+            self.assertEqual(np.shape(full), (4, 2, 2))
+            np.testing.assert_allclose(full[:2], crystal.get_amplitude_pytte_numpy(*args),
+                                       rtol=0, atol=1e-9)
+
 
 @unittest.skipUnless(isPyTTE, 'pyTTE is unavailable')
 class BentCrystalTests(unittest.TestCase):
@@ -75,6 +125,18 @@ class BentCrystalTests(unittest.TestCase):
         ucl = mcl.XRT_CL('materials.cl', targetOpenCL='auto', precisionOpenCL='float32')
         if not ucl.cl_ctx:
             self.skipTest('No OpenCL device')
+        # Directly exercise the GPU's single-interval limit, including a
+        # zero slope among bent rays and both sides of the subdivision point.
+        t = 80.
+        g = np.array([0., 1e-15, -1.9, 2.1])/t**2
+        d = np.array([0., 0.3, -0.2, 0.01]) + 0.001j
+        b = np.full_like(d, 0.08-0.001j)
+        for transmitted in (False, True):
+            args = (d, g, b, -b, np.full(len(g), 0.8), t, True, transmitted)
+            result = pytte_reduced.opencl(*args, ucl, None, returnDerivative=True)
+            expected = pytte_reduced.numpy(*args, returnDerivative=True)
+            np.testing.assert_allclose(result, expected, rtol=0, atol=1e-5)
+
         # At 50 keV the wing phases are tens of thousands of radians,
         # while the difference between the polarizations is only milliradians.
         alpha = np.radians(44.)
@@ -91,6 +153,14 @@ class BentCrystalTests(unittest.TestCase):
                 np.testing.assert_allclose(gpu, cpu, rtol=0, atol=2e-4)
                 phase = np.angle(gpu[0]*gpu[1].conj()*cpu[0].conj()*cpu[1])
                 np.testing.assert_allclose(phase, 0., rtol=0, atol=5e-5)
+                for bend in (kw, {}):
+                    full = crystal.get_amplitude_pytte_opencl(
+                        *args, ucl=ucl, returnDerivative=True, **bend)
+                    expected = crystal.get_amplitude_pytte_numpy(
+                        *args, returnDerivative=True, **bend)
+                    np.testing.assert_allclose(full, expected, rtol=0, atol=2e-4)
+                    if bend:
+                        np.testing.assert_allclose(full[:2], gpu, rtol=0, atol=2e-4)
 
     @unittest.skipUnless(mcl.isOpenCL, 'PyOpenCL is unavailable')
     def test_opencl_and_rk45(self):
@@ -114,6 +184,13 @@ class BentCrystalTests(unittest.TestCase):
                 cpu = crystal.get_amplitude_pytte_numpy(*args, **kw)
                 gpu = crystal.get_amplitude_pytte_opencl(*args, ucl=ucl, **kw)
                 np.testing.assert_allclose(gpu, cpu, rtol=0, atol=1e-9 if fp64 else 1e-4)
+                if laue:
+                    full = crystal.get_amplitude_pytte_opencl(
+                        *args, ucl=ucl, returnDerivative=True, **kw)
+                    expected = crystal.get_amplitude_pytte_numpy(
+                        *args, returnDerivative=True, **kw)
+                    np.testing.assert_allclose(full, expected, rtol=0,
+                                               atol=1e-9 if fp64 else 1e-4)
                 if fp64:
                     rk = crystal.get_amplitude_pytte(
                         *args, ucl=ucl, tolerance=1e-11, autoLimits=False, **kw)

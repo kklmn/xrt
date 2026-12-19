@@ -73,14 +73,21 @@ class Crystal(Material):
 
         .. _volumetricDiffraction:
 
-        *volumetricDiffraction*: bool
-            By default the diffracted ray originates in the point of incidence
-            on the surface of the crystal in both Bragg and Laue case. When
-            volumetricDiffraction is enabled, the point of diffraction is
-            generated randomly along the transmitted beam path, effectively
-            broadening the meridional beam profile in plain Laue crystal. If
-            the crystal is bent, local deformation of the diffracting plane is
-            taken into account, creating the polychromatic focusing effect.
+        *volumetricDiffraction*: bool or str
+            False starts the ray at the surface. True or 'uniform' samples
+            a uniform depth and evaluates reflectivity at the local plane
+            there, preserving the original treatment.
+
+            For Laue reflected rays, 'reduced' samples an effective depth
+            from the two dispersion branches and the endpoint derivative.
+            It uses a four-path approximation for a sweep through resonance.
+            'uniform-reduced' samples a uniform depth for comparison. Both
+            modes use the reduced amplitude of the entire slab at the
+            entrance conditions, independently of *useTT*. The optical
+            element supplies the lattice normal at the sampled position.
+            The local beam records the normal depth in mm as *laueDepth*.
+            These are geometrical approximations for resolved rays. They
+            cannot reproduce interference in a coherent exit image.
 
         .. _useTT:
 
@@ -170,6 +177,16 @@ class Crystal(Material):
         self.useTT = useTT
         self.nu = nu
         self.mosaicity = mosaicity
+
+    @property
+    def volumetricDiffraction(self):
+        return self._volumetricDiffraction
+
+    @volumetricDiffraction.setter
+    def volumetricDiffraction(self, value):
+        if isinstance(value, str) and value not in ('uniform', 'uniform-reduced', 'reduced'):
+            raise ValueError("Unknown volumetric diffraction mode " + repr(value))
+        self._volumetricDiffraction = value
 
     @property
     def geom(self):
@@ -727,32 +744,42 @@ class Crystal(Material):
     def get_amplitude_pytte_numpy(
             self, E, beamInDotNormal, beamOutDotNormal=None,
             beamInDotHNormal=None, xd=None, yd=None,
-            alphaAsym=0., inPlaneRotation=None, Ry=None, Rx=None):
+            alphaAsym=0., inPlaneRotation=None, Ry=None, Rx=None,
+            returnDerivative=False):
         """Calculate s and p amplitudes with the sixth-order strain-gradient
         expansion in NumPy. The geometry and units follow
         :meth:`get_amplitude_pytte`. *Ry* and *Rx* are the meridional and
         sagittal radii in mm. Angles are in radians and *E* is in eV.
 
         The expansion assumes a linear depth dependence of the detuning.
-        All supplied rays are evaluated without an angular cutoff. As in
-        :meth:`get_amplitude_pytte`, flat crystals and Bragg transmission
-        use :meth:`get_amplitude`.
+        All supplied rays are evaluated without an angular cutoff. By default
+        flat crystals and Bragg transmission use :meth:`get_amplitude`.
+
+        For either Laue output, *returnDerivative* returns
+        ``(s, p, ds_dq, dp_dq)`` including the common phase. Here
+        ``dq = t * delta(Re(d0))`` changes only the entrance detuning at
+        fixed geometry, coupling and strain gradient, with thickness t in
+        micrometres and detuning in inverse micrometres. For a narrow
+        angular spectrum away from zeros, ``-imag(dA_dq / A)`` gives the
+        displacement from the forward exit in units of the Laue fan width.
         """
         from . import pytte_reduced
         return self._get_amplitude_pytte_reduced(
             pytte_reduced.numpy, E, beamInDotNormal, beamOutDotNormal,
-            beamInDotHNormal, xd, yd, alphaAsym, inPlaneRotation, Ry, Rx)
+            beamInDotHNormal, xd, yd, alphaAsym, inPlaneRotation, Ry, Rx,
+            returnDerivative=returnDerivative)
 
     def get_amplitude_pytte_opencl(
             self, E, beamInDotNormal, beamOutDotNormal=None,
             beamInDotHNormal=None, xd=None, yd=None,
             alphaAsym=0., inPlaneRotation=None, Ry=None, Rx=None,
-            ucl=None, signal=None):
+            ucl=None, signal=None, returnDerivative=False):
         """OpenCL equivalent of :meth:`get_amplitude_pytte_numpy`.
 
         Supply an XRT_CL runner for materials.cl as *ucl*. Its precision
         applies to the propagation. FP64 is recommended for accurate phase
         and Laue calculations. *signal* is passed to the OpenCL runner.
+        Flat crystals retain the host calculation, including derivatives.
         """
         from . import pytte_reduced
         if ucl is None:
@@ -760,12 +787,32 @@ class Crystal(Material):
         return self._get_amplitude_pytte_reduced(
             pytte_reduced.opencl, E, beamInDotNormal, beamOutDotNormal,
             beamInDotHNormal, xd, yd, alphaAsym, inPlaneRotation, Ry, Rx,
-            ucl=ucl, signal=signal)
+            ucl=ucl, signal=signal, returnDerivative=returnDerivative)
+
+    def _laue_volume(self, E, incident, outgoing, h_normal, xd, yd, alpha,
+                     Ry, Rx, ucl, intensities):
+        """Return the two slab amplitudes and the fractional turning depth."""
+        from . import pytte_reduced
+        solver = pytte_reduced.numpy if ucl is None else pytte_reduced.opencl
+        kwargs = {} if ucl is None else dict(ucl=ucl, signal=None)
+        sample = self.volumetricDiffraction == 'reduced'
+        result = self._get_amplitude_pytte_reduced(
+            solver, E, incident, outgoing, h_normal, xd, yd, alpha, None, Ry, Rx,
+            returnDerivative=sample, volumeIntensities=intensities if sample else None,
+            **kwargs)
+        if sample:
+            return result[:2], result[2]
+        return result, np.random.random(E.shape)
 
     def _get_amplitude_pytte_reduced(
             self, solve, E, beamInDotNormal, beamOutDotNormal,
             beamInDotHNormal, xd, yd, alphaAsym, inPlaneRotation, Ry, Rx,
-            **kwargs):
+            returnDerivative=False, volumeIntensities=None, **kwargs):
+        laue = self.geom.startswith('Laue')
+        if returnDerivative and not laue:
+            raise ValueError('Endpoint derivatives require Laue geometry')
+        if returnDerivative and (self.t is None or not 0 < self.t < np.inf):
+            raise ValueError('Endpoint derivatives require a finite positive thickness')
         if beamOutDotNormal is None:
             beamOutDotNormal = -np.asarray(beamInDotNormal)
         if beamInDotHNormal is None:
@@ -777,21 +824,17 @@ class Crystal(Material):
         rays = np.broadcast_arrays(*(np.asarray(a, dtype=float) for a in args))
         shape = rays[0].shape
         if not rays[0].size:
-            return np.empty(shape, complex), np.empty(shape, complex)
+            return tuple(np.empty(shape, complex)
+                         for _ in range(4 if returnDerivative else 2))
         E, incident, outgoing, h_normal = (a.ravel() for a in rays[:4])
         if local_d:
             xd, yd = (a.ravel() for a in rays[4:])
-        laue = self.geom.startswith('Laue')
         transmitted = self.geom.endswith('transmitted')
         flat = all(r is None or np.isinf(r) for r in (Ry, Rx))
-        if flat or (transmitted and not laue):
+        if (flat and not returnDerivative) or (transmitted and not laue):
             result = self.get_amplitude(E, incident, outgoing, h_normal, xd, yd)
             return tuple(a.reshape(shape) for a in result)
 
-        alpha = 0. if alphaAsym is None else alphaAsym
-        self.set_OE_properties(alpha, Ry, Rx, inPlaneRotation)
-        c1, c2, invR = self.djparams[:3]
-        phi = alpha + (np.pi/2 if laue else 0.)
         thickness = 1e3 * (1. if self.t is None else self.t)
         d = self.get_d(xd, yd) if local_d else self.d
         h = PI2/d
@@ -799,23 +842,42 @@ class Crystal(Material):
         beta, c0, ch, cb, g0 = self._pytte_coefficients(
             E, incident, outgoing, h_normal, h, chi0, chih, chih_)
 
-        # Project the linear displacement gradient along the incident ray,
-        # x = -z*cot(theta+phi), in the same surface convention as RK45.
-        theta = np.arcsin(abs(h_normal))
-        sp, cp = np.sin(phi), np.cos(phi)
-        sh, ch_cos = np.sin(theta-phi), np.cos(theta-phi)
         hgh = h*1e4/outgoing
-        slope = hgh * (sp*sh*c2 - sp*ch_cos*invR + cp*sh*c1 +
-                       invR/np.tan(theta+phi)*(sp*sh - cp*ch_cos))
+        if flat:
+            # As for get_amplitude, keep the perfect-slab phase in double
+            # precision even when the selected bent solver runs in FP32.
+            from . import pytte_reduced
+            solve, kwargs = pytte_reduced.numpy, {}
+            slope = np.zeros_like(incident)
+        else:
+            alpha = 0. if alphaAsym is None else alphaAsym
+            self.set_OE_properties(alpha, Ry, Rx, inPlaneRotation)
+            c1, c2, invR = self.djparams[:3]
+            # Project the linear displacement gradient along the incident ray,
+            # x = -z*cot(theta+phi), in the same surface convention as RK45.
+            phi = alpha + (np.pi/2 if laue else 0.)
+            theta = np.arcsin(abs(h_normal))
+            sp, cp = np.sin(phi), np.cos(phi)
+            sh, ch_cos = np.sin(theta-phi), np.cos(theta-phi)
+            slope = hgh * (sp*sh*c2 - sp*ch_cos*invR + cp*sh*c1 +
+                           invR/np.tan(theta+phi)*(sp*sh - cp*ch_cos))
         d0 = c0 + hgh*beta
         polarization = np.cos(2*self.get_Bragg_angle(E))
         result = solve(d0, slope, cb, ch, polarization, thickness, laue,
-                       transmitted, **kwargs)
+                       transmitted, returnDerivative=returnDerivative, **kwargs)
         factor = 1. if transmitted else np.sqrt(abs(outgoing/incident))
         if laue:
             # Restore the common phase removed from the two-beam system.
             factor = factor * np.exp(
                 -1j*thickness*((d0-slope*thickness/2)/2-g0))
+            if flat and not transmitted:
+                # Match the phase convention of get_amplitude for flat Laue.
+                factor *= -1j
+        if volumeIntensities is not None:
+            from .laue_volume import sample_depth
+            depth = sample_depth(d0, slope, cb, ch, polarization, thickness,
+                                 result, volumeIntensities, np.random)
+            return result[0]*factor, result[1]*factor, depth
         return tuple((a*factor).reshape(shape) for a in result)
 
     def get_amplitude_pytte(

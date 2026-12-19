@@ -91,7 +91,25 @@ static inline tt_complex tt_split_phase(tt_complex d, tt_complex w,
     return s*(square + prod_c(C, div_c(d, d+s*w))/(4*g));
 }
 
-static inline tt_fields tt_wing(tt_fields y, tt_complex d1, tt_complex d2,
+static inline tt_fields tt_mix(tt_fields y, tt_modes in, tt_modes out,
+                               tt_complex ea, tt_complex eb, int laue)
+{
+    tt_complex f = prod_c(prod_c(in.s, y.u) - y.v, ea);
+    tt_complex h = prod_c(y.v - prod_c(in.r, y.u), eb);
+    y.u = f + h;
+    y.v = prod_c(out.r, f) + prod_c(out.s, h);
+    if (laue) {
+        y.u = div_c(y.u, in.s - in.r);
+        y.v = div_c(y.v, in.s - in.r);
+    } else {
+        y.v = div_c(y.v, y.u);
+        y.u = cmp1;
+    }
+    return y;
+}
+
+static inline tt_fields tt_wing(tt_fields y, tt_fields *second,
+                                tt_complex d1, tt_complex d2,
                                 tt_real g, tt_complex B, tt_complex H,
                                 int laue, tt_phases ph,
                                 __constant const tt_real *coeff)
@@ -113,18 +131,10 @@ static inline tt_fields tt_wing(tt_fields y, tt_complex d1, tt_complex d2,
     tt_complex b = -phase + (out.b - in.b);
     tt_complex common = laue ? -HALF*tt_log(div_c(out.w, in.w))
                              : r2cmp(-fmax(a.x, b.x));
-    tt_complex f = prod_c(prod_c(in.s, y.u) - y.v, exp_c(common + a));
-    tt_complex h = prod_c(y.v - prod_c(in.r, y.u), exp_c(common + b));
-    y.u = f + h;
-    y.v = prod_c(out.r, f) + prod_c(out.s, h);
-    if (laue) {
-        y.u = div_c(y.u, in.s - in.r);
-        y.v = div_c(y.v, in.s - in.r);
-    } else {
-        y.v = div_c(y.v, y.u);
-        y.u = cmp1;
-    }
-    return y;
+    tt_complex ea = exp_c(common + a), eb = exp_c(common + b);
+    if (second)
+        *second = tt_mix(*second, in, out, ea, eb, laue);
+    return tt_mix(y, in, out, ea, eb, laue);
 }
 
 // f_0 = cosh(sqrt(q)), f_1 = sinh(sqrt(q))/sqrt(q), f_(j+1) = f_j'/j.
@@ -166,10 +176,14 @@ static inline void tt_functions(tt_complex q, int laue, tt_complex f[11])
     }
 }
 
+typedef struct {
+    tt_complex plus, minus, x, w;
+    tt_complex dx, dw;  // (x-t)/(i*k)^2 and w/(i*k) in the flat limit
+} tt_step;
+
 // Expansion of the midpoint transfer matrix through order g^6.
-static inline tt_fields tt_interval(tt_fields y, tt_complex d, tt_real g,
-                                    tt_complex B, tt_complex H, tt_real h,
-                                    int laue)
+static inline tt_step tt_interval(tt_complex d, tt_real g, tt_complex B,
+                                  tt_complex H, tt_real h, int laue)
 {
     tt_complex a = -HALF*h*tt_i(d);
     tt_complex b = prod_c(B, H)*(h*h);
@@ -184,14 +198,23 @@ static inline tt_fields tt_interval(tt_fields y, tt_complex d, tt_real g,
     tt_complex t = f[1] + k2*prod_c(b, 2*f[4] + k2*(
         8*(5*prod_c(b, f[7]) + 3*f[6]) + k2*16*(
         140*prod_c(b2, f[10]) + 168*prod_c(b, f[9]) + 45*f[8])));
-    tt_complex x = t + k2*(2*f[3] + k2*(
+    tt_complex dx = 2*f[3] + k2*(
         8*(5*prod_c(b, f[6]) + 3*f[5]) + k2*16*(
-        140*prod_c(b2, f[9]) + 168*prod_c(b, f[8]) + 45*f[7])));
-    tt_complex w = k*tt_i(f[2] + k2*(2*(4*prod_c(b, f[5]) + 3*f[4])
-        + k2*8*(35*prod_c(b2, f[8]) + 48*prod_c(b, f[7]) + 15*f[6])));
+        140*prod_c(b2, f[9]) + 168*prod_c(b, f[8]) + 45*f[7]));
+    tt_complex dw = f[2] + k2*(2*(4*prod_c(b, f[5]) + 3*f[4])
+        + k2*8*(35*prod_c(b2, f[8]) + 48*prod_c(b, f[7]) + 15*f[6]));
     tt_complex at = prod_c(a, t);
-    tt_complex u = prod_c(c+at, y.u) - h*tt_i(prod_c(B, prod_c(x+w, y.v)));
-    tt_complex v = prod_c(c-at, y.v) + h*tt_i(prod_c(H, prod_c(x-w, y.u)));
+    tt_step step = {c+at, c-at, t+k2*dx, k*tt_i(dw), dx, dw};
+    return step;
+}
+
+static inline tt_fields tt_apply(tt_fields y, tt_step step, tt_complex B,
+                                 tt_complex H, tt_real h, int laue)
+{
+    tt_complex u = prod_c(step.plus, y.u)
+                 - h*tt_i(prod_c(B, prod_c(step.x+step.w, y.v)));
+    tt_complex v = prod_c(step.minus, y.v)
+                 + h*tt_i(prod_c(H, prod_c(step.x-step.w, y.u)));
     y.u = laue ? u : cmp1;
     y.v = laue ? v : div_c(v, u);
     return y;
@@ -200,7 +223,7 @@ static inline tt_fields tt_interval(tt_fields y, tt_complex d, tt_real g,
 static inline tt_complex tt_propagate(
         tt_complex d0, tt_real g, tt_complex B, tt_complex H,
         tt_real thickness, int laue, int transmitted, tt_phases ph,
-        __constant const tt_real *coeff)
+        __constant const tt_real *coeff, tt_complex *dq)
 {
     tt_real span = laue ? -thickness : thickness;
     tt_real sweep = g*span;
@@ -218,7 +241,8 @@ static inline tt_complex tt_propagate(
         stop = edge == 0 ? ONE : fmax(left, right);
     }
 
-    tt_fields y = {cmp1, cmp0};
+    tt_fields y = {cmp1, cmp0}, other = {cmp0, cmp1};
+    tt_fields *second = dq ? &other : 0;
     // Use the known detunings at internal boundaries. Reconstructing them
     // from fractions of a long sweep loses precision near the far surface.
     tt_complex dl = start == 1 ? d2 : d1;
@@ -231,7 +255,7 @@ static inline tt_complex tt_propagate(
         tt_phases first = ph;
         if (ph.split && start < 1)
             first.last = (edge*edge - d1.y*d1.y)/(4*g);
-        y = tt_wing(y, d1, dl, g, B, H, laue, first, coeff);
+        y = tt_wing(y, second, d1, dl, g, B, H, laue, first, coeff);
     }
     if (stop > start) {
         tt_real width = start == 0 && stop == 1 ? span : (dr.x-dl.x)/g;
@@ -239,14 +263,34 @@ static inline tt_complex tt_propagate(
         tt_real h = width/n;
         for (int i = 0; i < n; ++i) {
             tt_complex mid = dl + r2cmp(g*h*(i+HALF));
-            y = tt_interval(y, mid, g, B, H, h, laue);
+            tt_step step = tt_interval(mid, g, B, H, h, laue);
+            y = tt_apply(y, step, B, H, h, laue);
+            if (dq) {
+                if (n == 1 && start == 0 && stop == 1) {
+                    // Factor g out of the endpoint difference analytically.
+                    // This also handles exactly constant detuning.
+                    if (transmitted)
+                        *dq = -h*h*tt_i(prod_c(prod_c(B, H), step.dw));
+                    else {
+                        tt_complex w = step.dw + HALF*g*h*h*tt_i(step.dx);
+                        *dq = HALF*tt_i(h*h*prod_c(prod_c(H, mid), w) - y.v);
+                    }
+                    return transmitted ? y.u : y.v;
+                }
+                other = tt_apply(other, step, B, H, h, laue);
+            }
         }
     }
     if (stop < 1) {
         tt_phases last = ph;
         if (ph.split && stop > 0)
             last.first = (edge*edge - d1.y*d1.y)/(4*g);
-        y = tt_wing(y, dr, d2, g, B, H, laue, last, coeff);
+        y = tt_wing(y, second, dr, d2, g, B, H, laue, last, coeff);
+    }
+    if (dq) {
+        // sweep = -g*t. Restore the common phase on the host, as for y.
+        *dq = transmitted ? tt_i(prod_c(B, y.v) + prod_c(H, other.u))/sweep
+                          : -tt_i(prod_c(d2, y.v) + prod_c(H, y.u-other.v))/sweep;
     }
     return transmitted ? y.u : y.v;
 }
@@ -262,8 +306,8 @@ __kernel void get_amplitudes_pytte_reduced(
     tt_real g = gradient[i], p = polarization[i];
     tt_complex d = detuning[i], B = cb[i], H = ch_in[i];
     tt_phases ph = {0, 0, 0};
-    amp_s[i] = tt_propagate(d, g, B, H, thickness, laue, transmitted, ph, coeff);
-    amp_p[i] = tt_propagate(d, g, B*p, H*p, thickness, laue, transmitted, ph, coeff);
+    amp_s[i] = tt_propagate(d, g, B, H, thickness, laue, transmitted, ph, coeff, 0);
+    amp_p[i] = tt_propagate(d, g, B*p, H*p, thickness, laue, transmitted, ph, coeff, 0);
 }
 
 // FP32 Laue only. Pass one additional pair of surface phases per ray.
@@ -279,6 +323,44 @@ __kernel void get_amplitudes_pytte_reduced_laue(
     tt_real g = gradient[i], p = polarization[i];
     tt_complex d = detuning[i], B = cb[i], H = ch_in[i];
     tt_phases ph = {1, phases[i].x, phases[i].y};
-    amp_s[i] = tt_propagate(d, g, B, H, thickness, laue, transmitted, ph, coeff);
-    amp_p[i] = tt_propagate(d, g, B*p, H*p, thickness, laue, transmitted, ph, coeff);
+    amp_s[i] = tt_propagate(d, g, B, H, thickness, laue, transmitted, ph, coeff, 0);
+    amp_p[i] = tt_propagate(d, g, B*p, H*p, thickness, laue, transmitted, ph, coeff, 0);
+}
+
+// Separate entry points let amplitude-only kernels discard the second column.
+__kernel void get_amplitudes_pytte_reduced_derivative(
+        tt_real thickness, int laue, int transmitted,
+        __global const tt_complex *detuning, __global const tt_real *gradient,
+        __global const tt_complex *cb, __global const tt_complex *ch_in,
+        __global const tt_real *polarization, __constant const tt_real *coeff,
+        __global tt_complex *amp_s, __global tt_complex *amp_p,
+        __global tt_complex *ds, __global tt_complex *dp)
+{
+    int i = get_global_id(0);
+    tt_real g = gradient[i], p = polarization[i];
+    tt_complex d = detuning[i], B = cb[i], H = ch_in[i], dq;
+    tt_phases ph = {0, 0, 0};
+    amp_s[i] = tt_propagate(d, g, B, H, thickness, laue, transmitted, ph, coeff, &dq);
+    ds[i] = dq;
+    amp_p[i] = tt_propagate(d, g, B*p, H*p, thickness, laue, transmitted, ph, coeff, &dq);
+    dp[i] = dq;
+}
+
+__kernel void get_amplitudes_pytte_reduced_laue_derivative(
+        tt_real thickness, int laue, int transmitted,
+        __global const tt_complex *detuning, __global const tt_real *gradient,
+        __global const tt_complex *cb, __global const tt_complex *ch_in,
+        __global const tt_real *polarization, __global const tt_complex *phases,
+        __constant const tt_real *coeff,
+        __global tt_complex *amp_s, __global tt_complex *amp_p,
+        __global tt_complex *ds, __global tt_complex *dp)
+{
+    int i = get_global_id(0);
+    tt_real g = gradient[i], p = polarization[i];
+    tt_complex d = detuning[i], B = cb[i], H = ch_in[i], dq;
+    tt_phases ph = {1, phases[i].x, phases[i].y};
+    amp_s[i] = tt_propagate(d, g, B, H, thickness, laue, transmitted, ph, coeff, &dq);
+    ds[i] = dq;
+    amp_p[i] = tt_propagate(d, g, B*p, H*p, thickness, laue, transmitted, ph, coeff, &dq);
+    dp[i] = dq;
 }

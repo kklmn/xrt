@@ -7,12 +7,54 @@ from scipy.special import ndtr, roots_legendre
 
 from tests.raycing.study_bent_laue_branches import branch_populations, ray_branches
 from tests.raycing.study_bent_laue_fan import FanSampler, Patch
-from xrt.backends.raycing.materials import crystals
+from xrt.backends.raycing.materials import CrystalSi, crystals
 from xrt.backends.raycing.materials.crystal import isPyTTE
+from xrt.backends.raycing.materials.laue_volume import endpoint_branches, sample_depth
 
 
 @unittest.skipUnless(isPyTTE, 'pyTTE is unavailable')
 class BentFanTests(unittest.TestCase):
+    def test_sagittal_example_packet_moments(self):
+        # Local diffraction-plane moments for the geometry of the sagittal
+        # bending example. Compare spectral differentiation with an exit FFT.
+        crystal = CrystalSi(t=0.5, geom='Laue reflected')
+        patch = Patch.from_crystal(crystal, 30000., np.radians(-35.), -25000., 500.)
+        sigma = 2.  # rms angular spread in microradians
+        spread = abs(patch.t*patch.d_per_urad)*sigma
+        variance = spread**2 - 0.5j*patch.lateral*patch.width*patch.t
+        half = int(np.ceil(9*abs(variance)/spread))
+        dq = np.arange(-half, half+1)
+        beam = np.exp(-0.25*dq**2/variance)
+        transfer = patch.transfer(patch.frequency(0.)+dq, returnDerivative=True)
+        field = beam*transfer[:2]
+        derivative = beam*(transfer[2:] - 0.5*dq/variance*transfer[:2])
+        power = np.sum(abs(field)**2, axis=1)
+        mean = -np.sum(field.conj()*derivative, axis=1).imag/power
+        rms = np.linalg.norm(1j*derivative-mean[:, None]*field, axis=1)/np.sqrt(power)
+
+        f, profile = patch.packets([0.], sigma)
+        weights = profile[:, 0]/profile[:, 0].sum(axis=1, keepdims=True)
+        centroid = weights @ f
+        width = np.sqrt(np.sum(weights*(f-centroid[:, None])**2, axis=1))
+        np.testing.assert_allclose([mean, rms], [centroid, width], rtol=0, atol=1e-8)
+
+        # The ray approximation loses interference between nearby branches.
+        # Integrate its conditional distribution over this same incident packet.
+        chirp = patch.lateral*patch.width*patch.t
+        effective = abs(variance)/spread
+        x = chirp*dq/(4*spread**2*effective**2)
+        for i, factor in enumerate((1., patch.pi_factor)):
+            paths = endpoint_branches(
+                patch.d0+dq/patch.t, patch.gradient, patch.B*factor,
+                patch.H*factor, patch.t, transfer[i], transfer[i+2])
+            mass = paths.probability*abs(field[i])**2
+            pos = paths.position+x
+            center = np.average(pos, weights=mass)
+            size = np.sqrt(np.average((pos-center)**2, weights=mass)
+                           + 1/(4*effective**2))
+            self.assertLess(abs(center-centroid[i])*patch.width, 0.1)
+            self.assertLess(abs(size/width[i]-1), 0.06)
+
     def test_transfer_at_bragg(self):
         energy = 50000.
         alpha = np.radians(44.)
@@ -21,9 +63,12 @@ class BentFanTests(unittest.TestCase):
         patch = Patch.from_crystal(crystal, energy, alpha, 10000.)
         ref = crystal.get_amplitude_pytte_numpy(
             energy, -np.cos(theta+alpha), -np.cos(theta-alpha), -np.sin(theta),
-            alphaAsym=alpha, Ry=10000., Rx=np.inf, inPlaneRotation=0.)
+            alphaAsym=alpha, Ry=10000., Rx=np.inf, inPlaneRotation=0.,
+            returnDerivative=True)
+        spectrum = patch.transfer(patch.frequency(0.), returnDerivative=True)
+        np.testing.assert_allclose(spectrum[:, 0], ref, atol=2e-10)
         np.testing.assert_allclose(
-            patch.transfer(patch.frequency(0.))[:, 0], ref, atol=2e-10)
+            patch.transfer(patch.frequency(0.))[:, 0], ref[:2], atol=2e-10)
 
     @unittest.skipUnless(importlib.util.find_spec('mpmath'), 'requires mpmath')
     def test_point_and_finite_packet(self):
@@ -43,9 +88,17 @@ class BentFanTests(unittest.TestCase):
         delta = f[:, None]-x
         packet = np.exp(-(spread*delta)**2 - 1j*patch.frequency(angle)*x
                         + 0.5j*patch.lateral*patch.width*patch.t*delta**2)
-        wave = (patch.kummer(x)*(w/2)) @ packet.T
+        weighted = patch.kummer(x)*(w/2)
+        wave = weighted @ packet.T
         ref = abs(wave)**2*np.sqrt(2/np.pi)*spread*(f[1]-f[0])
         np.testing.assert_allclose(power[:, 0], ref, rtol=0, atol=ref.max()*1e-6)
+
+        # Differentiating the Fourier kernel inserts -i*x. This also checks
+        # the common phase and the sign of the displacement in the fan.
+        q = patch.frequency(np.array([angle-10., angle, angle+10.]))
+        transfer = patch.transfer(q, returnDerivative=True)
+        expected = (weighted*(-1j*x)) @ np.exp(-1j*x[:, None]*q)
+        np.testing.assert_allclose(transfer[2:], expected, atol=1e-7, rtol=0)
 
     def test_two_resolved_branches(self):
         crystal = crystals.Si(hkl=(1, 1, 1), t=0.5, geom='Laue reflected')
@@ -80,7 +133,8 @@ class BentFanTests(unittest.TestCase):
             x = chirp*u/(4*spread**2*effective)
             std = 1/(2*effective)
             weights = np.exp(-0.5*u**2)
-            flux = abs(p.transfer(q))**2 * (weights/weights.sum())
+            fields = p.transfer(q, returnDerivative=True)
+            flux = abs(fields[:2])**2 * (weights/weights.sum())
             for pol in (0, 1):
                 with self.subTest(thickness=t, polarization=pol):
                     paths = ray_branches(p, offsets, pi=bool(pol))
@@ -94,6 +148,16 @@ class BentFanTests(unittest.TestCase):
                     width = np.sqrt(np.average((f-ref)**2, weights=y))
                     self.assertLess(abs(mean-ref)*p.width, 0.003)
                     self.assertLess(abs(rms-width)*p.width, 0.005)
+                    factor = p.pi_factor if pol else 1.
+                    sampled = endpoint_branches(
+                        p.d0 + offsets*p.d_per_urad, p.gradient,
+                        p.B*factor, p.H*factor, p.t, fields[pol], fields[pol+2])
+                    mass_d = sampled.probability*flux[pol]
+                    pos_d = sampled.position + x
+                    mean_d = np.average(pos_d, weights=mass_d)
+                    rms_d = np.sqrt(std**2 + np.average((pos_d-mean_d)**2, weights=mass_d))
+                    self.assertLess(abs(mean_d-ref)*p.width, 0.003)
+                    self.assertLess(abs(rms_d-width)*p.width, 0.005)
                     if t == 0.5:
                         left = np.average(ndtr((0.5-pos)/std), weights=mass)
                         self.assertAlmostEqual(left, y[f < 0.5].sum()/y.sum(),
@@ -105,6 +169,22 @@ class BentFanTests(unittest.TestCase):
 
 
 class BranchPopulationTests(unittest.TestCase):
+    def test_turn_depth_and_polarization(self):
+        # Perfect slab, d/w = 0.6. The two pure outgoing components exit
+        # at f = 0.2 and 0.8. Their effective turning depths are reversed.
+        d, b, t = 0.15, 0.1, 80.
+        a = np.ones(20000, complex)
+        common = -d/(t*(d*d+4*b*b))
+        fields = (a, 2*a, (common-0.2j)*a, (common-0.8j)*2*a)
+        rng = np.random.default_rng(123)
+        for weights, expected in (((1., 0.), 0.8), ((0., 1.), 0.2),
+                                  ((1., 1.), 0.32)):
+            depth = sample_depth(d, 0., b, -b, 1., t, fields, weights, rng)
+            self.assertAlmostEqual(depth.mean(), expected, delta=0.006)
+        dark = endpoint_branches(0., 0., 0., 0., t, 0j, 0j)
+        self.assertTrue(np.isfinite(dark.position).all())
+        self.assertAlmostEqual(dark.probability.sum(), 1.)
+
     def test_flat_absorbing_modes(self):
         d = np.array([-0.3, 0., 0.3])
         b = 0.03-0.001j
@@ -143,6 +223,67 @@ class BranchPopulationTests(unittest.TestCase):
 
 
 class SamplingTests(unittest.TestCase):
+    @unittest.skipUnless(isPyTTE, 'pyTTE is unavailable')
+    def test_symmetric_plate_depth(self):
+        from xrt.backends import raycing
+        from xrt.backends.raycing import oes, sources
+
+        self.addCleanup(np.random.set_state, np.random.get_state())
+        crystal = CrystalSi(t=0.5, geom='Laue reflected', volumetricDiffraction='reduced')
+        theta = crystal.get_Bragg_angle(30000.)
+        beam = sources.Beam(64, forceState=1)
+        beam.E[:] = 30000.
+        for model in (oes.LauePlate, oes.BentLaueCylinder, oes.BentLaue2D):
+            with self.subTest(plate=model.__name__):
+                plate = model(bl=raycing.BeamLine(), material=crystal,
+                              center=[0, 200, 0], pitch=np.pi/2+theta)
+                result, local = plate.reflect(beam)
+                self.assertTrue(np.isfinite(result.Jss).all())
+                np.testing.assert_allclose(-local.z, local.laueDepth, atol=1e-10)
+                if model is oes.LauePlate:
+                    np.testing.assert_allclose(local.laueDepth, crystal.t/2, atol=1e-10)
+                    np.testing.assert_allclose(
+                        result.path, 200 + local.laueDepth/np.cos(theta), atol=1e-10)
+
+    @unittest.skipUnless(isPyTTE, 'pyTTE is unavailable')
+    def test_paired_volume_trace(self):
+        from xrt.backends import raycing
+        from xrt.backends.raycing import oes, sources
+
+        state = np.random.get_state()
+        self.addCleanup(np.random.set_state, state)
+        crystal = CrystalSi(t=0.5, geom='Laue reflected')
+        alpha = np.radians(-35.)
+        plate = oes.BentLaue2D(
+            bl=raycing.BeamLine(), material=crystal, center=[0, 200, 0],
+            pitch=np.pi/2 + crystal.get_Bragg_angle(30000.) + alpha,
+            alpha=alpha, Rm=-25000., Rs=500.)
+        beam = sources.Beam(2048, forceState=1)
+        beam.E[:] = np.linspace(29975., 30025., len(beam.x))
+        beam.Jss[:], beam.Jpp[:] = 0.3, 0.7
+        beam.x[:] = np.linspace(-0.25, 0.25, len(beam.x))
+
+        def trace(mode):
+            crystal.volumetricDiffraction = mode
+            np.random.seed(2026)
+            return plate.reflect(beam)
+
+        original, uniform = trace(True)
+        legacy, _ = trace('uniform')
+        np.testing.assert_array_equal(original.Jss, legacy.Jss)
+        control, local = trace('uniform-reduced')
+        np.testing.assert_array_equal(uniform.laueDepth, local.laueDepth)
+        branch, sampled = trace('reduced')
+        np.testing.assert_allclose(control.Jss, branch.Jss, atol=1e-12)
+        np.testing.assert_allclose(control.Jpp, branch.Jpp, atol=1e-12)
+        self.assertTrue(np.all((sampled.laueDepth >= 0) & (sampled.laueDepth <= crystal.t)))
+        self.assertGreater(sampled.laueDepth.std(), 1.3*local.laueDepth.std())
+        self.assertGreater(np.max(abs(branch.c-control.c)), 1e-8)
+        np.testing.assert_allclose(branch.a**2+branch.b**2+branch.c**2, 1., atol=1e-12)
+        crystal.geom = 'Laue transmitted'
+        with self.assertRaisesRegex(ValueError, 'Laue reflected'):
+            trace('reduced')
+
     def test_interpolate_reflected_power(self):
         # Same incident flux, three times more reflection in the upper row.
         fan = FanSampler([0., 2.], np.array([0., 1.]),

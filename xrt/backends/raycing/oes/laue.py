@@ -185,9 +185,10 @@ class BentLaueCylinder(OE):
         b /= norm
         c /= norm
 
+        alpha = 0. if self.alpha is None else self.alpha
         plane_h = np.array([np.zeros_like(x),
-                            np.cos(self.alpha)*np.ones_like(x),
-                            -np.sin(self.alpha)*np.ones_like(x)])
+                            np.full_like(x, np.cos(alpha), dtype=float),
+                            np.full_like(x, -np.sin(alpha), dtype=float)])
 
 #        displacement_pytte = [-xg*zg*invR2 + 0.5*coef3*zg**2,
 #                              -yg*zg*invR1 + 0.5*coef2*zg**2,
@@ -377,9 +378,10 @@ class BentLaue2D(OE):
         b /= norm
         c /= norm
 
+        alpha = 0. if self.alpha is None else self.alpha
         plane_h = np.array([np.zeros_like(x),
-                            np.cos(self.alpha)*np.ones_like(x),
-                            -np.sin(self.alpha)*np.ones_like(x)])
+                            np.full_like(x, np.cos(alpha), dtype=float),
+                            np.full_like(x, -np.sin(alpha), dtype=float)])
 
 #        displacement_pytte = [-xg*zg*invR2 + 0.5*coef3*zg**2,
 #                              -yg*zg*invR1 + 0.5*coef2*zg**2,

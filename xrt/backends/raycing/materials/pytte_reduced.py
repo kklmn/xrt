@@ -131,7 +131,7 @@ def _functions(q, laue):
     return f
 
 
-def _interval(d, g, B, H, h, u, v, laue):
+def _interval_coefficients(d, g, B, H, h, laue):
     """Correct exp(A*h) through sixth order in the gradient.
 
     With fixed midpoint, the transfer matrix obeys
@@ -150,17 +150,24 @@ def _interval(d, g, B, H, h, u, v, laue):
     t = f[1] + b*k2*(2*f[4] + k2*(
         8*(5*b*f[7]+3*f[6]) + k2*16*(
             140*b*b*f[10]+168*b*f[9]+45*f[8])))
-    x = t + k2*(2*f[3] + k2*(
+    # Keep (x-t)/k² and w/k available even at zero gradient.
+    dx = 2*f[3] + k2*(
         8*(5*b*f[6]+3*f[5]) + k2*16*(
-            140*b*b*f[9]+168*b*f[8]+45*f[7])))
-    w = k*(f[2] + k2*(2*(4*b*f[5]+3*f[4]) + k2*8*(
-        35*b*b*f[8]+48*b*f[7]+15*f[6])))
-    u, v = ((c+a*t)*u - 1j*h*B*(x+w)*v,
-            (c-a*t)*v + 1j*h*H*(x-w)*u)
+            140*b*b*f[9]+168*b*f[8]+45*f[7]))
+    dw = f[2] + k2*(2*(4*b*f[5]+3*f[4]) + k2*8*(
+        35*b*b*f[8]+48*b*f[7]+15*f[6]))
+    return c, a*t, t+k2*dx, k, dx, dw
+
+
+def _interval(d, g, B, H, h, u, v, laue):
+    c, at, x, k, _, dw = _interval_coefficients(d, g, B, H, h, laue)
+    w = k*dw
+    u, v = ((c+at)*u - 1j*h*B*(x+w)*v,
+            (c-at)*v + 1j*h*H*(x-w)*u)
     return (u, v) if laue else (1., v/u)
 
 
-def _propagate(d0, g, B, H, length, laue, transmitted):
+def _propagate(d0, g, B, H, length, laue, transmitted, *, bothColumns=False):
     """Start at the rear surface for Bragg and the entrance for Laue."""
     d1, d2 = (d0, d0+g*length) if laue else (d0-g*length, d0)
     # Keep |g/w**2| small in the wings. For a short interval use the
@@ -177,12 +184,18 @@ def _propagate(d0, g, B, H, length, laue, transmitted):
     start = np.where(split & (edge == 0), 1., start)
     stop = np.where(split & (edge == 0), 1., stop)
     u, v = np.ones_like(d0), np.zeros_like(d0)
+    if bothColumns:
+        # Broadcast the same mode factors and interval coefficients over
+        # the two initial states (1, 0) and (0, 1).
+        u, v = np.stack((u, v)), np.stack((v, u))
 
     def wing(mask, first, last):
         if mask.any():
-            u[mask], v[mask] = _wing(
+            if mask.all():
+                mask = slice(None)
+            u[..., mask], v[..., mask] = _wing(
                 first[mask], last[mask], g[mask], B[mask], H[mask],
-                u[mask], v[mask], laue)
+                u[..., mask], v[..., mask], laue)
 
     dl = np.where(start == 1, d2, d1+g*length*start)
     dr = np.where(stop == 1, d2, d1+g*length*stop)
@@ -194,22 +207,78 @@ def _propagate(d0, g, B, H, length, laue, transmitted):
     for j in range(count.max()):
         ix = (span != 0) & (j < count)
         if ix.any():
+            if ix.all():
+                ix = slice(None)
             d = dl[ix] + g[ix]*h[ix]*(j+0.5)
-            u[ix], v[ix] = _interval(d, g[ix], B[ix], H[ix], h[ix],
-                                      u[ix], v[ix], laue)
+            u[..., ix], v[..., ix] = _interval(
+                d, g[ix], B[ix], H[ix], h[ix], u[..., ix], v[..., ix], laue)
     wing(stop < 1, dr, d2)
+    if bothColumns:
+        return u, v
     return u if transmitted else v
 
 
-def numpy(d0, gradient, cb, ch, polarization, thickness, laue, transmitted):
-    """Compute the two polarizations in the trace-free basis."""
+def _laue_derivative(d0, g, B, H, thickness, transmitted):
+    """Return S and the derivative of the physical field divided by its trace phase.
+
+    q changes by thickness * delta(d0) at fixed gradient and geometry.
+    In positive physical depth, d(z) = d0 - g*z. Varying d0 translates
+    both endpoints by -delta(d0)/g. Thus U_q = i(U M_in - M_out U)/(g*t)
+    for the physical propagator U. The common trace phase factors out.
+    Never divide by the amplitude, which can vanish at a diffraction zero.
+    """
+    t = thickness
+    short = np.abs(g)*t*t <= 2
+    long = ~short
+    amp, dq = np.empty_like(d0), np.empty_like(d0)
+    if short.any():
+        # A single midpoint interval. Cancel the factor g analytically
+        # before subtracting nearly equal endpoint terms. Includes g=0.
+        if short.all():
+            short = slice(None)
+        b, h = B[short], H[short]
+        d = d0[short] - 0.5*g[short]*t
+        c, at, x, k, dx, dw = _interval_coefficients(d, g[short], b, h, -t, True)
+        if transmitted:
+            amp[short] = c + at
+            dq[short] = -1j*t*t*b*h*dw
+        else:
+            amp[short] = -1j*t*h*(x-k*dw)
+            dq[short] = 0.5j*(t*t*h*d*(dw-k*dx) - amp[short])
+
+    if long.any():
+        if long.all():
+            long = slice(None)
+        d, slope, b, h = d0[long], g[long], B[long], H[long]
+        (u, u2), (v, v2) = _propagate(
+            d, slope, b, h, -t, True, transmitted, bothColumns=True)
+        sweep = slope*t
+        if transmitted:
+            amp[long] = u
+            dq[long] = -1j*(b*v + h*u2)/sweep
+        else:
+            amp[long] = v
+            dq[long] = 1j*((d-sweep)*v + h*(u-v2))/sweep
+    return amp, dq
+
+
+def numpy(d0, gradient, cb, ch, polarization, thickness, laue, transmitted,
+          *, returnDerivative=False):
+    """Compute both polarizations, optionally followed by their Laue q derivatives."""
+    if returnDerivative:
+        if not laue:
+            raise ValueError('Endpoint derivatives require Laue geometry')
+        s, ds = _laue_derivative(d0, gradient, cb, ch, thickness, transmitted)
+        p, dp = _laue_derivative(d0, gradient, cb*polarization, ch*polarization,
+                                 thickness, transmitted)
+        return s, p, ds, dp
     length = -thickness if laue else thickness
     return tuple(_propagate(d0, gradient, cb*p, ch*p, length, laue, transmitted)
                  for p in (1., polarization))
 
 
 def opencl(d0, gradient, cb, ch, polarization, thickness, laue, transmitted,
-           ucl, signal):
+           ucl, signal, *, returnDerivative=False):
     """Send the same quantities and the two polynomial families to XRT_CL."""
     real, comp = ucl.cl_precisionF, ucl.cl_precisionC
     modes, phases = _coefficients()
@@ -231,7 +300,12 @@ def opencl(d0, gradient, cb, ch, polarization, thickness, laue, transmitted,
         exit_phase = surface_phase(d0-gradient*thickness)
         inputs.append((entrance + 1j*exit_phase).astype(comp))
         kernel = 'get_amplitudes_pytte_reduced_laue'
-    outputs = [np.zeros(d0.size, dtype=comp) for _ in range(2)]
+    if returnDerivative:
+        if not laue:
+            raise ValueError('Endpoint derivatives require Laue geometry')
+        kernel += '_derivative'
+    outputs = [np.zeros(d0.size, dtype=comp)
+               for _ in range(4 if returnDerivative else 2)]
     return ucl.run_parallel(
         kernel,
         [real(thickness), np.int32(laue), np.int32(transmitted)],

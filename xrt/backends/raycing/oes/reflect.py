@@ -849,6 +849,8 @@ class OEMainMethods(object):
         goodNsum = goodN.sum()
         needMosaicity = False
         crystalVD = False
+        volumeRefl = None
+        volumeJ = None
         if goodNsum > 0:
             lb.path[goodN] += tMax[goodN]
 
@@ -861,9 +863,14 @@ class OEMainMethods(object):
                     if matKind == 'crystal':
                         if matSur.mosaicity:
                             needMosaicity = True
-                        if hasattr(matSur, 'volumetricDiffraction'):
-                            if matSur.volumetricDiffraction:
-                                crystalVD = True
+                        crystalVD = getattr(matSur, 'volumetricDiffraction', False)
+                        if crystalVD in ('reduced', 'uniform-reduced'):
+                            if (matSur.geom != 'Laue reflected' or needMosaicity or
+                                    not matSur.t or not 0 < matSur.t < np.inf or
+                                    not hasattr(self, 'local_n_depth')):
+                                raise ValueError(
+                                    'Reduced volume sampling requires a finite, '
+                                    'non-mosaic Laue reflected plate with local_n_depth')
                     if matSur.geom.endswith('transmitted'):
                         toWhere = 2
                 elif matKind == 'grating':
@@ -924,15 +931,28 @@ class OEMainMethods(object):
                 if isAsymmetric:
                     beamInDotSurfaceNormal = lb.a[goodN]*oeNormal[-3] +\
                         lb.b[goodN]*oeNormal[-2] + lb.c[goodN]*oeNormal[-1]
-                    # The following code will consider finite thickness of
-                    # the Laue crystal
                     if crystalVD:
-                        # Max depth for flat crystal.
                         thMax = -matSur.t / beamInDotSurfaceNormal
-                        # Point of diffraction along the path is approximated
-                        # with uniform distribution.
-                        dpth = np.random.rand(len(lb.a[goodN])) * thMax
-                        # dpth = np.linspace(0, 1, len(lb.a[goodN])) * thMax
+                        if crystalVD in ('reduced', 'uniform-reduced'):
+                            # Solve once at the entrance, before the turn changes
+                            # the lattice normal. The surface frame stays fixed.
+                            planeDotSurface = np.sum(oeNormal[:3]*oeNormal[-3:], axis=0)
+                            outgoing = (beamInDotSurfaceNormal -
+                                        2*beamInDotNormal*planeDotSurface)
+                            angle = roll + np.arctan2(oeNormal[-3], oeNormal[-1])
+                            volumeJ = rs.rotate_coherency_matrix(lb, goodN, -angle)
+                            volumeRefl, fraction = matSur._laue_volume(
+                                lb.E[goodN], beamInDotSurfaceNormal, outgoing,
+                                beamInDotNormal, lb.x[goodN], lb.y[goodN], self.alpha,
+                                getattr(self, 'Rm', getattr(self, 'R', None)),
+                                getattr(self, 'Rs', None), self.ucl, volumeJ[:2])
+                        else:
+                            fraction = np.random.rand(goodNsum)
+                        dpth = fraction * thMax
+                        lb.laueDepth = np.full_like(lb.x, np.nan)
+                        lb.laueDepth[goodN] = fraction*matSur.t  # normal depth in mm
+                        if volumeRefl is not None:
+                            lb.path[goodN] += dpth
                         lb.x[goodN] += lb.a[goodN] * dpth
                         lb.y[goodN] += lb.b[goodN] * dpth
                         lb.z[goodN] += lb.c[goodN] * dpth
@@ -1091,7 +1111,8 @@ class OEMainMethods(object):
                 # The local s axis follows the zone, p crosses it.
                 zoneAngle = np.where(rho > 0, np.arctan2(gNormal[0], gNormal[1]), 0.)
                 rollAngle = rollAngle + zoneAngle
-            localJ = rs.rotate_coherency_matrix(lb, goodN, -rollAngle)
+            localJ = (volumeJ if volumeJ is not None else
+                      rs.rotate_coherency_matrix(lb, goodN, -rollAngle))
             if hasattr(lb, 'Es'):
                 cosY, sinY = np.cos(rollAngle), np.sin(rollAngle)
                 lb.Es[goodN], lb.Ep[goodN] = raycing.rotate_y(
@@ -1103,7 +1124,9 @@ class OEMainMethods(object):
                 elif matKind == 'crystal':
                     beamOutDotSurfaceNormal = a_out*oeNormal[-3] + \
                         b_out*oeNormal[-2] + c_out*oeNormal[-1]
-                    if needMosaicity:
+                    if volumeRefl is not None:
+                        refl = volumeRefl
+                    elif needMosaicity:
                         refl = matSur.get_amplitude_mosaic(
                             lb.E[goodN], beamInDotSurfaceNormal,
                             beamOutDotSurfaceNormal, beamInDotNormalOld)

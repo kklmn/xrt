@@ -6,13 +6,18 @@ __date__ = "2023-03-29"
 
 Laue Crystal Sagittal Bending
 
+Compare the same incident rays at fixed optical settings. The headless
+comparison writes a PNG of the focal spots and a CSV of weighted widths.
 
-
+    python 04_sagittal_bending.py --compare
+    python 04_sagittal_bending.py --compare --target auto --precision float64
 
 """
 
+from pathlib import Path
+import sys
 import numpy as np
-import os, sys; sys.path.append(os.path.join('..', '..', '..'))  # analysis:ignore
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 import xrt.backends.raycing.sources as rsources
 import xrt.backends.raycing.screens as rscreens
 import xrt.backends.raycing.materials as rmats
@@ -63,16 +68,16 @@ crystalSi02 = rmats.CrystalSi(
     t=thickness,
     geom=r"Laue reflected",
     name=r"Si111vd",
-    volumetricDiffraction=True,
+    volumetricDiffraction='reduced',  # 'uniform' or 'uniform-reduced' for comparison
     useTT=False)
 
 
-def build_beamline():
+def build_beamline(count=nrays, radius=Rbend, target=None, precision='float32'):
     beamLine = raycing.BeamLine()
 
     beamLine.geometricSource01 = rsources.GeometricSource(
         bl=beamLine,
-        nrays=nrays,
+        nrays=count,
         center=[-1, 0, 0],
         dx=sourceDx,
         dz=sourceDz,
@@ -89,7 +94,7 @@ def build_beamline():
     beamLine.lauePlate01 = roes.BentLaue2D(
         name='BentLauePlate',
         bl=beamLine,
-        Rm=-Rbend,
+        Rm=-radius,
         Rs=500,
         center=[-1, pLaueSCM, 0],
         pitch='{0} eV'.format(E0),
@@ -116,7 +121,7 @@ def build_beamline():
 
     beamLine.geometricSource02 = rsources.GeometricSource(
         bl=beamLine,
-        nrays=nrays,
+        nrays=count,
         center=[1, 0, 0],
         dx=sourceDx,
         dz=sourceDz,
@@ -133,12 +138,13 @@ def build_beamline():
     beamLine.lauePlate02 = roes.BentLaue2D(
         name='BentLauePlateVD',
         bl=beamLine,
-        Rm=-Rbend,
+        Rm=-radius,
         Rs=500,
         center=[1, pLaueSCM, 0],
         pitch='{0} eV'.format(E0),
         alpha=alpha,
         material=crystalSi02,
+        targetOpenCL=target, precisionOpenCL=precision,
         limPhysX=xtallimsx,
         limPhysY=xtallimsy)
 
@@ -341,4 +347,11 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if any(arg in sys.argv for arg in ('--compare', '--help', '-h')):
+        if __package__:
+            from .sagittal_comparison import compare
+        else:
+            from sagittal_comparison import compare
+        compare(build_beamline, nrays, Rbend, eLims[0])
+    else:
+        main()
