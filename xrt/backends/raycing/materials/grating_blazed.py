@@ -18,11 +18,17 @@ _ROTATION = np.exp(-1j*np.deg2rad(70.))
 # The sign should have n positive and n negative eigenvalues. A misplaced
 # mode changes its trace by 2. Leave room for roundoff and incomplete convergence.
 _TRACE_TOLERANCE = 1e-2
+# Relative scaled Newton correction. Its square bounds the normalized
+# involution defect in exact arithmetic.
+_SIGN_TOLERANCE = 1e-8
+_SIGN_TOLERANCE_FP32 = 3e-4
+# A slow vacuum mode near a Rayleigh cutoff can need 17 FP64 steps.
+_MAX_SIGN_STEPS = 20
 
 
 @lru_cache(maxsize=16)
 def _geometry(solver, truncation, blaze, antiblaze):
-    from .grating_reduced import _projection
+    from .grating_reduced import _projection, _SIZES
 
     front, back = np.tan([blaze, antiblaze])
     a = front/(front+back)  # horizontal fraction of the antiblaze
@@ -34,14 +40,27 @@ def _geometry(solver, truncation, blaze, antiblaze):
     # the profile height coefficient h[j-p], as in the first-order modes
     # of Wagner & Zandi, Phys. Rev. A 90, 012516 (2014), arXiv Eq. (51).
     # X = tangent*I + step*P is the tangential wave number divided by k.
-    p = basis.T @ (modes[:, None]*basis)
+    # The explicit orders are already eigenvectors of P. Diagonalize only
+    # its auxiliary block, once per geometry. The OpenCL sweep starts at
+    # the last column. Eliminate the explicit quartet containing order zero
+    # first, then the remaining explicit orders and finally the auxiliaries
+    # in increasing order of |p|.
+    count, _ = _SIZES[solver]
+    aux = basis[:, count:]
+    p, vectors = np.linalg.eigh(aux.T @ (modes[:, None]*aux))
+    order = np.argsort(abs(p))
+    rotation = np.eye(len(mask))
+    rotation[count:, count:] = vectors[:, order]
+    rotation = rotation[:, ::-1]
+    basis = basis @ rotation
+    mask = rotation.T @ mask @ rotation
+    p = np.r_[-np.arange(count), p[order]][::-1]
     eye = np.eye(len(mask))
     slope = front*eye - (front+back)*mask
     c = np.linalg.inv(eye + slope @ slope)
     b = c @ slope
-    # Precompute the coefficients of B X and epsilon I - X C X.
-    # Compute I-C as BS to preserve precision at grazing incidence.
-    coeffs = np.stack((c, b, b @ p, b @ slope, p @ c + c @ p, p @ c @ p))
+    # Compute I-C as B times the slope to preserve grazing-angle precision.
+    coeffs = np.stack((c, b, b @ slope, slope)), p
     return a, height, basis, coeffs
 
 
@@ -49,14 +68,21 @@ def _norm(m):
     return np.linalg.norm(m, axis=(1, 2), keepdims=True)
 
 
+def _diagonal(p, normal, tangent, step, chi):
+    """Return X and epsilon I - X^2 in grazing coordinates."""
+    shift = step[:, None]*p
+    return tangent[:, None]+shift, (normal**2+chi)[:, None]-shift*(2*tangent[:, None]+shift)
+
+
 def _operator(coeffs, normal, tangent, step, chi):
     """Balance the blocks of Z = [[B X, C], [epsilon I - X C X, X B]]."""
-    c, b, bp, bs, pc, pcp = coeffs
+    (c, b, bs, _), p = coeffs
     n = len(c)
-    eye = np.eye(n)
-    x, g = tangent[:, None, None], step[:, None, None]
-    a = x*b + g*bp
-    d = (normal**2+chi)[:, None, None]*eye + x*x*bs - x*g*pc - g*g*pcp
+    x, beta2 = _diagonal(p, normal, tangent, step, chi)
+    a = b*x[:, None, :]
+    d = (x[:, :, None]*bs*x[:, None, :]).astype(complex)
+    diagonal = np.arange(n)
+    d[:, diagonal, diagonal] += beta2
 
     scale = np.sqrt(_norm(d)/np.linalg.norm(c))
     z = np.empty((len(normal), 2*n, 2*n), complex)
@@ -67,32 +93,72 @@ def _operator(coeffs, normal, tangent, step, chi):
     return z, scale
 
 
-def _sign_pass(z):
-    """Continue the scaled Newton iteration and check the outgoing mode count."""
-    for _ in range(7):
-        inverse = np.linalg.inv(z)
-        gain = np.sqrt(_norm(inverse)/_norm(z))
-        z = 0.5*(gain*z + inverse/gain)
-    trace = np.trace(z, axis1=1, axis2=2)
-    return z, ~(abs(trace) <= _TRACE_TOLERANCE)
+def _operator_inverse(coeffs, normal, tangent, step, chi, scale):
+    """Inverse of the balanced, unrotated operator by its diagonal Schur complement."""
+    (_, _, _, slope), p = coeffs
+    n = len(p)
+    x, beta2 = _diagonal(p, normal, tangent, step, chi)
+    # C + B C^-1 B = I, hence the Schur complement is epsilon I - X^2.
+    # Form it directly, avoiding cancellation between the slope terms.
+    r = 1./beta2
+    inverse = np.zeros((len(normal), 2*n, 2*n), complex)
+    inverse[:, :n, :n] = -(r*x)[:, :, None]*slope
+    inverse[:, n:, n:] = inverse[:, :n, :n].transpose(0, 2, 1)
+    diagonal = np.arange(n)
+    inverse[:, diagonal, n+diagonal] = scale[:, 0]*r
+    frf = (slope*r[:, None, :]) @ slope
+    inverse[:, n:, :n] = (np.eye(n)+(1+np.asarray(chi))[..., None, None]*frf)/scale
+    return inverse
+
+
+def _matrix_sign(z, inverse):
+    """Scaled Newton steps on the unconverged rays, then check the mode count."""
+    active = np.arange(len(z))
+    current = z
+    for iteration in range(1, _MAX_SIGN_STEPS+1):
+        if iteration > 1:
+            inverse = np.linalg.inv(current)
+        norm = _norm(current)
+        gain = np.sqrt(_norm(inverse)/norm)
+        scaled = gain*current
+        current = 0.5*(scaled + inverse/gain)
+        if iteration < 5:
+            continue
+        # X_new^2 - I = (scaled - X_new)^2. The trace alone can vanish
+        # while both halves of the spectrum are still far from +/-1.
+        done = (_norm(scaled-current) <= _SIGN_TOLERANCE*gain*norm).ravel()
+        z[active[done]] = current[done]
+        active = active[~done]
+        if not active.size:
+            break
+        current = current[~done]
+    failed = ~(abs(np.trace(z, axis1=1, axis2=2)) <= _TRACE_TOLERANCE)
+    failed[active] = True
+    return z, failed
 
 
 def _admittance(coeffs, normal, tangent, step, chi, sign):
     """Select the outgoing subspace with (I +/- sign(Z))/2."""
     z, scale = _operator(coeffs, normal, tangent, step, chi)
     n = z.shape[-1]//2
-    z *= _ROTATION
-    z, failed = _sign_pass(z)
-    slow = np.flatnonzero(failed)
-    if slow.size:
-        # Close to a Rayleigh cutoff a small root can converge slowly.
-        # Continue only those rays before falling back to RK45.
-        z[slow], failed[slow] = _sign_pass(z[slow])
+    # An exact cutoff has no inverse. Keep such rays out of the batched
+    # solves so that only they take the differential fallback.
+    with np.errstate(divide='ignore', invalid='ignore'):
+        inverse = _operator_inverse(coeffs, normal, tangent, step, chi, scale)
+    failed = ~np.isfinite(inverse).all(axis=(1, 2))
+    valid = ~failed
+    if valid.any():
+        z[valid], failed[valid] = _matrix_sign(
+            z[valid]*_ROTATION, inverse[valid]*_ROTATION.conjugate())
 
     # Solve for W/U using the right block column of the outgoing projector.
-    y = np.linalg.solve(z[:, :n, n:].transpose(0, 2, 1),
-                        z[:, n:, n:].transpose(0, 2, 1) + sign*np.eye(n))
-    return scale*y.transpose(0, 2, 1), failed
+    valid = ~failed
+    y = np.broadcast_to(sign*np.eye(n, dtype=complex), (len(z), n, n)).copy()
+    if valid.any():
+        match = np.linalg.solve(z[valid, :n, n:].transpose(0, 2, 1),
+                                z[valid, n:, n:].transpose(0, 2, 1) + sign*np.eye(n))
+        y[valid] = scale[valid]*match.transpose(0, 2, 1)
+    return y, failed
 
 
 def _film(coeffs, normal, tangent, step, chi, length):
@@ -222,8 +288,11 @@ def _opencl(rays, contrast, selected, geometry, polarizations, coating, length,
         compactMatch = packed + (2*n+3) + 2*n + 3*modes
         saved = system
     dims = [np.int32(i) for i in (n, modes, orders, polarizations[0], len(polarizations))]
-    constants = [real(v) for v in (a, height, np.linalg.norm(coeffs[0]),
-                                   _ROTATION.real, _ROTATION.imag, _TRACE_TOLERANCE)]
+    blocks, projectedOrders = coeffs
+    tolerance = _SIGN_TOLERANCE_FP32 if real == np.float32 else _SIGN_TOLERANCE
+    constants = [real(v) for v in (a, height, np.linalg.norm(blocks[0]),
+                                   _ROTATION.real, _ROTATION.imag, _TRACE_TOLERANCE,
+                                   tolerance)]
     output = np.zeros((len(rays), len(polarizations), orders), dtype=cmplx)
     status = np.zeros(len(rays), np.int32)
     reply = ucl.run_parallel(
@@ -231,7 +300,8 @@ def _opencl(rays, contrast, selected, geometry, polarizations, coating, length,
         [np.ascontiguousarray(rays, dtype=real),
          np.ascontiguousarray(contrast, dtype=cmplx),
          np.ascontiguousarray(selected, dtype=np.int32)],
-        [np.ascontiguousarray(coeffs, dtype=real),
+        [np.ascontiguousarray(blocks, dtype=real),
+         np.ascontiguousarray(projectedOrders, dtype=real),
          np.ascontiguousarray(basis, dtype=real)], [output, status], dimension=len(rays),
         workGroupSize=groupSize, workGroupSizeHint=n*n,
         scratchBytesPerPoint=surfaces*size,
