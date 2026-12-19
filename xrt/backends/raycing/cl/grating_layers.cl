@@ -15,49 +15,6 @@ static void layer_product(int n, __local const reduced_complex *a,
     barrier(CLK_LOCAL_MEM_FENCE);
 }
 
-// Project the diagonal beta, beta^2 or substrate admittance into a
-// physical diagonal and a dense auxiliary block.
-static void layer_project(
-        int count, int aux, int modes, int squared,
-        __global const reduced_real *rays, __global const reduced_real *weights,
-        reduced_complex chi, __local reduced_complex *beta,
-        __local reduced_complex *projected)
-{
-    int lane = get_local_id(0), lanes = get_local_size(0);
-    for (int j = lane; j < modes; j += lanes) {
-        reduced_real m = j-modes/2;
-        reduced_real b2 = rays[0]*rays[0] + m*(rays[1] + m*rays[2]);
-        if (squared)
-            beta[j] = r2cmp(b2);
-        else if (chi.x == 0 && chi.y == 0)
-            beta[j] = (b2 < 0 ? cmpi1 : cmp1)*sqrt(fabs(b2));
-        else {
-            reduced_complex b = sqrt_c(chi + r2cmp(b2));
-            beta[j] = b.y < 0 ? -b : b;
-        }
-    }
-    barrier(CLK_LOCAL_MEM_FENCE);
-    for (int p = lane; p < count+aux*aux; p += lanes) {
-        if (p < count)
-            projected[p] = beta[modes/2-p];
-        else {
-            reduced_complex sum = cmp0;
-            for (int j = 0; j < modes; ++j)
-                sum += weights[j*aux*aux+p-count]*beta[j];
-            projected[p] = sum;
-        }
-    }
-    barrier(CLK_LOCAL_MEM_FENCE);
-}
-
-static inline reduced_complex layer_entry(
-        int i, int j, int count, int aux, __local const reduced_complex *projected)
-{
-    if (i >= count && j >= count)
-        return projected[(i-count)*aux+j];
-    return i == j ? projected[i] : cmp0;
-}
-
 // The layer starts at a thickness x/k small enough for the series in
 // grating_layers._propagate. A and the load Y may live in device scratch
 // on devices with limited local memory. The products and sweeps stay local.
@@ -217,7 +174,7 @@ static int layer_propagate(
 
 __kernel void get_amplitude_grating_layers(
         int n, int count, int modes, int orders, int firstPol, int pols, int compact,
-        reduced_real depth, reduced_real thickness, reduced_real gain,
+        reduced_real depth, reduced_real thickness, reduced_real minRatio,
         __global const reduced_real *rays, __global const reduced_complex *materials,
         __global const int *selected, __global const reduced_real *mask,
         __global const reduced_real *weights, __global const reduced_real *spectrum,
@@ -226,52 +183,58 @@ __kernel void get_amplitude_grating_layers(
 {
     int ray = get_group_id(0), lane = get_local_id(0), lanes = get_local_size(0);
     int nn = n*n, aux = n-count;
-    rays += 6*ray;
+    int infinite = isinf(depth);
+    int coupled = infinite && (firstPol+pols == 2);
+    rays += (6+infinite)*ray;
     selected += orders*ray;
     output += orders*pols*ray;
     reduced_complex substrate = materials[thickness > 0 ? 2*ray : ray];
     reduced_complex film = thickness > 0 ? materials[2*ray+1] : cmp0;
     if (compact)
-        saved += (size_t)ray*2*nn;
+        saved += (size_t)ray*(2+coupled)*nn;
     __local reduced_complex *e = work;
     __local reduced_complex *first = e + nn;
     __local reduced_complex *second = first + nn;
-    __local reduced_complex *a = compact ? first : second + nn;
-    __local reduced_complex *y = compact ? second : a + nn;
-    __local reduced_complex *projected = y + nn;
+    __local reduced_complex *y = compact ? second : work+3*nn;
+    __local reduced_complex *a = compact ? first : work+(4+coupled)*nn;
+    __local reduced_complex *projected = work+(compact ? 3 : 5+coupled)*nn;
     __local reduced_complex *adj = projected + count + aux*aux;
     __local reduced_complex *column = adj + 16;
 
+    if (infinite) {
+        // Only the coating remains above the patterned half-space. Compute
+        // both loads once and keep the TM root until TE propagation ends.
+        layer_project(count, aux, modes, 1, rays, weights, cmp0, column, projected);
+        reduced_roots(n, count, modes, compact, minRatio, rays[6], substrate,
+                      rays, mask, coupled ? spectrum : 0, projected, work, adj, column, saved);
+    }
     for (int pol = 0; pol < pols; ++pol) {
         int tm = firstPol+pol;
-        if (isinf(depth)) {
-            // Only the upper coating/vacuum layer remains above the
-            // semi-infinite grating. Start with its outgoing admittance.
-            layer_project(count, aux, modes, 1, rays, weights, cmp0, column, projected);
-            for (int p = lane; p < nn; p += lanes)
-                e[p] = layer_entry(p/n, p%n, count, aux, projected) + substrate*mask[p];
-            barrier(CLK_LOCAL_MEM_FENCE);
-            reduced_root(n, gain, e, y, first, first, adj, column);
-            if (tm)
-                reduced_tm_updates(n, modes, substrate, rays[3], rays[4], mask, spectrum,
-                                   e, y, first, first, adj, column);
+        if (infinite) {
+            if (compact) {
+                for (int p = lane; p < nn; p += lanes)
+                    saved[nn+p] = saved[2*tm*nn+p];
+            } else if (tm) {
+                for (int p = lane; p < nn; p += lanes)
+                    y[p] = work[4*nn+p];
+            }
+            barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE);
+            if (pol) // The previous surface match replaced D with vacuum.
+                layer_project(count, aux, modes, 1, rays, weights, cmp0, column, projected);
         } else {
             layer_project(count, aux, modes, 0, rays, weights, substrate, column, projected);
             for (int p = lane; p < nn; p += lanes) {
                 reduced_complex b = layer_entry(p/n, p%n, count, aux, projected);
-                y[p] = tm ? div_c(b, cmp1+substrate) : b;
+                reduced_complex load = tm ? div_c(b, cmp1+substrate) : b;
+                if (compact) saved[nn+p] = load;
+                else y[p] = load;
             }
-            barrier(CLK_LOCAL_MEM_FENCE);
-            layer_project(count, aux, modes, 1, rays, weights, cmp0, column, projected);
-        }
-        if (compact) {
-            for (int p = lane; p < nn; p += lanes)
-                saved[nn+p] = y[p];
             barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE);
+            layer_project(count, aux, modes, 1, rays, weights, cmp0, column, projected);
         }
 
         // From the substrate to vacuum, as in grating_layers._layers.
-        for (int layer = isinf(depth) ? 2 : 0; layer < 3; ++layer) {
+        for (int layer = infinite ? 2 : 0; layer < 3; ++layer) {
             reduced_real width = fmin(depth, thickness);
             reduced_complex land = substrate, groove = film;
             if (layer == 1) {

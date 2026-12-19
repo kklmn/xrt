@@ -438,7 +438,8 @@ class Grating(GratingDiffraction, Coated):
             available explicitly for orders up to magnitude 3.
             '4+4+4', '8+4+4' and '16+4+4' require Fourier truncations of
             at least 6, 8 and 15 respectively. Semi-infinite laminar gratings
-            use the TE admittance to start two TM updates. Finite layers use
+            share the last two TE inverse sweeps with the TM iteration.
+            The first two steps are independent for s and p. Finite layers use
             matrix doubling from the substrate towards vacuum. Blazed
             gratings use the same C-method propagation for both polarizations.
             Laminar OpenCL rays with nonfinite amplitudes or excess power

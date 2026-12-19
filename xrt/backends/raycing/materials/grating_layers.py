@@ -7,8 +7,7 @@ at the groove bottom, the land crest and their translated copies.
 
 import numpy as np
 
-from .grating_reduced import (_FIRST_GAIN, _admittance, _match, _tm_admittance,
-                              _transpose)
+from .grating_reduced import _MIN_RATIO, _admittance, _match, _tm_basis, _transpose
 
 
 def _propagate(length, m, h, y):
@@ -63,7 +62,7 @@ def _numpy(rays, contrast, selected, count, mask, weights, polarizations, spectr
     tile = max(1, (4*1024**2)//(n*n*np.dtype(complex).itemsize))
     for start in range(0, len(rays), tile):
         block = slice(start, start+tile)
-        normal, linear, quadratic, tangent, step = rays[block].T
+        normal, linear, quadratic = rays[block, :3].T
         b2 = normal[:, None]**2 + modes*(linear[:, None] + modes*quadratic[:, None])
         b = np.sqrt(b2+0j)
         chi = contrast[block, None, None]
@@ -71,8 +70,9 @@ def _numpy(rays, contrast, selected, count, mask, weights, polarizations, spectr
         d = np.zeros((len(normal), n, n))
         d[:, :count, :count] = b2[:, physical, None]*np.eye(count)
         d[:, count:, count:] = (b2 @ weights).reshape(-1, aux, aux)
+        g = _tm_basis(rays[block], spectrum, n)
         if np.isinf(depth):
-            base = _admittance(d + chi*mask)
+            base, base_tm = _admittance(d, b2, chi, mask, spectrum, g)
         else:
             sub = np.sqrt(b2 + chi[:, 0])
             sub = np.where(sub.imag < 0, -sub, sub)
@@ -83,12 +83,7 @@ def _numpy(rays, contrast, selected, count, mask, weights, polarizations, spectr
         for ipol, tm in enumerate(polarizations):
             y = base
             if tm:
-                if np.isinf(depth):
-                    y = _tm_admittance(base, d, chi, mask, spectrum, tangent, step)
-                else:
-                    y = base/(1+chi)
-                g = (tangent[:, None, None]*spectrum[:, 1:n+1] +
-                     step[:, None, None]*spectrum[:, n+1:])
+                y = base_tm if np.isinf(depth) else base/(1+chi)
             for width, land, groove in _layers(depth, thickness, chi, coat):
                 delta = land-groove
                 if tm:
@@ -118,20 +113,26 @@ def solve_layers(rays, contrast, selected, count, mask, weights, polarizations, 
     fixed = 3*n*n + count + (n-count)**2 + 16 + max(8*n, modes)
     dims = [np.int32(v) for v in (n, count, modes, selected.shape[1],
                                   polarizations[0], len(polarizations))]
-    params = [real(depth), real(thickness), real(_FIRST_GAIN)]
+    params = [real(depth), real(thickness), real(_MIN_RATIO)]
+    # A coated half-space initializes both loads before film propagation.
+    coupled = int(np.isinf(depth) and spectrum is not None)
+    geometry = (rays, k)
+    if np.isinf(depth):
+        geometry += (rays[:, 0]**2 + contrast.real*mask[0, 0],)
     materials = contrast if coating is None else np.column_stack((contrast, coating))
     output = np.empty((len(rays), len(polarizations), selected.shape[1]), dtype=cmplx)
     reply = ucl.run_parallel(
         'get_amplitude_grating_layers', dims + [np.int32(0)] + params,
-        [np.ascontiguousarray(np.column_stack((rays, k)), dtype=real),
+        [np.ascontiguousarray(np.column_stack(geometry), dtype=real),
          np.ascontiguousarray(materials, dtype=cmplx),
          np.ascontiguousarray(selected, dtype=np.int32)],
         [np.ascontiguousarray(a, dtype=real) for a in
          (mask, weights, spectrum if spectrum is not None else [0.])],
         [output], dimension=len(rays), workGroupSize=groupSize, workGroupSizeHint=n*n,
         # Both layouts have a scratch argument. Only the compact one uses it.
-        scratchBytesPerPoint=size, localMemoryBytes=(fixed+2*n*n)*size,
-        localMemoryFallback=(dims + [np.int32(1)] + params, 2*n*n*size, fixed*size))
+        scratchBytesPerPoint=size, localMemoryBytes=(fixed+(2+coupled)*n*n)*size,
+        localMemoryFallback=(dims + [np.int32(1)] + params,
+                             (2+coupled)*n*n*size, fixed*size))
     if isinstance(reply[0], str) and reply[0] == 'ERROR':
         raise RuntimeError(reply[1])
     return reply[0].reshape(output.shape)
