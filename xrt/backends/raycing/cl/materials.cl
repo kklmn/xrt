@@ -3119,7 +3119,20 @@ __kernel void get_amplitude_grating_vertical_tm(
 // XRT_CL selects precision in this translation unit before expanding includes.
 typedef float reduced_real;
 typedef float2 reduced_complex;
+
+// Specialize shared routines for each polarization and Fourier basis.
+// Other OpenCL compilers use plain inline.
+#ifdef __has_attribute
+#if __has_attribute(always_inline)
+#define REDUCED_INLINE static inline __attribute__((always_inline))
+#endif
+#endif
+#ifndef REDUCED_INLINE
+#define REDUCED_INLINE static inline
+#endif
+
 #include "grating_reduced.cl"
 #include "grating_layers.cl"
 #include "grating_multilayer.cl"
 #include "grating_blazed.cl"
+#undef REDUCED_INLINE

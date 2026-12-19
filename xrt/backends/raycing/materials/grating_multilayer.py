@@ -11,8 +11,9 @@ import numpy as np
 
 from .grating_reduced import _land_modes, _transpose
 
-# Maximum x*sqrt(||Q²||) for the thin-slice tangent expansion. Pass this
-# as a typed scalar to OpenCL so ZMQ workers can identify the precision.
+# Keep a typed Taylor limit for ZMQ precision selection, older workers
+# and the FP64 reference. The FP32 Padé kernel sets its own limit,
+# which is unsafe for the Taylor expansion.
 _SLICE_LIMIT = {np.float32: 1., np.float64: 0.3}
 
 
@@ -224,10 +225,17 @@ def _opencl(rays, chi, layers, selected, pols, mask, spectrum, support, transmit
     real, comp = ucl.cl_precisionF, ucl.cl_precisionC
     n = len(mask)
     normal, tangent, step, _ = rays.T
-    limit = (n//2)*step
-    b2 = normal**2 - limit**2
-    ref = np.sqrt(np.maximum(normal**2, abs(b2)+2*limit*abs(tangent)) +
-                  np.max(abs(chi), axis=1))
+    chi = np.ascontiguousarray(chi, dtype=comp)
+    contrast = np.max(abs(chi), axis=1)
+    if real == np.float32:
+        # Match the incident channel. Scaling to the outer evanescent
+        # orders can drive the artificial interface reflections near unity.
+        # The empirical floor keeps the match regular at grazing incidence.
+        ref = np.maximum(normal, 0.5*np.sqrt(contrast))
+    else:
+        limit = (n//2)*step
+        b2 = normal**2 - limit**2
+        ref = np.sqrt(np.maximum(normal**2, abs(b2)+2*limit*abs(tangent)) + contrast)
     widths, *plan = zip(*layers)
     table = np.concatenate((spectrum[0], spectrum[1].ravel())) if spectrum else [0.]
     shape = (len(rays), len(pols), selected.shape[1])
@@ -241,7 +249,7 @@ def _opencl(rays, chi, layers, selected, pols, mask, spectrum, support, transmit
     reply = ucl.run_parallel(
         'get_amplitude_grating_multilayer', dims + [np.int32(0)],
         [np.ascontiguousarray(np.column_stack((rays, ref)), dtype=real),
-         np.ascontiguousarray(chi, dtype=comp),
+         chi,
          np.ascontiguousarray(selected, dtype=np.int32),
          np.ascontiguousarray(support, dtype=comp)],
         [np.asarray(widths, dtype=real), np.ascontiguousarray(np.transpose(plan), dtype=np.int32),

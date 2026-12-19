@@ -311,17 +311,6 @@ static inline void reduced_advance_tm(
     barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE);
 }
 
-// Specialize the shared code for TE-only and coupled calls on compilers
-// that support the inlining hint. Other OpenCL compilers use plain inline.
-#ifdef __has_attribute
-#if __has_attribute(always_inline)
-#define REDUCED_INLINE static inline __attribute__((always_inline))
-#endif
-#endif
-#ifndef REDUCED_INLINE
-#define REDUCED_INLINE static inline
-#endif
-
 // First two independent Newton steps. For TM, W = I - zeta*land,
 // Z0 = (v W + H/v)/2. Thus Z0 W^-1 commutes with H W^-1.
 // TE is the same construction with W = I and H = A.
@@ -531,8 +520,6 @@ REDUCED_INLINE void reduced_amplitudes(
         amplitudes += orders;
     }
 }
-
-#undef REDUCED_INLINE
 
 __kernel void get_amplitude_grating_reduced_te(
         const int n, const int physicalCount, const int modeCount,
