@@ -12,6 +12,7 @@ from .multilayer import Coated, Multilayer
 
 
 _POLARIZATION_INDICES = {('s',): (0,), ('p',): (1,), ('s', 'p'): (0, 1)}
+_FP32_FACET_LIMIT = np.deg2rad(6.)
 
 
 class _IntegrationError(RuntimeError):
@@ -156,6 +157,12 @@ class GratingDiffraction:
         if not (stacked or plate or finite) and self.reducedSolver is not None:
             if blazed and (not cotBlaze or not cotAntiblaze):
                 raise ValueError('Vertical facets require RK45 (reducedSolver=None)')
+            if (blazed and max(blaze, antiblaze) > _FP32_FACET_LIMIT
+                    and useOpenCL and ucl.cl_precisionF == np.float32):
+                warnings.warn(
+                    'Reduced FP32 diffraction may lose accuracy for blaze or antiblaze '
+                    'angles above 6 degrees. Check against FP64 or RK45.',
+                    RuntimeWarning, stacklevel=2)
             if self.reducedSolver == '4+4' and polarizations != (0,):
                 raise ValueError("4+4 requires polarization=('s',). Use 4+4+4 for TM.")
             solver = select_reduced_solver(self.reducedSolver, order, self.truncation)
@@ -441,12 +448,16 @@ class Grating(GratingDiffraction, Coated):
             share the last two TE inverse sweeps with the TM iteration.
             The first two steps are independent for s and p. Finite layers use
             matrix doubling from the substrate towards vacuum. Blazed
-            gratings use the same C-method propagation for both polarizations.
+            gratings share the C-method propagation between polarizations.
+            The matrix sign iteration uses an analytical first inverse and
+            checks the relative Newton correction before counting modes.
             Laminar OpenCL rays with nonfinite amplitudes or excess power
             are retried in double precision with NumPy. Remaining failures
             use RK45 where the groove depth is finite and positive, as do
-            blazed rays failing the mode count or power check.
-            Check against RK45 for steep facets and near Rayleigh cutoffs.
+            blazed rays failing convergence, mode count or power checks.
+            For reduced OpenCL FP32 the recommended maximum angle of either
+            facet is 6 degrees. Steeper profiles issue a warning and still
+            run. Check against RK45 for steep facets and near Rayleigh cutoffs.
 
             '4+4' requires ``polarization=('s',)`` and truncation >= 4.
             It returns s in both channels, including during ray tracing.

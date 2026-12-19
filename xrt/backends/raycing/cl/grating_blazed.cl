@@ -80,24 +80,32 @@ static inline reduced_real blaze_norm(int size, __local reduced_complex *matrix)
     return sqrt(norm2);
 }
 
+// In the eigenbasis of the projected order matrix, X is diagonal.
+// Evaluate epsilon - X^2 in grazing coordinates, including near cutoff.
+static inline reduced_complex blaze_diagonal(
+        reduced_real normal, reduced_real tangent, reduced_real shift, reduced_complex chi)
+{
+    return chi + r2cmp(fma(-shift, 2*tangent+shift, normal*normal));
+}
+
 static reduced_real blaze_operator(
         int n, reduced_real normal, reduced_real tangent, reduced_real step,
         reduced_complex chi, reduced_complex rotation, reduced_real normC,
-        __global const reduced_real *coeff, __local reduced_complex *matrix)
+        __global const reduced_real *coeff, __global const reduced_real *projectedOrders,
+        __local reduced_complex *matrix)
 {
     int lane = get_local_id(0), lanes = get_local_size(0);
     int nn = n*n;
     __local reduced_complex *sums = matrix + n*(2*n+1);
-    // Start with D = epsilon I - X C X in grazing coordinates.
+    // D = (epsilon I - X^2) + X (I-C) X. The host supplies I-C as B F.
     for (int i = lane; i < n; i += lanes) {
+        reduced_real shift = step*projectedOrders[i];
         reduced_real sum = 0;
         for (int j = 0; j < n; ++j) {
-            int p = i*n+j;
-            reduced_complex d = r2cmp(
-                tangent*tangent*coeff[3*nn+p] - tangent*step*coeff[4*nn+p]
-                - step*step*coeff[5*nn+p]);
+            reduced_real xj = tangent + step*projectedOrders[j];
+            reduced_complex d = r2cmp((tangent+shift)*coeff[2*nn+i*n+j]*xj);
             if (i == j)
-                d += chi + r2cmp(normal*normal);
+                d += blaze_diagonal(normal, tangent, shift, chi);
             if (i >= j)
                 matrix[blaze_index(i, j)] = d;
             sum += abs_c2(d);
@@ -111,7 +119,7 @@ static reduced_real blaze_operator(
     reduced_real scale = sqrt(sqrt(norm2)/normC);
     for (int p = lane; p < nn; p += lanes) {
         int i = p/n, j = p%n;
-        matrix[blaze_index(n+i,j)] = rotation*(tangent*coeff[nn+p]+step*coeff[2*nn+p]);
+        matrix[blaze_index(n+i,j)] = rotation*(coeff[nn+p]*(tangent+step*projectedOrders[j]));
         if (i >= j) {
             int pos = blaze_index(i,j);
             matrix[pos] = prod_c(rotation, matrix[pos])/scale;
@@ -122,10 +130,48 @@ static reduced_real blaze_operator(
     return scale;
 }
 
+// First Newton inverse. With slope F and R = (epsilon I - X^2)^-1,
+// (J Z)^-1 = [scale R, -R X F; -F X R, (I + epsilon F R F)/scale].
+// Store the negative inverse of the rotated matrix, just like blaze_sweep.
+static void blaze_first_inverse(
+        int n, reduced_real normal, reduced_real tangent, reduced_real step,
+        reduced_complex chi, reduced_complex rotation, reduced_real scale,
+        __global const reduced_real *slope, __global const reduced_real *projectedOrders,
+        __local reduced_complex *matrix)
+{
+    int lane = get_local_id(0), lanes = get_local_size(0), packed = n*(2*n+1);
+    __local reduced_complex *r = matrix + packed;
+    for (int i = lane; i < n; i += lanes) {
+        reduced_real shift = step*projectedOrders[i];
+        r[i] = rec_c(blaze_diagonal(normal, tangent, shift, chi));
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (int p = lane; p < packed; p += lanes) {
+        int2 ij = blaze_entry(p, 2*n);
+        int i = ij.x, j = ij.y;
+        reduced_complex value = cmp0;
+        if (i < n) {
+            if (i == j)
+                value = scale*r[i];
+        } else if (j < n) {
+            value = -slope[(i-n)*n+j]*(tangent+step*projectedOrders[j])*r[j];
+        } else {
+            i -= n;
+            j -= n;
+            for (int k = 0; k < n; ++k)
+                value += slope[i*n+k]*slope[j*n+k]*r[k];
+            value = (prod_c(cmp1+chi, value) + (i == j ? cmp1 : cmp0))/scale;
+        }
+        matrix[blaze_index(ij.x, ij.y)] = -prod_c(conj_c(rotation), value);
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+}
+
 static int blaze_admittance(
         int n, int compact, int sign, reduced_real normal, reduced_real tangent,
         reduced_real step, reduced_complex chi, reduced_complex rotation,
-        reduced_real normC, reduced_real traceTolerance, __global const reduced_real *coeff,
+        reduced_real normC, reduced_real traceTolerance, reduced_real signTolerance,
+        __global const reduced_real *coeff, __global const reduced_real *projectedOrders,
         __global reduced_complex *result, __global reduced_complex *saved,
         __local reduced_complex *matrix)
 {
@@ -135,12 +181,11 @@ static int blaze_admittance(
     __local reduced_complex *previous = compact ? matrix : sums + 8*size+16;
 
     reduced_real scale = blaze_operator(n, normal, tangent, step, chi, rotation,
-                                        normC, coeff, matrix);
+                                        normC, coeff, projectedOrders, matrix);
 
-    // A root close to a Rayleigh cutoff may need a second Newton pass.
-    // Continue from the current iterate only for the affected work-groups.
-    const int passLength = 7;
-    for (int iter = 1; iter <= 2*passLength; ++iter) {
+    // Slow vacuum modes can need more steps at the tighter FP64 tolerance.
+    const int maxSteps = sizeof(reduced_real) == 4 ? 14 : 20;
+    for (int iter = 1; iter <= maxSteps; ++iter) {
         for (int p = lane; p < packed; p += lanes) {
             if (compact)
                 saved[p] = matrix[p];
@@ -150,8 +195,14 @@ static int blaze_admittance(
         if (compact)
             barrier(CLK_GLOBAL_MEM_FENCE);
         reduced_real norm = blaze_norm(size, matrix);
-        blaze_sweep(size, 0, matrix);
+        if (iter == 1)
+            blaze_first_inverse(n, normal, tangent, step, chi, rotation, scale,
+                                coeff+3*nn, projectedOrders, matrix);
+        else
+            blaze_sweep(size, 0, matrix);
         reduced_real gain = sqrt(blaze_norm(size, matrix)/norm);
+        if (!(gain > 0 && isfinite(gain)))
+            return 0;
         // Each lane updates both entries related by the J permutation.
         // The sweep has computed the negative inverse.
         for (int p = lane; p < packed; p += lanes) {
@@ -168,24 +219,44 @@ static int blaze_admittance(
         }
         barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE);
 
-        if (iter % passLength != 0)
+        if (iter < 5)
             continue;
-        // The two diagonal blocks of Z are transposes. Their combined trace
-        // should vanish when the sign selects n modes in each direction.
-        if (lane == 0) {
-            reduced_complex trace = cmp0;
-            for (int i = 0; i < n; ++i)
-                trace += matrix[blaze_index(i, n+i)];
-            sums[0] = trace;
+        // Xnew^2 - I = (gain X - Xnew)^2. Check the relative correction
+        // before counting modes. The trace can cancel long before convergence.
+        for (int i = lane; i < size; i += lanes) {
+            reduced_real sum = 0;
+            for (int j = 0; j < size; ++j) {
+                int pos = blaze_index(i, j);
+                reduced_complex old = compact ? saved[pos] : previous[pos];
+                sum += abs_c2(gain*old - matrix[pos]);
+            }
+            sums[i] = r2cmp(sum);
         }
         barrier(CLK_LOCAL_MEM_FENCE);
-        int balanced = 2*abs_c(sums[0]) <= traceTolerance;
+        reduced_real change = 0;
+        for (int i = 0; i < size; ++i)
+            change += sums[i].x;
         barrier(CLK_LOCAL_MEM_FENCE);
-        if (balanced)
+        reduced_real limit = signTolerance*norm*gain;
+        if (change <= limit*limit)
             break;
-        if (iter == 2*passLength)
+        if (iter == maxSteps)
             return 0;
     }
+
+    // The two diagonal blocks are transposes. Their combined trace
+    // should vanish when the sign selects n modes in each direction.
+    if (lane == 0) {
+        reduced_complex trace = cmp0;
+        for (int i = 0; i < n; ++i)
+            trace += matrix[blaze_index(i, n+i)];
+        sums[0] = trace;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    int balanced = 2*abs_c(sums[0]) <= traceTolerance;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (!balanced)
+        return 0;
 
     // W/U = scale (Z22 + sign I) Z12^-1.
     for (int i = lane; i < n; i += lanes)
@@ -252,13 +323,14 @@ static reduced_real blaze_film(
         int n, int compact, reduced_real normal, reduced_real tangent,
         reduced_real step, reduced_complex chi, reduced_real length,
         reduced_real normC, __global const reduced_real *coeff,
+        __global const reduced_real *projectedOrders,
         __global reduced_complex *saved, __local reduced_complex *matrix)
 {
     int lane = get_local_id(0), lanes = get_local_size(0);
     int size = 2*n, packed = n*(size+1);
     __local reduced_complex *previous = compact ? matrix : matrix + packed + 8*size+16;
     reduced_real scale = blaze_operator(n, normal, tangent, step, chi, cmp1,
-                                        normC, coeff, matrix);
+                                        normC, coeff, projectedOrders, matrix);
     reduced_real norm = HALF*length*blaze_norm(size, matrix);
     reduced_real limit = sizeof(reduced_real) == 4 ? (reduced_real)0.65 : (reduced_real)0.045;
     int steps = (int)ceil(log2(fmax(ONE, norm/limit)));
@@ -401,8 +473,10 @@ static inline void blaze_amplitudes(
         int n, int modes, int orders, int firstPol, int pols, int compact,
         reduced_real a, reduced_real height, reduced_real normC,
         reduced_real rotationX, reduced_real rotationY, reduced_real traceTolerance,
+        reduced_real signTolerance,
         __global const reduced_real *rays, __global const reduced_complex *contrast,
         __global const int *selected, __global const reduced_real *coeff,
+        __global const reduced_real *projectedOrders,
         __global const reduced_real *basis, __global reduced_complex *output,
         __global int *status,
         __global reduced_complex *scratch, __local reduced_complex *work, int coated)
@@ -421,9 +495,11 @@ static inline void blaze_amplitudes(
     __global reduced_complex *top = scratch + (size_t)ray*(2*n*n+compact*spill);
     __global reduced_complex *sub = top+n*n;
     if (!blaze_admittance(n, compact, 1, normal, tangent, step, cmp0, rotation,
-                          normC, traceTolerance, coeff, top, sub+n*n, work) ||
+                          normC, traceTolerance, signTolerance, coeff, projectedOrders,
+                          top, sub+n*n, work) ||
         !blaze_admittance(n, compact, -1, normal, tangent, step, chi, rotation,
-                          normC, traceTolerance, coeff, sub, sub+n*n, work)) {
+                          normC, traceTolerance, signTolerance, coeff, projectedOrders,
+                          sub, sub+n*n, work)) {
         if (lane == 0)
             status[ray] = 1;
         return;
@@ -432,7 +508,7 @@ static inline void blaze_amplitudes(
     reduced_real scale = ONE;
     if (coated)
         scale = blaze_film(n, compact, normal, tangent, step, film, rays[3],
-                           normC, coeff, sub+n*n, work);
+                           normC, coeff, projectedOrders, sub+n*n, work);
     __local reduced_complex *mat = coated ? work + packed : work;
     int match = coated ? (compact ? 2*n+3 : 2*packed+2) : n*(n+1)+2;
     __local reduced_complex *inc = mat + match;
@@ -516,28 +592,32 @@ __kernel void get_amplitude_grating_blazed_reduced(
         int n, int modes, int orders, int firstPol, int pols, int compact,
         reduced_real a, reduced_real height, reduced_real normC,
         reduced_real rotationX, reduced_real rotationY, reduced_real traceTolerance,
+        reduced_real signTolerance,
         __global const reduced_real *rays, __global const reduced_complex *contrast,
         __global const int *selected, __global const reduced_real *coeff,
+        __global const reduced_real *projectedOrders,
         __global const reduced_real *basis, __global reduced_complex *output,
         __global int *status,
         __global reduced_complex *scratch, __local reduced_complex *work)
 {
     blaze_amplitudes(n, modes, orders, firstPol, pols, compact, a, height, normC,
-                     rotationX, rotationY, traceTolerance, rays, contrast, selected,
-                     coeff, basis, output, status, scratch, work, 0);
+                     rotationX, rotationY, traceTolerance, signTolerance, rays, contrast,
+                     selected, coeff, projectedOrders, basis, output, status, scratch, work, 0);
 }
 
 __kernel void get_amplitude_grating_blazed_coated(
         int n, int modes, int orders, int firstPol, int pols, int compact,
         reduced_real a, reduced_real height, reduced_real normC,
         reduced_real rotationX, reduced_real rotationY, reduced_real traceTolerance,
+        reduced_real signTolerance,
         __global const reduced_real *rays, __global const reduced_complex *contrast,
         __global const int *selected, __global const reduced_real *coeff,
+        __global const reduced_real *projectedOrders,
         __global const reduced_real *basis, __global reduced_complex *output,
         __global int *status,
         __global reduced_complex *scratch, __local reduced_complex *work)
 {
     blaze_amplitudes(n, modes, orders, firstPol, pols, compact, a, height, normC,
-                     rotationX, rotationY, traceTolerance, rays, contrast, selected,
-                     coeff, basis, output, status, scratch, work, 1);
+                     rotationX, rotationY, traceTolerance, signTolerance, rays, contrast,
+                     selected, coeff, projectedOrders, basis, output, status, scratch, work, 1);
 }
