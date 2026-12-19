@@ -3,18 +3,19 @@
 
 Center the land or the antiblaze facet to make the Fourier mask real and
 symmetric. The explicit orders couple to one or two blocks of four auxiliary
-fields. The semi-infinite laminar substrate uses a TE square root and two
-TM updates. See grating_layers for finite layers and grating_blazed for
-the C-method surface match.
+fields. The semi-infinite laminar substrate shares its last two Newton
+inverses between TE and TM. See grating_layers for finite layers and
+grating_blazed for the C-method surface match.
 """
 
 from functools import lru_cache
+from itertools import combinations
 
 import numpy as np
 
 
-# Scale the first Newton step for the 20:1 propagation-constant interval.
-_FIRST_GAIN = np.sqrt(2*np.sqrt(40.)/21)
+# Minimum interval ratio for the initial Newton scale.
+_MIN_RATIO = 20.
 
 # Number of explicit orders and number of auxiliary fields.
 _SIZES = {'4+4': (4, 4), '4+4+4': (4, 8), '8+4+4': (8, 8), '16+4+4': (16, 8)}
@@ -36,7 +37,7 @@ def select_reduced_solver(solver, orders, truncation):
 
 
 @lru_cache(maxsize=16)
-def _projection(solver, truncation, aspect):
+def _projection(solver, truncation, aspect, pivot=False):
     """Project the omitted harmonics once per groove shape and truncation."""
     count, aux = _SIZES[solver]
     modes = np.arange(-truncation, truncation+1)
@@ -56,6 +57,17 @@ def _projection(solver, truncation, aspect):
     basis = np.zeros((len(modes), count+aux))
     basis[physical+truncation, np.arange(count)] = 1.
     basis[rows, count:] = np.linalg.qr(first)[0]
+    if pivot and aux == 8:
+        # At the mean-medium critical angle the term linear in the order
+        # can dominate the auxiliary block. Put its best four-column pivot
+        # last, where the inverse sweep starts. This is geometry-only.
+        t = basis[:, count:]
+        moment = t.T @ (modes[:, None]*t)
+        groups = np.array(list(combinations(range(aux), 4)))
+        blocks = moment[groups[:, :, None], groups[:, None, :]]
+        last = groups[np.argmax(abs(np.linalg.det(blocks)))]
+        order = np.r_[np.setdiff1d(np.arange(aux), last), last]
+        basis[:, count:] = t[:, order]
     mask = basis.T @ land @ basis
     # For any diagonal matrix diag(b), its auxiliary block is a weighted
     # sum of these outer products. The physical rows contribute zero.
@@ -73,9 +85,9 @@ def _land_modes(truncation, aspect):
 
 
 @lru_cache(maxsize=16)
-def _tm_projection(solver, truncation, aspect):
+def _tm_projection(solver, truncation, aspect, pivot=False):
     """Project the full permittivity inverse into the selected basis."""
-    _, _, basis = _projection(solver, truncation, aspect)
+    _, _, basis = _projection(solver, truncation, aspect, pivot)
     modes = np.arange(-truncation, truncation+1)
     eigenvalues, vectors = _land_modes(truncation, aspect)
     # X is diagonal with entries tangent + mode*step. Store the two
@@ -106,35 +118,71 @@ def _inverse(a):
     return result
 
 
-def _admittance(a):
-    """Four scaled Newton steps on the outgoing branch of sqrt(A)."""
-    # Center the initial scale on a 20:1 interval of propagation constants.
-    # A 45 degree rotation treats propagating and decaying waves equally.
-    scale = np.sqrt(np.linalg.norm(a, axis=(1, 2))/40)[:, None, None]
-    w = (1+1j)*scale
-    y = 0.5*(w*np.eye(a.shape[-1]) + a/w)
-    gain = _FIRST_GAIN
-    for _ in range(4):
-        z = 0.5*(gain*y + (_inverse(y) @ a)/gain)
-        y = 0.5*(z + _transpose(z))
-        gain = 1.
-    return y
+def _newton_scale(a, b2, mean):
+    """Estimate the slowest wave without a ray-dependent eigensolve."""
+    norm = np.linalg.norm(a, axis=(1, 2))
+    low = np.min(abs(b2 + mean), axis=1)
+    # An omitted slow order need not survive projection. Use the distance
+    # from zero to the projected Gershgorin disks as a lower bound.
+    distance = 2*abs(a.diagonal(axis1=1, axis2=2)) - abs(a).sum(axis=2)
+    low = np.maximum(low, np.min(distance, axis=1))
+    spread = np.divide(norm, low, out=np.zeros_like(norm), where=low > 0)
+    ratio = np.maximum(_MIN_RATIO, np.cbrt(0.5*spread**2))
+    v = (1+1j)*np.sqrt(norm/(2*ratio))
+    gain = np.sqrt(2*np.sqrt(2*ratio)/(ratio+1))
+    return v[:, None, None], gain[:, None, None]
 
 
-def _tm_admittance(y, d, chi, mask, spectrum, tangent, step):
-    """Start at TE and take two symmetric updates towards Z M^-1 Z = H."""
-    n = len(mask)
-    m = np.eye(n) - (chi/(1+chi))*mask
-    # Project H = I - X (I + chi*land)^-1 X. Keep D = I - X^2
-    # separate to preserve the small normal component at grazing incidence.
-    g = (tangent[:, None, None]*spectrum[:, 1:n+1] +
-         step[:, None, None]*spectrum[:, n+1:])
-    factors = chi*spectrum[:, :1]
-    h = d + _transpose(g) @ ((factors/(1+factors))*g)
+def _sym(a):
+    return 0.5*(a + _transpose(a))
+
+
+def _initial_steps(h, metric, v, gain):
+    """Two incremental Newton steps towards Z metric^-1 Z = H."""
+    # Z0 metric^-1 commutes with H metric^-1 even for TM.
+    w = np.eye(h.shape[-1]) if metric is None else metric
+    z = 0.5*(v*w + h/v)
+    inv = _inverse(z)
+    c = _sym(h @ (inv if metric is None else inv @ w))/(2*gain)
+    half = 0.5*gain*z
+    z, delta = half+c, c-half
+    delta = -0.5*_sym(delta @ (_inverse(z) @ delta))
+    return z+delta, delta
+
+
+def _tm_basis(rays, spectrum, n):
+    """Tangential wave numbers in the land eigenbasis, shared by all layers."""
+    if spectrum is None:
+        return None
+    return (rays[:, 3, None, None]*spectrum[:, 1:n+1] +
+            rays[:, 4, None, None]*spectrum[:, n+1:])
+
+
+def _admittance(d, b2, chi, mask, spectrum, g):
+    """Outgoing TE and optional TM roots with four plus two inverse sweeps."""
+    a = d + chi*mask
+    v, gain = _newton_scale(a, b2, chi[:, 0]*mask[0, 0])
+    y, dy = _initial_steps(a, None, v, gain)
+    z = None
+    if spectrum is not None:
+        n = len(mask)
+        w = np.eye(n) - (chi/(1+chi))*mask
+        factors = chi*spectrum[:, :1]
+        h = d + _transpose(g) @ ((factors/(1+factors))*g)
+        z, dz = _initial_steps(h, w, v, gain)
+
     for _ in range(2):
-        product = h @ (_inverse(y) @ m)
-        y = 0.5*y + 0.25*(product + _transpose(product))
-    return y
+        m = _inverse(y)
+        dy = -0.5*_sym(dy @ (m @ dy))
+        y += dy
+        if z is not None:
+            # Reuse the TE inverse and refine it by multiplication only.
+            # The quadratic form differs from dz.T Z^-1 dz by
+            # E.T Z^-1 E, with E = dz - Z P. All transposes are plain.
+            p = (2*m - m @ (z @ m)) @ dz
+            dz = -0.5*_sym(_transpose(p) @ (2*dz - z @ p))
+            z += dz
+    return y, z
 
 
 def _match(y, normal, physical, vacuum, selected):
@@ -168,14 +216,13 @@ def _numpy(rays, contrast, selected, count, mask, weights, polarizations, spectr
         d = np.zeros((len(normal), n, n))
         d[:, :count, :count] = b2[:, physical, None]*np.eye(count)
         d[:, count:, count:] = (b2 @ weights).reshape(-1, aux, aux)
-        y = _admittance(d + chi*mask)
+        g = _tm_basis(rays[block], spectrum, n)
+        y, z = _admittance(d, b2, chi, mask, spectrum, g)
         vacuum = (b @ weights).reshape(-1, aux, aux)
         match = normal, b[:, physical], vacuum, selected[block]
         if 0 in polarizations:
             result[block, 0] = _match(y, *match)
         if 1 in polarizations:
-            tangent, step = rays[block, 3:].T
-            z = _tm_admittance(y, d, chi, mask, spectrum, tangent, step)
             result[block, -1] = _match(z, *match)
     return result
 
@@ -184,18 +231,19 @@ def _opencl(rays, contrast, selected, count, mask, weights, polarizations, spect
             ucl, groupSize):
     real, cmplx = ucl.cl_precisionF, ucl.cl_precisionC
     n = len(mask)
-    # Three dense matrices, the nonzero vacuum blocks and a 4x4 adjugate.
-    # The pivot rows and column share space with the per-mode coefficients.
+    # Keep the active increment and both sweep matrices local. On smaller
+    # devices run_parallel can move the roots and spare increment to scratch.
     aux = n - count
-    fixed = 3*n*n + count + aux*aux + 16
-    # Let the executing device decide whether two sweep matrices fit.
-    fullBytes = (fixed + n*n + max(4*n, len(weights)))*np.dtype(cmplx).itemsize
-    compactBytes = (fixed + max(8*n, len(weights)))*np.dtype(cmplx).itemsize
+    size = np.dtype(cmplx).itemsize
+    fixed = 3*n*n + count + aux*aux + 16 + max(8*n, len(weights))
+    extra = (3 if spectrum is not None else 1)*n*n
+    # Form the incident diagonal before rounding the inputs to FP32.
+    rays = np.column_stack((rays, rays[:, 0]**2 + contrast.real*mask[0, 0]))
     kernel = 'get_amplitude_grating_reduced_te'
     # ZMQ workers infer precision from the floating-point scalar.
     sizes = [np.int32(n), np.int32(count), np.int32(len(weights)),
              np.int32(selected.shape[1])]
-    scalars = [real(_FIRST_GAIN)]
+    scalars = [real(_MIN_RATIO)]
     shared = [np.ascontiguousarray(mask, dtype=real),
               np.ascontiguousarray(weights, dtype=real)]
     if spectrum is not None:
@@ -210,8 +258,8 @@ def _opencl(rays, contrast, selected, count, mask, weights, polarizations, spect
          np.ascontiguousarray(selected, dtype=np.int32)],
         shared, [output], dimension=len(rays),
         workGroupSize=groupSize, workGroupSizeHint=n*n,
-        localMemoryBytes=fullBytes,
-        localMemoryFallback=(sizes + [np.int32(1)] + scalars, 0, compactBytes))
+        scratchBytesPerPoint=size, localMemoryBytes=(fixed+extra)*size,
+        localMemoryFallback=(sizes + [np.int32(1)] + scalars, extra*size, fixed*size))
     if isinstance(reply[0], str) and reply[0] == 'ERROR':
         raise RuntimeError(reply[1])
     return reply[0].reshape(len(rays), len(polarizations), -1)
@@ -267,8 +315,10 @@ def _solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
     film = thickness if thickness and not np.array_equal(contrast, coating) else 0.
     if blazeAngles is None:
         count, _ = _SIZES[solver]
-        mask, weights, _ = _projection(solver, truncation, aspect)
-        spectrum = _tm_projection(solver, truncation, aspect) if 1 in polarizations else None
+        pivot = bool(np.isinf(depth))
+        mask, weights, _ = _projection(solver, truncation, aspect, pivot)
+        spectrum = (_tm_projection(solver, truncation, aspect, pivot)
+                    if 1 in polarizations else None)
     else:
         from .grating_blazed import solve_blazed
     harmonic = orders*np.sign(signedStep[:, None]).astype(int)
