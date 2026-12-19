@@ -177,13 +177,18 @@ def _carrier(rays, chi, depth, truncation, real, signed=False):
         1., (abs(tangent)+shift)**2)
     bound = (1+contrast)*h/normal**2 + contrast
     phase = k*depth*normal
-    # The angular cross term can push a tilted plate just above 1/16.
-    # Allow a longer convergent series there instead of slab doubling.
-    small = bound <= (0.125 if signed else 0.0625)
+    if real == np.float32:
+        # For b = bound <= 1/4, ||sqrt(I+L)-I|| <= b/(1+sqrt(1-b)).
+        # Scaling by 2*phase*b keeps the degree-six argument below 0.268.
+        small = bound <= 0.25
+        scaling = 2
+    else:
+        small = bound <= (0.125 if signed else 0.0625)
+        scaling = 8
     scale = np.maximum(bound[small], np.finfo(float).tiny)
     degree = np.zeros_like(phase)
     degree[small] = np.ceil(np.log(np.finfo(real).eps)/np.log(scale))
-    steps = np.ceil(np.log2(np.maximum(1., 8*phase*bound)))
+    steps = np.ceil(np.log2(np.maximum(1., scaling*phase*bound)))
     return np.column_stack((np.cos(phase), np.sin(phase), degree, steps))
 
 
@@ -293,10 +298,14 @@ def _opencl(rays, chi, depth, selected, pols, modes, center, mask, spectrum,
     real, comp = ucl.cl_precisionF, ucl.cl_precisionC
     n = len(mask)
     normal, tangent, step, _ = rays.T
-    limit = modes[-1]*step
-    # Include the incident harmonic, even if the outer ones are at cutoff.
-    ref = np.sqrt(np.maximum(normal**2, abs(normal**2-limit**2) +
-                             2*limit*abs(tangent)) + abs(chi))
+    if real == np.float32:
+        # Match the incident mode, with the same grazing-incidence floor
+        # as the multilayer Padé slab. The forward path ignores this value.
+        ref = np.maximum(normal, 0.5*np.sqrt(abs(chi)))
+    else:
+        limit = modes[-1]*step
+        ref = np.sqrt(np.maximum(normal**2, abs(normal**2-limit**2) +
+                                 2*limit*abs(tangent)) + abs(chi))
     rays = np.column_stack((rays, ref, carrier))
     table = [0.]
     if spectrum:

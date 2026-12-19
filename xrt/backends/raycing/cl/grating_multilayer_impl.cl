@@ -165,20 +165,14 @@ static inline void MG(operators)(
     barrier(MG_FENCE);
 }
 
-// Symmetric slab, as in grating_multilayer._slice. The four temporary
-// matrices hold H, U=M^-1, x^2 U H and the thin-layer tangent series.
-static void MG(slice)(int n, int tm, reduced_real length, reduced_real ref,
-                      reduced_real limit,
-                      reduced_complex land, reduced_complex groove,
-                      __global const reduced_real *ray, __global const reduced_real *mask,
-                      __global const reduced_real *spectrum, __global const reduced_real *modes,
-                      MG_MEM reduced_complex *a, MG_MEM reduced_complex *b,
-                      MG_MEM reduced_complex *work)
+// Form Q^2 = U H (U = I for TE) and bound the initial slice by
+// x*sqrt(||Q^2||_inf) <= limit. The bound depends on the approximation.
+static inline int MG(slice_steps)(
+        int n, int tm, reduced_real length, reduced_real limit,
+        MG_MEM reduced_complex *h, MG_MEM reduced_complex *u,
+        MG_MEM reduced_complex *z, MG_MEM reduced_complex *aux)
 {
     int lane = get_local_id(0), lanes = get_local_size(0), nn = n*n;
-    MG_MEM reduced_complex *h = work, *u = h+nn, *z = u+nn, *k = z+nn;
-    MG_MEM reduced_complex *aux = k+nn;
-    MG(operators)(n, tm, 0, land, groove, ray, mask, spectrum, modes, h, u, aux);
     if (tm)
         MG(product)(n, u, h, z, 0, 0, 0);
     else {
@@ -196,7 +190,45 @@ static void MG(slice)(int n, int tm, reduced_real length, reduced_real ref,
     reduced_real norm = 0;
     for (int i = 0; i < n; ++i)
         norm = fmax(norm, aux[i].x);
-    int steps = (int)ceil(log2(fmax(ONE, length*sqrt(norm)/limit)));
+    return (int)ceil(log2(fmax(ONE, length*sqrt(norm)/limit)));
+}
+
+static inline void MG(double_slab)(int n, int steps, MG_MEM reduced_complex *a,
+                                   MG_MEM reduced_complex *b, MG_MEM reduced_complex *work)
+{
+    int lane = get_local_id(0), lanes = get_local_size(0), nn = n*n;
+    MG_MEM reduced_complex *h = work, *u = h+nn, *z = u+nn, *k = z+nn;
+    MG_MEM reduced_complex *aux = k+nn;
+    for (int step = 0; step < steps; ++step) {
+        MG(product)(n, a, a, h, 0, 0, 1);
+        MG(invert)(n, h, aux);
+        MG(product)(n, b, h, u, 0, 0, 0);
+        MG(product)(n, u, a, z, 0, 0, 0);
+        MG(product)(n, z, b, h, 0, 0, 0);
+        MG(product)(n, u, b, k, 0, 0, 0);
+        for (int p = lane; p < nn; p += lanes) {
+            int q = (p%n)*n+p/n;
+            a[p] += HALF*(h[p]+h[q]);
+            b[p] = HALF*(k[p]+k[q]);
+        }
+        barrier(MG_FENCE);
+    }
+}
+
+// FP64 Taylor slab, as in grating_multilayer._slice.
+static void MG(slice)(int n, int tm, reduced_real length, reduced_real ref,
+                      reduced_real limit,
+                      reduced_complex land, reduced_complex groove,
+                      __global const reduced_real *ray, __global const reduced_real *mask,
+                      __global const reduced_real *spectrum, __global const reduced_real *modes,
+                      MG_MEM reduced_complex *a, MG_MEM reduced_complex *b,
+                      MG_MEM reduced_complex *work)
+{
+    int lane = get_local_id(0), lanes = get_local_size(0), nn = n*n;
+    MG_MEM reduced_complex *h = work, *u = h+nn, *z = u+nn, *k = z+nn;
+    MG_MEM reduced_complex *aux = k+nn;
+    MG(operators)(n, tm, 0, land, groove, ray, mask, spectrum, modes, h, u, aux);
+    int steps = MG(slice_steps)(n, tm, length, limit, h, u, z, aux);
     reduced_real x = ldexp(length, -steps);
     for (int p = lane; p < nn; p += lanes) {
         z[p] *= x*x;
@@ -231,20 +263,64 @@ static void MG(slice)(int n, int tm, reduced_real length, reduced_real ref,
         b[p] = even+odd - (p/n == p%n ? cmp1 : cmp0);
     }
     barrier(MG_FENCE);
-    for (int step = 0; step < steps; ++step) {
-        MG(product)(n, a, a, h, 0, 0, 1);
-        MG(invert)(n, h, aux);
-        MG(product)(n, b, h, u, 0, 0, 0);
-        MG(product)(n, u, a, z, 0, 0, 0);
-        MG(product)(n, z, b, h, 0, 0, 0);
-        MG(product)(n, u, b, k, 0, 0, 0);
-        for (int p = lane; p < nn; p += lanes) {
-            int q = (p%n)*n+p/n;
-            a[p] += HALF*(h[p]+h[q]);
-            b[p] = HALF*(k[p]+k[q]);
-        }
-        barrier(MG_FENCE);
+    MG(double_slab)(n, steps, a, b, work);
+}
+
+// Inline the FP32 slab so the compiler can specialize the operators for
+// explicit zone-plate modes or the implicit multilayer harmonics -N..N.
+REDUCED_INLINE void MG(pade_slice)(
+        int n, int tm, reduced_real length, reduced_real ref,
+        reduced_complex land, reduced_complex groove,
+        __global const reduced_real *ray, __global const reduced_real *mask,
+        __global const reduced_real *spectrum, __global const reduced_real *modes,
+        MG_MEM reduced_complex *a, MG_MEM reduced_complex *b, MG_MEM reduced_complex *work)
+{
+    int lane = get_local_id(0), lanes = get_local_size(0), nn = n*n;
+    MG_MEM reduced_complex *h = work, *u = h+nn, *z = u+nn, *k = z+nn;
+    MG_MEM reduced_complex *aux = k+nn;
+    MG(operators)(n, tm, 0, land, groove, ray, mask, spectrum, modes, h, u, aux);
+    // At phase 5 the leading scalar Pade error is about 3.2e-9.
+    int steps = MG(slice_steps)(n, tm, length, 5, h, u, z, aux);
+    reduced_real x = ldexp(length, -steps);
+
+    // Diagonal [9/9] Pade of the full layer exponential, split into
+    // even C(Z) and normalized odd S(Z), Z = x^2 U H. Never invert C.
+    for (int p = lane; p < nn; p += lanes)
+        z[p] *= x*x;
+    barrier(MG_FENCE);
+    MG(product)(n, z, z, k, 0, 0, 0);
+    MG(product)(n, k, z, a, 0, 0, 0);
+    MG(product)(n, k, k, b, 0, 0, 0);
+    for (int p = lane; p < nn; p += lanes) {
+        reduced_complex id = p/n == p%n ? cmp1 : cmp0;
+        reduced_complex co = id - (2.f/17)*z[p] + (7.f/4080)*k[p]
+            - (1.f/159120)*a[p] + (1.f/196035840)*b[p];
+        reduced_complex si = id - (7.f/204)*z[p] + (1.f/4080)*k[p]
+            - (1.f/2227680)*a[p] + (1.f/8821612800.f)*b[p];
+        a[p] = si;
+        b[p] = co;
     }
+    barrier(MG_FENCE);
+    MG(product)(n, h, a, k, 0, 0, 0);
+    if (tm)
+        MG(product)(n, a, u, z, 0, 0, 0);
+    // C(HU) = C(UH)^T for reciprocal media. Order matters for TM.
+    for (int p = lane; p < nn; p += lanes) {
+        int q = (p%n)*n+p/n;
+        h[p] = b[p] - prod_c(cmpi1*(HALF*x/ref), k[p]);
+        u[p] = b[q] - prod_c(cmpi1*(HALF*x*ref), tm ? z[p] : a[p]);
+    }
+    barrier(MG_FENCE);
+    MG(invert)(n, h, aux);
+    MG(invert)(n, u, aux);
+    MG(product)(n, b, h, k, 0, 0, 0);
+    MG(product)(n, b, u, z, 1, 0, 0);
+    for (int p = lane; p < nn; p += lanes) {
+        a[p] = k[p] - z[p];
+        b[p] = k[p] + z[p] - (p/n == p%n ? cmp1 : cmp0);
+    }
+    barrier(MG_FENCE);
+    MG(double_slab)(n, steps, a, b, work);
 }
 
 #include "zone_plate.cl"
@@ -289,8 +365,14 @@ static void MG(solve)(
         barrier(MG_FENCE);
         int newCell = 1;
         for (int j = 0; j < layers; ++j) {
-            MG(slice)(n, tm, widths[j]*ray[3], ref, limit, chi[plan[3*j]], chi[plan[3*j+1]],
-                      ray, mask, spectrum, 0, r, t, work);
+            reduced_real length = widths[j]*ray[3];
+            reduced_complex land = chi[plan[3*j]], groove = chi[plan[3*j+1]];
+            if (sizeof(reduced_real) == 4)
+                MG(pade_slice)(n, tm, length, ref, land, groove, ray, mask, spectrum,
+                               0, r, t, work);
+            else
+                MG(slice)(n, tm, length, ref, limit, land, groove, ray, mask, spectrum,
+                          0, r, t, work);
             if (newCell) {
                 for (int p = lane; p < nn; p += lanes) {
                     a[p] = c[p] = r[p];
