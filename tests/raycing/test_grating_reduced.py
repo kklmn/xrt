@@ -1,6 +1,5 @@
 """Checks of the projected laminar and blazed grating solvers."""
 
-from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -13,56 +12,65 @@ from xrt.backends.raycing.physconsts import CHBAR
 from xrt.backends.raycing.sources import Beam
 
 
-# Full eigenmode amplitudes for semi-infinite Ni at truncation 45.
-# The archive includes the script that regenerates these two scans.
-REFERENCE = Path(__file__).parent / 'misc' / 'laminar_Ni_N45.npz'
-
-
 def projected_reference(substrate, energies, angles, density, aspect, size, truncation,
-                        tm=False):
-    """Independently form the projected matrices and match their eigenmodes."""
+                        tm=False, coating=None, thickness=0.):
+    """Match eigenmodes in an independent SVD basis or the full Fourier basis."""
     orders = np.arange(-truncation, truncation+1)
-    count = 4 if size == 8 else size-8
+    count = truncation+1 if size is None else (4 if size == 8 else size-8)
     p = -np.arange(count)
     omitted = np.flatnonzero(~np.isin(orders, p))
     delta = orders[omitted, None] - p[:4]
     land = aspect*np.sinc(aspect*(orders[:, None]-orders))
-    first = land[np.ix_(omitted, p[:4]+truncation)]/delta
-    if size != 8:
-        second = (land[np.ix_(omitted, omitted)] @ first)/delta
-        first = np.column_stack([first, second])
-    # An SVD spans the same space with a different orthonormal basis.
-    basis = np.zeros((len(orders), size))
-    basis[p+truncation, :count] = np.eye(count)
-    basis[omitted, count:] = np.linalg.svd(first, full_matrices=False)[0]
+    if size is None:
+        basis = np.eye(len(orders))[:, np.r_[p+truncation, omitted]]
+    else:
+        first = land[np.ix_(omitted, p[:4]+truncation)]/delta
+        if size != 8:
+            second = (land[np.ix_(omitted, omitted)] @ first)/delta
+            first = np.column_stack([first, second])
+        basis = np.zeros((len(orders), size))
+        basis[p+truncation, :count] = np.eye(count)
+        basis[omitted, count:] = np.linalg.svd(first, full_matrices=False)[0]
     result = []
     chi = substrate.get_refractive_index(energies).conj()**2-1
     for e, angle, rho, contrast in zip(energies, angles, density, chi):
         x = np.cos(angle) + orders*2*np.pi*CHBAR*1e-7*rho/e
         b = np.sqrt(1-x*x+0j)
-        a = basis.T @ (np.diag(1-x*x) + contrast*land) @ basis
         vacuum = basis.T @ np.diag(b) @ basis
-        eigenvalues, modes = np.linalg.eig(a)
+
+        def operators(chi):
+            if not tm:
+                return np.eye(basis.shape[1]), basis.T @ (
+                    np.diag(1-x*x) + chi*land) @ basis
+            # Solve Z M^-1 Z = H directly in the outgoing eigenbasis,
+            # independently of both the TE root and the Newton iteration.
+            eye = np.eye(len(orders))
+            m = basis.T @ (eye - chi/(1+chi)*land) @ basis
+            h = basis.T @ (eye - np.diag(x) @ np.linalg.solve(
+                eye + chi*land, np.diag(x))) @ basis
+            return m, h
+
+        m, h = operators(contrast)
+        eigenvalues, modes = np.linalg.eig(np.linalg.solve(m, h))
         q = np.sqrt(eigenvalues)
         q = np.where(q.imag < 0, -q, q)
-        if tm:
-            # Invert the full permittivity matrix before projecting it.
-            # Start at the TE eigenmode solution and solve dense systems
-            # independently of the block sweeps and cached spectrum.
-            eye = np.eye(len(orders))
-            m = basis.T @ (eye - contrast/(1+contrast)*land) @ basis
-            h = basis.T @ (eye - np.diag(x) @ np.linalg.solve(
-                eye + contrast*land, np.diag(x))) @ basis
-            y = (modes*q) @ np.linalg.inv(modes)
-            for _ in range(2):
-                product = h @ np.linalg.solve(y, m)
-                y = 0.5*y + 0.25*(product + product.T)
-            field = np.linalg.solve(vacuum + y, 2*vacuum[:, 0])
-        else:
-            field = modes @ np.linalg.solve(vacuum @ modes + modes*q, 2*vacuum[:, 0])
+        companion = (m @ modes)*q
+        phase = np.exp(1j*np.pi*aspect*p)
+        if coating is not None:
+            # Transfer the outgoing eigenmodes through a thin patterned
+            # film directly, independently of the production doubling.
+            from scipy.linalg import expm
+            m, h = operators(coating.get_refractive_index(e).conjugate()**2-1)
+            zero = np.zeros_like(h)
+            generator = np.block([[zero, np.linalg.inv(m)], [h, zero]])
+            length = e*thickness/CHBAR
+            top = expm(-1j*length*generator) @ np.vstack((modes, companion))
+            modes, companion = np.split(top, 2)
+            phase *= np.exp(-1j*length*(b[truncation]+b[p+truncation]))
+        field = modes @ np.linalg.solve(vacuum @ modes + companion, 2*vacuum[:, 0])
         field[0] -= 1
         flux = np.sqrt(b[p+truncation].real/b[truncation].real)
-        result.append(np.conj(field[:count]*np.exp(1j*np.pi*aspect*p))*flux)
+        result.append(np.conj(field[:count]*phase)*flux)
     return np.array(result).T
 
 
@@ -97,7 +105,7 @@ class ReducedGratingTests(unittest.TestCase):
                 np.testing.assert_allclose(s, expected, atol=2e-7, rtol=0)
                 np.testing.assert_array_equal(s, p)
 
-    def test_two_tm_updates_from_shared_te(self):
+    def test_coupled_tm_root_against_projected_eigenmodes(self):
         material = rm.Grating(substrate=self.substrate, reducedSolver='4+4+4')
         energies = np.array([100., 200., 500., 850., 1000.])
         angles = np.deg2rad([2.1, 1.9, 2., 2.2, 1.8])
@@ -114,7 +122,9 @@ class ReducedGratingTests(unittest.TestCase):
         expected = projected_reference(
             self.substrate, energies, angles, density, 0.6, 12, 25, tm=True)
         np.testing.assert_array_equal(s, te[0])
-        np.testing.assert_allclose(p, expected, atol=2e-7, rtol=0)
+        # This compares to the exact projected TM root, including the
+        # finite iteration error at low energy.
+        np.testing.assert_allclose(p, expected, atol=2e-6, rtol=0)
         self.assertGreater(np.max(abs(p-s)), 1e-3)
         tm = material.get_amplitude(**args, polarization=('p',))
         np.testing.assert_array_equal(tm, (p, p))
@@ -124,8 +134,9 @@ class ReducedGratingTests(unittest.TestCase):
         energies = np.array([200., 320., 500., 850., 1000.])
         angles = np.deg2rad([1.8, 1.9, 2., 2.1, 2.])
         density = np.full_like(energies, 800.)
-        with np.load(REFERENCE) as scan:
-            reference = scan['sp']
+        reference = np.array([projected_reference(
+            self.substrate, energies, angles, density, 0.6, None, 45, tm=pol)
+            for pol in (0, 1)])
         kwargs = dict(self.args, polarization=('s', 'p'))
         for solver, count in [('8+4+4', 8), ('16+4+4', 16)]:
             with self.subTest(solver=solver):
@@ -138,6 +149,26 @@ class ReducedGratingTests(unittest.TestCase):
                     np.testing.assert_allclose(actual[pol], expected, atol=2e-6, rtol=0)
                 np.testing.assert_allclose(actual[:, 4:], reference[:, 4:count],
                                            atol=5e-4, rtol=0)
+
+    def test_slow_tm_modes_and_inverse_count(self):
+        # The first two rays expose the error from starting TM at the TE
+        # root even in FP64. The last has a slow omitted harmonic.
+        carbon = rm.Material('C', rho=2.2, table='Chantler total')
+        energies = np.array([9875.80215, 9336.62353, 11618.30808])
+        angles = np.deg2rad([0.136240503, 0.129573154, 1.447015328])
+        density = np.array([2468.75967, 1480.70950, 174.84535])
+        for solver, count, aspect in [('8+4+4', 8, 0.6), ('16+4+4', 16, 0.5)]:
+            g = rm.Grating(substrate=carbon, reducedSolver=solver)
+            expected = projected_reference(
+                carbon, energies, angles, density, aspect, count+8, 25, tm=True)
+            with self.subTest(solver=solver), patch.object(
+                    grating_reduced, '_inverse', wraps=grating_reduced._inverse) as inv:
+                _, p = g.get_amplitude(energies, np.sin(angles), rho=density,
+                                       order=-np.arange(count), aspect=aspect, depth=np.inf)
+                # Exclude recursive smaller blocks and both surface matches.
+                self.assertEqual(sum(c.args[0].shape[-1] == count+8
+                                     for c in inv.call_args_list), 6)
+                np.testing.assert_allclose(p, expected, atol=3e-6, rtol=0)
 
     def test_auto_selects_one_basis_for_the_requested_orders(self):
         auto = rm.Grating(substrate=self.substrate, reducedSolver='auto')
@@ -180,9 +211,9 @@ class ReducedGratingTests(unittest.TestCase):
         energies = np.array([100., 125., 200., 500., 1000.])
         args = dict(self.args, polarization=('s', 'p'))
         s, p = material.get_amplitude(energies, self.normal, **args)
-        with np.load(REFERENCE) as scan:
-            reference = scan['tm']
-        # For this Ni scan the largest efficiency error is about 0.0021.
+        reference = projected_reference(
+            self.substrate, energies, np.full_like(energies, np.deg2rad(2.)),
+            np.full_like(energies, 800.), 0.6, None, 45, tm=True)[:4]
         np.testing.assert_allclose(abs(p)**2, abs(reference)**2, atol=0.0025, rtol=0)
         self.assertLess(abs(p-reference).mean(), abs(s-reference).mean())
 
@@ -259,6 +290,20 @@ class ReducedGratingTests(unittest.TestCase):
                 actual = reduced.get_amplitude(**args)
                 expected = full.get_amplitude(**args)
                 np.testing.assert_allclose(actual, expected, atol=5e-4, rtol=0)
+
+    def test_coated_half_space_against_eigenmodes_and_film_transfer(self):
+        substrate, coating = elemental.Si(), elemental.Au()
+        energies = np.array([200., 500., 900.])
+        angles = np.deg2rad([2.1, 2., 1.9])
+        density = np.array([740., 800., 820.])
+        g = rm.Grating(substrate=substrate, coating=coating,
+                       cThickness=50., reducedSolver='8+4+4')
+        actual = g.get_amplitude(energies, np.sin(angles), rho=density, aspect=0.6,
+                                 depth=np.inf, order=-np.arange(8))
+        for pol in (0, 1):
+            reference = projected_reference(substrate, energies, angles, density,
+                                            0.6, 16, 25, pol, coating, 50.)
+            np.testing.assert_allclose(actual[pol], reference, atol=2e-6, rtol=0)
 
     def test_coated_blaze_against_rk45(self):
         materials = dict(substrate=elemental.Si(), coating=elemental.Au(),
@@ -388,10 +433,47 @@ class ReducedGratingTests(unittest.TestCase):
         np.testing.assert_allclose(reversedBeam, reversedProfile, atol=0.003, rtol=0)
         self.assertGreater(abs(reversedBeam[0][1]-scan[0, 1]), 0.1)
 
+    def test_blazed_first_inverse(self):
+        normal = np.sin(np.deg2rad([2., 3., 1.]))
+        tangent = np.sqrt(1-normal**2)
+        step = np.array([0.00061, -0.002, 0.004])
+        for solver in ('4+4', '4+4+4', '8+4+4', '16+4+4'):
+            _, _, basis, coeffs = grating_blazed._geometry(
+                solver, 25, np.deg2rad(1.5), np.deg2rad(6.))
+            projected = basis.T @ (np.arange(-25, 26)[:, None]*basis)
+            np.testing.assert_allclose(projected, np.diag(coeffs[1]), atol=1e-13)
+            for chi in (0., np.array([-0.01+0.002j, -0.003+0.001j, -0.001+0.0001j])):
+                args = coeffs, normal, tangent, step, chi
+                z, scale = grating_blazed._operator(*args)
+                inverse = grating_blazed._operator_inverse(*args, scale)
+                with self.subTest(solver=solver, vacuum=np.ndim(chi) == 0):
+                    np.testing.assert_allclose(inverse, np.linalg.inv(z),
+                                               atol=1e-9, rtol=1e-9)
+
+    def test_blazed_sign_needs_convergence_and_balanced_modes(self):
+        # Paired eigenvalues have zero trace even before convergence.
+        # A converged involution can also have the wrong mode count.
+        z = np.array([np.diag([1., -1., 1.e-4, -1.e-4]),
+                      np.diag([1., 1., 1., -1.])], complex)
+        actual, failed = grating_blazed._matrix_sign(z, np.linalg.inv(z))
+        np.testing.assert_array_equal(failed, [False, True])
+        np.testing.assert_allclose(actual[0], np.diag([1., -1., 1., -1.]), atol=1e-12)
+
+    def test_blazed_exact_cutoff_isolated(self):
+        # A unit shift at normal incidence gives X=1 for explicit order -1.
+        coeffs = grating_blazed._geometry(
+            '8+4+4', 25, np.deg2rad(1.5), np.deg2rad(6.))[-1]
+        normal = np.array([1., self.normal])
+        step = np.array([-1., 0.002])
+        y, failed = grating_blazed._admittance(
+            coeffs, normal, np.sqrt(1-normal**2), step, 0., 1)
+        np.testing.assert_array_equal(failed, [True, False])
+        self.assertTrue(np.isfinite(y[1]).all())
+
     def test_blazed_slow_sign_convergence_near_cutoff(self):
         # The vacuum operator for this scan needs more than seven iterations.
         # Check its outgoing subspace independently by diagonalization.
-        energy = np.array([800., 813.9, 814., 814.5, 850.])
+        energy = np.array([800., 813.66, 813.9, 814., 814.5, 850.])
         coeffs = grating_blazed._geometry(
             '8+4+4', 25, np.deg2rad(1.5), np.deg2rad(6.))[-1]
         normal = np.full_like(energy, self.normal)

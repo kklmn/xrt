@@ -545,6 +545,35 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
                     ref = expected['sp'.index(pol), choice, np.arange(len(choice))]
                     np.testing.assert_allclose(actual, (ref, ref), atol=self.atol, rtol=0)
 
+    def test_single_precision_at_mean_critical_angle(self):
+        # The incident diagonal nearly cancels. Check both workspace
+        # layouts, including the handoff from both roots to a coating.
+        ucl = mcl.XRT_CL('materials.cl', targetOpenCL=self.deviceIndex,
+                         precisionOpenCL='float32')
+        carbon = rm.Material('C', rho=2.2, table='Chantler total')
+        energy = np.geomspace(1000., 20000., 47)
+        chi = carbon.get_refractive_index(energy)**2-1
+        normal = np.sqrt(-0.6*chi.real)
+        args = dict(rho=800., aspect=0.6, depth=np.inf, order=-np.arange(8))
+
+        def compact(kernel, scalars, *buffers, **kwargs):
+            kwargs['localMemoryBytes'] = 2**40
+            return ucl.run_parallel_max(kernel, scalars, *buffers, **kwargs)
+
+        for thickness in (0., 50.):
+            g = rm.Grating(substrate=carbon, coating=rm.Material('Si', rho=2.33),
+                            cThickness=thickness, reducedSolver='8+4+4')
+            expected = np.array(g.get_amplitude(energy, normal, **args))
+            for runner in (ucl.run_parallel_max, compact):
+                with self.subTest(thickness=thickness, layout=runner.__name__), \
+                        patch.object(ucl, 'run_parallel', side_effect=runner), \
+                        patch.object(grating_reduced, '_numpy', side_effect=AssertionError), \
+                        patch.object(grating_layers, '_numpy', side_effect=AssertionError):
+                    actual = np.array(g.get_amplitude(energy, normal, ucl=ucl, **args))
+                    np.testing.assert_allclose(actual, expected, atol=5e-5, rtol=0)
+                    np.testing.assert_allclose(abs(actual)**2, abs(expected)**2,
+                                               atol=1e-5, rtol=0)
+
     def test_single_precision_near_layer_resonances(self):
         # Doubling the middle layer crosses a cotangent pole near these
         # energies. Check the complex phase as well as the power.
@@ -573,6 +602,39 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
             expected = g.get_amplitude(**args)
             actual = g.get_amplitude(**args, ucl=ucl)
             np.testing.assert_allclose(actual, expected, atol=5e-5, rtol=0)
+
+    def test_blazed_single_precision_sign_iteration(self):
+        # Both slow convergence at cutoff and ill-conditioned intermediate
+        # pivots occur in this 400 lines/mm scan. Exercise both workspaces.
+        ucl = mcl.XRT_CL('materials.cl', targetOpenCL=self.deviceIndex,
+                         precisionOpenCL='float32')
+        energies = np.array([200., 795.2635, 813.9, 814., 814.5, 900.76, 901.53436, 980.])
+        normal = np.sin(np.deg2rad(2.))
+        args = dict(rho=400., order=-np.arange(4),
+                    blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.))
+
+        def compact(kernel, scalars, *buffers, **kwargs):
+            kwargs['localMemoryBytes'] = 2**40
+            return ucl.run_parallel_max(kernel, scalars, *buffers, **kwargs)
+
+        for thickness in (0., 50.):
+            g = rm.Grating(substrate=rm.Material('Au', rho=19.32),
+                           coating=rm.Material('Si', rho=2.33),
+                           cThickness=thickness, reducedSolver='8+4+4')
+            expected = np.array(g.get_amplitude(energies, normal, **args))
+            for runner in (ucl.run_parallel_max, compact):
+                with self.subTest(thickness=thickness, layout=runner.__name__), \
+                        patch.object(ucl, 'run_parallel', side_effect=runner) as run:
+                    actual = np.array(g.get_amplitude(energies, normal, ucl=ucl, **args))
+                    run.assert_called_once()
+                    np.testing.assert_allclose(actual, expected, atol=5e-5, rtol=0)
+                    np.testing.assert_allclose(abs(actual)**2, abs(expected)**2,
+                                               atol=1e-5, rtol=0)
+
+        with self.assertWarnsRegex(RuntimeWarning, 'above 6 degrees'):
+            steep = g.get_amplitude(200., normal, ucl=ucl,
+                                    **dict(args, antiblaze=np.deg2rad(7.)))
+        self.assertTrue(np.isfinite(steep).all())
 
     def test_blazed_reduced_mixed_rk45_retry(self):
         g = rm.Grating(substrate=rm.Material('Ni', rho=8.902), reducedSolver='auto')
