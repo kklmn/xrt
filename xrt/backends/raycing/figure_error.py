@@ -45,7 +45,7 @@ allArguments = ('bl', 'name', 'baseFE', 'limPhysX', 'limPhysY', 'gridStep',
 
 import copy
 import numpy as np
-from scipy import interpolate
+from scipy import interpolate, fft
 from pathlib import Path
 from .. import raycing
 
@@ -199,13 +199,13 @@ class FigureErrorBase():
         z = self.local_z_distorted(self.x2d, self.y2d) * 1e6
         nx, ny = z.shape
         zAvg = z - z.mean()
-        H = np.fft.fft2(zAvg)
-        H = np.fft.fftshift(H)
+        H = fft.fft2(zAvg)
+        H = fft.fftshift(H)
         PSD = (np.abs(H)**2) / (nx * ny)
         dx = np.abs(self.limPhysX[-1] - self.limPhysX[0]) / nx
         dy = np.abs(self.limPhysY[-1] - self.limPhysY[0]) / ny
-        kx = 2 * np.pi * np.fft.fftshift(np.fft.fftfreq(nx, d=dx))
-        ky = 2 * np.pi * np.fft.fftshift(np.fft.fftfreq(ny, d=dy))
+        kx = 2 * np.pi * fft.fftshift(fft.fftfreq(nx, d=dx))
+        ky = 2 * np.pi * fft.fftshift(fft.fftfreq(ny, d=dy))
         KX, KY = np.meshgrid(kx, ky, indexing="xy")
         return KX, KY, PSD
 
@@ -591,9 +591,9 @@ class RandomRoughness(FigureErrorBase):
 
         z = rng.normal(loc=0.0, scale=1.0, size=(self.ny, self.nx))
         if self.corrLength is not None:
-            Z = np.fft.rfft2(z)
-            kx = 2 * np.pi * np.fft.rfftfreq(self.nx, d=self.dx)
-            ky = 2 * np.pi * np.fft.fftfreq(self.ny, d=self.dy)
+            Z = fft.rfft2(z)
+            kx = 2 * np.pi * fft.rfftfreq(self.nx, d=self.dx)
+            ky = 2 * np.pi * fft.fftfreq(self.ny, d=self.dy)
             KX, KY = np.meshgrid(kx, ky, indexing='xy')
 #            K2 = KX**2 + KY**2
             if isinstance(self.rms, (tuple, list)):  # smaller rms longer corr
@@ -603,7 +603,7 @@ class RandomRoughness(FigureErrorBase):
                 corrX = corrY = self.corrLength
             filter_k = np.exp(-0.5*(KX**2*corrX**2 + KY**2*corrY**2))
             zf = Z * filter_k
-            z = np.fft.irfft2(zf, s=(self.ny, self.nx))
+            z = fft.irfft2(zf, s=(self.ny, self.nx))
 
         z -= z.mean()
         if self.rmsKind == 'height':
@@ -620,10 +620,10 @@ class RandomRoughness(FigureErrorBase):
             if isinstance(self.rms, (list, tuple)):
                 scale_y = self.rms[0] * 1e-6 / rms_pitch
                 scale_x = self.rms[1] * 1e-6 / rms_roll
-                Z = np.fft.rfft2(z)
+                Z = fft.rfft2(z)
                 Z *= np.sqrt((scale_x * KX)**2 + (scale_y * KY)**2) /\
                     np.sqrt(KX**2 + KY**2 + 1e-30)
-                z = np.fft.irfft2(Z, s=(self.ny, self.nx))
+                z = fft.irfft2(Z, s=(self.ny, self.nx))
             else:  # float
                 scale = self.rms * 1e-6 /\
                     np.sqrt(0.5 * (rms_pitch**2 + rms_roll**2))

@@ -5,7 +5,7 @@ import os
 import sys
 import copy
 import numpy as np
-from scipy import special
+from scipy import fft, special
 import inspect
 
 from ... import raycing
@@ -625,10 +625,10 @@ class SourceBase:
         theta2, psi2 = self._get_2D_sizes(
             I0, flux, theta, psi, dtheta, dpsi, method)
 
-        EsFT = np.fft.fftshift(np.fft.fft2(Es), axes=(1, 2)) * dtheta * dpsi
-        EpFT = np.fft.fftshift(np.fft.fft2(Ep), axes=(1, 2)) * dtheta * dpsi
-        thetaFT = np.fft.fftshift(np.fft.fftfreq(len(theta), d=dtheta))
-        psiFT = np.fft.fftshift(np.fft.fftfreq(len(psi), d=dpsi))
+        EsFT = fft.fftshift(fft.fft2(Es), axes=(1, 2)) * dtheta * dpsi
+        EpFT = fft.fftshift(fft.fft2(Ep), axes=(1, 2)) * dtheta * dpsi
+        thetaFT = fft.fftshift(fft.fftfreq(len(theta), d=dtheta))
+        psiFT = fft.fftshift(fft.fftfreq(len(psi), d=dpsi))
         dthetaFT, dpsiFT = thetaFT[1] - thetaFT[0], psiFT[1] - psiFT[0]
         if self.eEspread > 0:
             ws = wspr[np.newaxis, np.newaxis, np.newaxis, :]
@@ -1164,7 +1164,7 @@ class IntegratedSource(SourceBase):
         g0[m] += n
         g = g0 / (n ** 2 - 1 + (n % 2))
 
-        w = np.fft.ihfft(v2 + g)
+        w = fft.ihfft(v2 + g)
         assert max(w.imag) < 1.0e-15
         w = w.real
 
