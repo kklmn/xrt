@@ -762,6 +762,24 @@ class Crystal(Material):
             beamInDotHNormal, xd, yd, alphaAsym, inPlaneRotation, Ry, Rx,
             ucl=ucl, signal=signal)
 
+    def get_amplitude_pytte_wgpu(
+            self, E, beamInDotNormal, beamOutDotNormal=None,
+            beamInDotHNormal=None, xd=None, yd=None,
+            alphaAsym=0., inPlaneRotation=None, Ry=None, Rx=None, ucl=None):
+        """WebGPU equivalent of :meth:`get_amplitude_pytte_numpy`.
+
+        Supply an XRT_WGPU runner as *ucl*. The linear-strain propagation
+        uses FP32. Geometry, surface phase reduction and restoration of
+        the common Laue phase use FP64.
+        """
+        from . import pytte_reduced
+        if ucl is None:
+            raise ValueError("get_amplitude_pytte_wgpu requires an XRT_WGPU runner")
+        return self._get_amplitude_pytte_reduced(
+            pytte_reduced.wgpu, E, beamInDotNormal, beamOutDotNormal,
+            beamInDotHNormal, xd, yd, alphaAsym, inPlaneRotation, Ry, Rx,
+            ucl=ucl)
+
     def _get_amplitude_pytte_reduced(
             self, solve, E, beamInDotNormal, beamOutDotNormal,
             beamInDotHNormal, xd, yd, alphaAsym, inPlaneRotation, Ry, Rx,

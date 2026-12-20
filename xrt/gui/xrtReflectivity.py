@@ -14,13 +14,17 @@ surface or stack. A mirror has no rear face.
 Multilayers share the same top and bottom layers, thicknesses and pair count
 across mirrors, plates and grating ridges. The bottom layer touches the
 substrate. Gratings use sharp interfaces and the selected groove preset.
+With the optional wgpu package installed, coated and multilayer mirrors
+and plates can run the layer recursion on the default WebGPU adapter.
+Reduced laminar and blazed reflection also support wgpu on an infinite base.
+Zone plates and multilayer gratings support wgpu for both output beams.
 
 Angles are measured from the surface. Bragg offsets refer to the lattice
 planes at the reference energy. Whole zone plates use the illuminated
 annulus at normal incidence. The radius scan uses r/R on the plate.
 
-Set a finite bending radius to compare the reduced crystal solver with
-pyTTE on NumPy or RK45 on OpenCL. Bent Bragg transmission uses pyTTE.
+Set a finite bending radius to compare the reduced crystal solver on
+NumPy, OpenCL or wgpu with pyTTE or RK45. Bent Bragg transmission uses pyTTE.
 Flat crystals use the perfect-crystal solution.
 """
 import sys
@@ -249,6 +253,8 @@ class Scan(gr.Scan):
         if self.reduced:
             if ucl is None:
                 return crystal.get_amplitude_pytte_numpy(*args, **self.bending)
+            if self.values['Backend'] == WGPU:
+                return crystal.get_amplitude_pytte_wgpu(*args, ucl=ucl, **self.bending)
             return crystal.get_amplitude_pytte_opencl(*args, ucl=ucl, **self.bending)
         if ucl is not None:
             return crystal.get_amplitude_pytte(
@@ -290,6 +296,7 @@ class Scan(gr.Scan):
 # Keep the diffraction controls and defaults in sync with xrtGrating.
 _GRATING = {field[0]: field for field in gr.PlotWidget.fields}
 _MEDIA = sorted(set(CATALOGUE) | {'Ni2O3'}, key=str.casefold)
+WGPU = gr.WGPU
 
 
 def material_fields(key, name):
@@ -340,8 +347,9 @@ class PlotWidget(gr.PlotWidget):
         ('Scan range', LIMITS[ENERGY]), _GRATING['Scan points'], _GRATING['Orders'],
         ('Calculation',),
         *[_GRATING[key] for key in ('Solver', 'Basis', 'Zone solver', 'RK45 tolerance',
-                                    'Fourier truncation', 'Radial points',
-                                    'Backend', 'OpenCL target')],
+                                    'Fourier truncation', 'Radial points')],
+        _GRATING['Backend'],
+        _GRATING['OpenCL target'],
         ('Plot',),
         _GRATING['Curve Color'], ('Curves', ['s', 'p'], gr.CURVES),
     ]
@@ -722,9 +730,18 @@ class PlotWidget(gr.PlotWidget):
             solver = '' if 'Solver' in active or 'Zone solver' in active else (
                 'RK45' if 'RK45 tolerance' in active else 'Fourier slab')
             device = True
+        supported = ((planar and (coated or multilayer)) or
+                     (crystal and device and v['Solver'] == 'Reduced') or
+                     (grating and (reduced or multilayer)) or zone)
+        self.enable_wgpu(root, v, supported)
+        if crystal and v['Backend'] == 'NumPy':
+            with qt.QSignalBlocker(self.model):
+                self.widget(root, 'Solver').setItemText(1, 'pyTTE')
+        self.widget(root, 'Solver').model().item(1).setEnabled(
+            not (crystal and v['Backend'] == WGPU))
         if device:
             active.add('Backend')
-            if v['Backend'] != 'NumPy':
+            if v['Backend'] not in ('NumPy', WGPU):
                 active.add('OpenCL target')
         if grating and axis in (ANGLE, ENERGY):
             active.add('Scan mode')

@@ -28,6 +28,10 @@ groove bottoms. Auto means a semi-infinite base in reflection and no
 base in transmission. Enter a finite thickness to compare both beams
 of the same structure.
 
+The optional wgpu FP32 backend supports reduced laminar and blazed
+reflection on a semi-infinite base, including conformal coatings.
+Zone plates and multilayer gratings support both reflection and transmission on wgpu.
+
 Double-click values in the tree to edit them, or a configuration title to
 rename it. Each configuration has its own range, materials, diffraction
 orders, solver and backend. The plot fills in as the calculation proceeds.
@@ -41,6 +45,7 @@ visible curves and parameters as tab-separated text.
 import re
 import sys
 from functools import partial
+from importlib.util import find_spec
 from pathlib import Path
 from threading import Event, Thread
 from time import perf_counter
@@ -77,6 +82,7 @@ ZONE_SOLVER_TIP = (
     'Rays outside the approximation use the full Fourier slab. Select '
     'Fourier slab to use it for every ray.')
 BACKENDS = {'NumPy': None, 'OpenCL FP32': 'float32', 'OpenCL FP64': 'float64'}
+WGPU = 'wgpu FP32'
 CURVES = {'s': '-', 'p': '--', 'Δφ': ':', 'η': '-'}
 
 # Match https://github.com/yxrmz/peg/tree/master/materialDatabase while
@@ -470,6 +476,8 @@ class ScanWorker(qt.QObject):
 
     @staticmethod
     def context_key(values):
+        if values.get('Backend') == WGPU:
+            return 'auto', WGPU
         return values.get('OpenCL target'), BACKENDS[values.get('Backend', 'NumPy')]
 
     def context(self, values):
@@ -477,6 +485,12 @@ class ScanWorker(qt.QObject):
         target, precision = key
         if precision is None:
             return
+        if precision == WGPU:
+            # Initialize on first use in the scan thread, independently of OpenCL.
+            from xrt.backends.raycing.mywgpu import XRT_WGPU
+            if key not in self.contexts:
+                self.contexts[key] = XRT_WGPU()
+            return self.contexts[key]
         if (not target or target == 'None' or
                 (target not in mcl.ALL_CL_DEVICES and ':' not in target)):
             raise ValueError('Choose an OpenCL device or enter host:port.')
@@ -519,6 +533,10 @@ class ScanWorker(qt.QObject):
             # Aim for updates every 0.2 s. run_parallel handles device
             # allocation and work-group sizing within each update.
             size = 1 if 'RK45 tolerance' in scan.values else 16
+            if scan.values.get('Backend') == WGPU:
+                size = 256 if 'Fourier truncation' in scan.values else 4096
+                if 'Radial points' in scan.values:
+                    size = max(1, size // int(scan.values['Radial points']))
             offset = 0
             seconds_per_point = 0.
             while offset < n and not scan.cancelled.is_set():
@@ -591,7 +609,7 @@ class PlotWidget(CurvePlotWidget):
         ('RK45 tolerance', '1e-5'),
         ('Fourier truncation', 'auto'),
         ('Radial points', '32'),
-        ('Backend', 'NumPy', list(BACKENDS)),
+        ('Backend', 'NumPy', list(BACKENDS) + ([WGPU] if find_spec('wgpu') else [])),
         ('OpenCL target', 'auto', ['auto'] + [
             name for name in mcl.ALL_CL_DEVICES if name not in ('None', 'auto')]),
         ('Plot',),
@@ -919,6 +937,17 @@ class PlotWidget(CurvePlotWidget):
             root.setText(root.auto_name)
         self.recalculate(root)
 
+    def enable_wgpu(self, root, values, supported):
+        backend = self.tree_view.indexWidget(root.values['Backend'].index())
+        index = backend.findText(WGPU)
+        if index < 0:
+            return
+        backend.model().item(index).setEnabled(supported)
+        if not supported and values['Backend'] == WGPU:
+            with qt.QSignalBlocker(self.model):
+                backend.setCurrentText('NumPy')
+            values['Backend'] = 'NumPy'
+
     def settings(self, root):
         """Use the same active fields for calculation and export."""
         fields = root.values
@@ -952,6 +981,7 @@ class PlotWidget(CurvePlotWidget):
 
         selectable = (laminar or blazed) and reflected and not finite
         reduced = selectable and values['Solver'] == 'Reduced'
+        self.enable_wgpu(root, values, reduced or plate or multilayer)
         rk45 = (blazed or selectable) and not reduced
         root.calculation_summary.setText(
             '' if selectable or plate else 'RK45' if rk45 else 'Fourier slab')
@@ -999,7 +1029,7 @@ class PlotWidget(CurvePlotWidget):
             ENERGY: (axis == ANGLE and not fixed_cff) or (radial and plate),
             'Cff': fixed_cff, 'Cff order': fixed_cff,
             'Basis': reduced, 'RK45 tolerance': rk45,
-            'OpenCL target': values['Backend'] != 'NumPy',
+            'OpenCL target': values['Backend'] not in ('NumPy', WGPU),
         }
         for name, show in visible.items():
             self.tree_view.setRowHidden(fields[name].row(), root.index(), not show)

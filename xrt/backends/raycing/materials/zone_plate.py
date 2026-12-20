@@ -10,7 +10,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from .grating_multilayer import _SLICE_LIMIT, _slice
+from .grating_multilayer import _SLICE_LIMIT, _slice, _wgpu_waves
 from .grating_reduced import _SIZES, _land_modes, _transpose
 
 
@@ -293,6 +293,35 @@ def _numpy(rays, chi, depth, selected, pols, modes, center, mask, spectrum,
     return result
 
 
+def _wgpu_inputs(rays, chi, depth, modes, carrier, support, pols, reflect):
+    """Pack the propagation phase and cutoff-sensitive differences in FP64."""
+    normal, tangent, step, k = rays.T
+    ref = np.maximum(normal, 0.5*np.sqrt(abs(chi)))
+    c, s, degree, steps = carrier.T
+    scaled = np.ldexp(k*depth*normal, -steps.astype(int))
+    params = np.column_stack((chi.real, chi.imag, c, s, normal, k*depth,
+                              ref, scaled, degree, steps,
+                              np.full(len(k), pols[0]), np.full(len(k), reflect)))
+
+    beta2, waves = _wgpu_waves(normal, tangent, step, modes)
+    beta = np.sqrt(beta2+0j)
+    # Load, exit factor and forward reflection of the support. Compute
+    # beta-load before conversion even for nearly transparent membranes.
+    boundary = np.empty((len(rays), len(pols), 3, len(modes)), np.complex64)
+    if support is None:
+        boundary[:, :, 0] = beta[:, None, :]
+        boundary[:, :, 1] = 1.
+        boundary[:, :, 2] = 0.
+    else:
+        boundary[:, :, :2] = support
+        load = support[:, :, 0]
+        d = beta[:, None, :]
+        boundary[:, :, 2] = 0.
+        np.divide(d-load, d+load, where=degree[:, None, None] > 0,
+                  out=boundary[:, :, 2])
+    return params.astype(np.float32), waves, boundary
+
+
 def _opencl(rays, chi, depth, selected, pols, modes, center, mask, spectrum,
             carrier, support, reflect, ucl, group_size):
     real, comp = ucl.cl_precisionF, ucl.cl_precisionC
@@ -419,8 +448,21 @@ def solve(plate, energy, k, normal, tangent, density, orders, aspect, depth, pol
         carrier = _carrier(rays[ix], chi[ix], depth, modes[-1], real, signed=count < -1)
         args = (rays[ix], chi[ix], depth, selected, pols, modes, center, mask,
                 spectrum, carrier, support_at(ix, modes), reflect)
-        field = (_numpy(*args) if ucl is None else
-                 _opencl(*args, ucl, plate.openCLWorkGroupSize))
+        if ucl is None:
+            field = _numpy(*args)
+        elif getattr(ucl, 'useZMQ', False) or getattr(ucl, 'cl_program', ()):
+            field = _opencl(*args, ucl, plate.openCLWorkGroupSize)
+        else:
+            field, retry = ucl.run_zone_plate(*args)
+            if retry.any():
+                # Recompute the carrier at FP64 precision for just the
+                # affected rays. Preserve their selected projection.
+                sub = ix[retry]
+                phase = _carrier(rays[sub], chi[sub], depth, modes[-1],
+                                 np.float64, signed=count < -1)
+                field[retry] = _numpy(
+                    rays[sub], chi[sub], depth, selected[retry], pols, modes,
+                    center, mask, spectrum, phase, support_at(sub, modes), reflect)
         if count >= 0:
             field *= np.where(selected[:, None, :] == 0, 1., np.sqrt(0.5))
         out[rows[ix]] = field

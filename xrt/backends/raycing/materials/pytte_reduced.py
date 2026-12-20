@@ -15,7 +15,7 @@ from numpy.polynomial import Polynomial
 
 @lru_cache(maxsize=1)
 def _coefficients():
-    """Generate the same real polynomials for NumPy and OpenCL.
+    """Generate the same real polynomials for NumPy, OpenCL and WebGPU.
 
     For splitting w = sqrt(d**2 - 4*B*H), m = d/w and z = i*g/w**2,
     the logarithmic derivative of the forward field on branch s is
@@ -208,28 +208,47 @@ def numpy(d0, gradient, cb, ch, polarization, thickness, laue, transmitted):
                  for p in (1., polarization))
 
 
+@lru_cache(maxsize=2)
+def _packed_coefficients(real):
+    modes, phases = _coefficients()
+    return np.concatenate(modes + phases[0] + phases[1]).astype(real)
+
+
+def _surface_phases(d0, gradient, thickness, laue):
+    """Reduce the two surface phases in FP64, in propagation order.
+
+    The polarizations share this large term. Short intervals (including
+    g = 0) never use the wing phases.
+    """
+    def surface_phase(d):
+        phase = np.divide(d.real**2 - d.imag**2, 4*gradient,
+                          out=np.zeros_like(gradient), where=gradient != 0)
+        return phase - (2*np.pi)*np.rint(phase/(2*np.pi))
+
+    front = surface_phase(d0)
+    rear = surface_phase(d0-gradient*thickness)
+    return front + 1j*rear if laue else rear + 1j*front
+
+
+def wgpu(d0, gradient, cb, ch, polarization, thickness, laue, transmitted, ucl):
+    """Use the same trace-free basis and mode polynomials as OpenCL."""
+    phases = _surface_phases(d0, gradient, thickness, laue)
+    return ucl.run_pytte_reduced(
+        d0, gradient, cb, ch, polarization, phases, thickness, laue,
+        transmitted, _packed_coefficients(np.float32))
+
+
 def opencl(d0, gradient, cb, ch, polarization, thickness, laue, transmitted,
            ucl, signal):
     """Send the same quantities and the two polynomial families to XRT_CL."""
     real, comp = ucl.cl_precisionF, ucl.cl_precisionC
-    modes, phases = _coefficients()
-    polynomials = np.concatenate(modes + phases[0] + phases[1]).astype(real)
+    polynomials = _packed_coefficients(real)
     inputs = [np.ascontiguousarray(a, dtype=dtype) for a, dtype in (
         (d0, comp), (gradient, real), (cb, comp), (ch, comp),
         (polarization, real))]
     kernel = 'get_amplitudes_pytte_reduced'
     if laue and real == np.float32:
-        # The two polarizations share a large phase at each surface.
-        # Reduce it modulo 2*pi before rounding the ray data to FP32.
-        # Short intervals (including g = 0) never use the wing phases.
-        def surface_phase(d):
-            phase = np.divide(d.real**2 - d.imag**2, 4*gradient,
-                              out=np.zeros_like(gradient), where=gradient != 0)
-            return phase - (2*np.pi)*np.rint(phase/(2*np.pi))
-
-        entrance = surface_phase(d0)
-        exit_phase = surface_phase(d0-gradient*thickness)
-        inputs.append((entrance + 1j*exit_phase).astype(comp))
+        inputs.append(_surface_phases(d0, gradient, thickness, laue).astype(comp))
         kernel = 'get_amplitudes_pytte_reduced_laue'
     outputs = [np.zeros(d0.size, dtype=comp) for _ in range(2)]
     return ucl.run_parallel(

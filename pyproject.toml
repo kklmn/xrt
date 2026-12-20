@@ -46,6 +46,8 @@ dependencies = [
 
 
 [project.optional-dependencies]
+wgpu = ["wgpu>=0.24"]
+
 pyqt5 = [
     "PyQt5",
     "PyQtWebEngine",
@@ -91,7 +93,7 @@ include = ["xrt*"]
 
 
 [tool.setuptools.package-data]
-"xrt.backends.raycing" = ["data/*.npz", "data/*.dat", "cl/*.cl"]
+"xrt.backends.raycing" = ["data/*.npz", "data/*.dat", "cl/*.cl", "wgpu/*.wgsl"]
 "xrt.backends.raycing.epics" = ["*.md", "*.bob", "*/*.bob"]
 "xrt" = ["*.cl", "*.ico"]
 "xrt.gui" = [

@@ -113,6 +113,22 @@ class TestBentCrystalCalculator(unittest.TestCase):
             self.assertEqual(build.call_count, 2)
             self.assertEqual(original.backend, 'Reduced NumPy')
 
+    def test_wgpu_without_opencl(self):
+        from xrt.backends.raycing import mywgpu
+        with patch.object(gui, 'find_spec', return_value=True):
+            root = self.window()
+        with patch.object(mywgpu, 'XRT_WGPU') as build, \
+                patch.object(gui.rxtl.Si, 'get_amplitude_pytte_wgpu',
+                             return_value=(np.ones(31), np.ones(31))) as solve:
+            self.change('Calc Backend', 'Reduced wgpu FP32')
+            self.change('Scan Points', '31')
+            self.change('Bending Rm', '0.25')
+            self.wait()
+            self.assertEqual(root.backend, 'Reduced wgpu FP32')
+            self.assertIs(solve.call_args.kwargs['ucl'], build.return_value)
+            self.assertNotIn('signal', solve.call_args.kwargs)
+            self.assertEqual(solve.call_args.kwargs['Ry'], 250.)
+
     def test_replaced_and_deleted_scans(self):
         root = self.window()
         self.change('Calc Backend', 'Reduced NumPy')

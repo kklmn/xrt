@@ -334,6 +334,9 @@ class Multilayer(object):
         top interface of the multilayer is assumed to be with vacuum. Returns a
         tuple of the amplitudes of s and p polarizations.
 
+        For uniform or depth-graded stacks, *ucl* can also be an optional
+        :class:`~xrt.backends.raycing.mywgpu.XRT_WGPU` FP32 runner.
+
         In transmission, *singlePass* suppresses returns from the rear
         substrate surface. The exit transmission, propagation through the
         substrate and all interference within the front stack are retained.
@@ -417,6 +420,16 @@ class Multilayer(object):
         .. [Nevot-Croce] L. Nevot and P. Croce, Rev. Phys. Appl. **15**,
             (1980) 761
         """
+
+        run_multilayer = getattr(ucl, 'run_multilayer', None)
+        if run_multilayer is not None:
+            # Q times a thick substrate can be millions of radians. Promote
+            # the inputs before even the first operation in the phase.
+            E = np.asarray(E, dtype=np.float64)
+            beamInDotNormal = np.asarray(beamInDotNormal, dtype=np.float64)
+            if (type(self).get_t_thickness is not Multilayer.get_t_thickness or
+                    type(self).get_b_thickness is not Multilayer.get_b_thickness):
+                raise NotImplementedError('Use NumPy for lateral grading.')
 
         k = E / CHBAR
         nt = self.tLayer.get_refractive_index(E).conjugate() if self.tLayer else 1.  # analysis:ignore
@@ -519,6 +532,21 @@ class Multilayer(object):
             if raycing._VERBOSITY_ > 10:
                 print('ML reflection calculated with CPU in {0:.3f} s'.format(
                       t2-t0))
+        elif run_multilayer is not None:
+            reflection = (rbs_s, rbs_p, rtb_s, rtb_p, rvt_s, rvt_p)
+            if 'tran' in self.geom:
+                if not np.isfinite(self.substThickness):
+                    raise ValueError('Transmission requires finite substThickness.')
+                phase = np.exp(0.5j * (Qs * self.substThickness))
+                round_trip = phase**2
+                transmission = (tbs_s, tbs_p, ttb_s, ttb_p, tbt_s, tbt_p,
+                                tvt_s, tvt_p, rsv_s*round_trip,
+                                rsv_p*round_trip, tsv_s*phase, tsv_p*phase)
+                ti_s, ti_p = run_multilayer(
+                    self.dti, self.dbi, Qt, Qb, reflection, transmission)
+            else:
+                ri_s, ri_p = run_multilayer(
+                    self.dti, self.dbi, Qt, Qb, reflection)
         else:
             clFloat = ucl.cl_precisionF
             clComplex = ucl.cl_precisionC

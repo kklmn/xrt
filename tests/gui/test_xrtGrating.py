@@ -100,6 +100,29 @@ class TestGratingCalculator(unittest.TestCase):
                 (x, abs(s[0])**2, phase[0], abs(s[1])**2, phase[1]))
             np.testing.assert_allclose(np.loadtxt(path, encoding='utf-8'), expected)
 
+    def test_wgpu_only_for_reduced_gratings(self):
+        from xrt.backends.raycing import mywgpu
+        backend = self.widget('Backend')
+        if backend.findText(gui.WGPU) < 0:
+            backend.addItem(gui.WGPU)
+        self.wait()
+        with patch.object(mywgpu, 'XRT_WGPU') as build:
+            solve = build.return_value.run_grating_reduced
+            solve.return_value = (np.zeros((41, 2, 1), complex), np.zeros(41, bool))
+            backend.setCurrentText(gui.WGPU)
+            self.wait()
+            solve.assert_called_once()
+            self.assertNotIn('OpenCL target', self.root.scan.values)
+            blazed = build.return_value.run_grating_blazed
+            blazed.return_value = (*solve.return_value, np.zeros((41, 2), int))
+            self.widget('Geometry').setCurrentText('Blazed')
+            self.wait()
+            blazed.assert_called_once()
+            self.assertEqual(backend.currentText(), gui.WGPU)
+            self.widget('Solver').setCurrentText('RK45')
+            self.assertEqual(backend.currentText(), 'NumPy')
+            self.assertFalse(backend.model().item(backend.findText(gui.WGPU)).isEnabled())
+
     def test_clone_color_and_independent_edit(self):
         w = self.window
         self.wait()

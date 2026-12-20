@@ -220,6 +220,42 @@ def _numpy(rays, chi, layers, selected, pols, mask, spectrum, support, transmit)
     return result
 
 
+def _wgpu_waves(normal, tangent, step, modes):
+    """Common Wave layout for zone plates and multilayer gratings."""
+    shift = step[:, None]*modes
+    delta = -shift*(2*tangent[:, None]+shift)
+    b2 = normal[:, None]**2 + delta
+    gap = -delta/(normal[:, None]+np.sqrt(np.maximum(b2, 0.)))
+    waves = np.stack((tangent[:, None]+shift, delta, b2, gap), axis=-1)
+    return b2, waves.astype(np.float32)
+
+
+def _wgpu_inputs(rays, chi, modes, pols, support, transmit, track_exit):
+    """Form grazing diagonals and match the substrate before FP32 rounding."""
+    normal, tangent, step, k = rays.T
+    ref = np.maximum(normal, 0.5*np.sqrt(np.max(abs(chi), axis=1)))
+    lossless = np.all(chi.imag == 0, axis=1)
+    params = np.column_stack((normal, k, ref, lossless)).astype(np.float32)
+    b2, waves = _wgpu_waves(normal, tangent, step, modes)
+    if support is None:
+        substrate = chi[:, 1, None]
+        q = np.sqrt(b2+substrate)
+        q = np.where(q.imag < 0, -q, q)
+        load = np.stack([q/(1+substrate) if tm else q for tm in pols], axis=1)
+    else:
+        load = support[:, :, 0]
+    y = ref[:, None, None]
+    boundary = np.empty((len(rays), len(pols), 1+track_exit, len(modes)), np.complex64)
+    boundary[:, :, 0] = (y-load)/(y+load)
+    if track_exit:
+        # For reflection from a lossless stack, track power entering the
+        # substrate. This works even for a semi-infinite substrate with
+        # propagating channels that are evanescent in vacuum.
+        factor = support[:, :, 1] if transmit else np.sqrt(np.maximum(load.real, 0.))
+        boundary[:, :, 1] = (2*y/(y+load))*factor
+    return params, waves, boundary
+
+
 def _opencl(rays, chi, layers, selected, pols, mask, spectrum, support, transmit,
             ucl, group_size):
     real, comp = ucl.cl_precisionF, ucl.cl_precisionC
@@ -306,8 +342,16 @@ def solve(grating, energy, k, normal, tangent, density, orders, aspect, depth, p
             support, transmit)
     if ucl is None:
         out[keep] = _numpy(*args)
-    else:
+    elif getattr(ucl, 'useZMQ', False) or getattr(ucl, 'cl_program', ()):
         out[keep] = _opencl(*args, ucl, grating.openCLWorkGroupSize)
+    else:
+        fields, retry = ucl.run_grating_multilayer(*args)
+        out[keep] = fields
+        if retry.any():
+            rows = np.flatnonzero(keep)[retry]
+            out[rows] = _numpy(
+                rays[rows], chi[rows], layers, n+harmonic[rows], pols, mask,
+                spectrum, None if support is None else support[retry], transmit)
     if not np.isfinite(out).all():
         raise FloatingPointError('Nonfinite multilayer grating amplitude')
     # Restore the same groove origin, reference plane and flux as Grating.

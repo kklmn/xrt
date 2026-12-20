@@ -264,6 +264,31 @@ def _numpy(rays, contrast, selected, geometry, polarizations, coating, length):
     return result, failed
 
 
+def _wgpu_inputs(rays, selected, geometry):
+    """Evaluate grazing diagonals and project both facets before FP32 rounding."""
+    a, height, basis, (_, p) = geometry
+    normal, tangent, step = rays.T
+    x, beta2 = _diagonal(p, normal, tangent, step, 0.)
+    diagonal = np.stack((x, beta2), axis=-1).astype(np.float32)
+    # Project the incident wave and Green's identity onto the same real
+    # basis. Only two real weights per wave and order cross the device bus.
+    modes = np.arange(len(basis)) - len(basis)//2
+    direction = np.sign(step)[:, None]
+    weights = np.empty((len(rays), selected.shape[1]+1, len(p), 2), np.float32)
+    f, s = _facets(direction*modes, (height*normal/abs(step))[:, None], a, height)
+    weights[:, 0, :, 0] = f @ basis
+    weights[:, 0, :, 1] = (-normal[:, None]*f - tangent[:, None]*s) @ basis
+    for j, order in enumerate(selected.T, 1):
+        shift = -order*step
+        beta = np.sqrt(normal**2 - shift*(2*tangent+shift))
+        q = -direction*(order[:, None]+modes)
+        f, s = _facets(q, (height*beta/abs(step))[:, None], a, height)
+        weight = beta[:, None]*f - (tangent+shift)[:, None]*s
+        weights[:, j, :, 0] = (weight @ basis)/(2*beta[:, None])
+        weights[:, j, :, 1] = (f @ basis)/(2*beta[:, None])
+    return diagonal, weights
+
+
 def _opencl(rays, contrast, selected, geometry, polarizations, coating, length,
             ucl, groupSize):
     real, cmplx = ucl.cl_precisionF, ucl.cl_precisionC
@@ -319,7 +344,13 @@ def solve_blazed(solver, truncation, angles, normal, tangent, step, contrast,
     a, height = geometry[:2]
     rays = np.column_stack((normal, tangent, step))
     args = rays, contrast, selected, geometry, polarizations, coating, length
-    values, failed = _numpy(*args) if ucl is None else _opencl(*args, ucl, groupSize)
+    if ucl is None:
+        values, failed = _numpy(*args)
+    elif hasattr(ucl, 'run_grating_blazed'):
+        values, failed, _ = ucl.run_grating_blazed(
+            *args, _ROTATION, _TRACE_TOLERANCE, _SIGN_TOLERANCE_FP32)
+    else:
+        values, failed = _opencl(*args, ucl, groupSize)
     shift = -selected*step[:, None]
     beta = np.sqrt(normal[:, None]**2 - shift*(2*tangent[:, None]+shift))
     phase = (height*(normal[:, None]+beta) - a*shift) / abs(step[:, None])

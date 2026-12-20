@@ -1,4 +1,4 @@
-"""Regression tests for the two linear-strain crystal solvers."""
+"""Regression tests for the linear-strain crystal solvers."""
 import unittest
 
 import numpy as np
@@ -118,6 +118,81 @@ class BentCrystalTests(unittest.TestCase):
                     rk = crystal.get_amplitude_pytte(
                         *args, ucl=ucl, tolerance=1e-11, autoLimits=False, **kw)
                     np.testing.assert_allclose(cpu, rk, rtol=0, atol=3e-7)
+
+
+@unittest.skipUnless(isPyTTE, 'pyTTE is unavailable')
+class WebGPUCrystalTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from xrt.backends.raycing import mywgpu
+        try:
+            import wgpu
+            adapter = wgpu.gpu.request_adapter_sync()
+        except (ImportError, RuntimeError) as exc:
+            raise unittest.SkipTest(str(exc))
+        if adapter is None:
+            raise unittest.SkipTest('No WebGPU adapter')
+        cls.gpu = mywgpu.XRT_WGPU(device=adapter.request_device_sync(),
+                                  workgroup_size=32, batch_size=257)
+
+    def compare_scans(self, cl=None):
+        # Include a weak Bragg reflection, both gradient signs and the
+        # thick Laue scan with a rapidly varying common phase.
+        regular = np.linspace(-200., 200., 515)
+        thick = np.r_[np.linspace(-80., -79.8, 81), np.linspace(-80., 1020., 500)]
+        cases = [
+            ('Bragg reflected', (4, 4, 4), 9132., .1, regular, 0., None, 250., np.pi/3),
+            ('Bragg reflected', (10, 10, 0), 20000., .1, regular, 0., 250., None, 0.)]
+        for geom in ('Laue reflected', 'Laue transmitted'):
+            cases.extend([
+                (geom, (1, 1, 1), 30000., .1, regular, -12., -250., None, np.pi/3),
+                (geom, (1, 1, 1), 50000., 5., thick, 44., 10000., np.inf, 0.)])
+        for geom, hkl, energy, t, offsets, angle, ry, rx, rotation in cases:
+            with self.subTest(geom=geom, hkl=hkl, thickness=t):
+                crystal = crystals.Si(hkl=hkl, t=t, geom=geom, useTT=True)
+                theta = crystal.get_Bragg_angle(energy) + offsets*1e-6
+                alpha = np.radians(angle)
+                laue = geom.startswith('Laue')
+                direction = np.cos if laue else np.sin
+                args = (energy, -direction(theta+alpha),
+                        (-1 if laue else 1)*direction(theta-alpha), -np.sin(theta))
+                kw = dict(alphaAsym=alpha, Ry=ry, Rx=rx, inPlaneRotation=rotation)
+                if cl is None:
+                    expected = crystal.get_amplitude_pytte_numpy(*args, **kw)
+                else:
+                    expected = crystal.get_amplitude_pytte_opencl(*args, ucl=cl, **kw)
+                ref = np.asarray(expected)
+                wg = np.asarray(crystal.get_amplitude_pytte_wgpu(
+                    *args, ucl=self.gpu, **kw))
+                np.testing.assert_allclose(wg, ref, rtol=0, atol=2e-4 if laue else 1e-4)
+                np.testing.assert_allclose(abs(wg)**2, abs(ref)**2, rtol=0, atol=5e-5)
+                # Wrapped sigma-pi phase difference, excluding vanishing fields.
+                strong = np.min(abs(ref), axis=0) > 1e-3
+                phase = np.angle(wg[0]*wg[1].conj()*ref[0].conj()*ref[1])
+                np.testing.assert_allclose(phase[strong], 0., rtol=0,
+                                           atol=5e-5 if laue else 1e-3)
+
+    def test_numpy_fp64(self):
+        self.compare_scans()
+
+    @unittest.skipUnless(mcl.isOpenCL, 'PyOpenCL is unavailable')
+    def test_opencl_fp32(self):
+        cl = mcl.XRT_CL('materials.cl', targetOpenCL='auto', precisionOpenCL='float32')
+        if not cl.cl_ctx:
+            self.skipTest('No OpenCL device')
+        self.assertIs(cl.cl_precisionF, np.float32)
+        self.compare_scans(cl)
+
+    def test_constant_and_crossing(self):
+        d0 = np.array([-.4, .2, 3., -4., .3]) + .001j
+        g = np.array([-.05, .03, .02, -.02, 0.])
+        b = np.full_like(d0, .08-.001j)
+        for laue, transmitted in ((False, False), (True, False), (True, True)):
+            args = (d0, g, b, -b if laue else b, np.full(g.shape, .8),
+                    80., laue, transmitted)
+            actual = pytte_reduced.wgpu(*args, ucl=self.gpu)
+            np.testing.assert_allclose(actual, pytte_reduced.numpy(*args),
+                                       rtol=0, atol=5e-5)
 
 
 if __name__ == '__main__':

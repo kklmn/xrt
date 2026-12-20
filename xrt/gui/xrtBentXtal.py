@@ -20,8 +20,8 @@ utilizing the power of modern GPUs. One can use this widget to conveniently
 study the influence of crystal type, bending radius, asymmetry angle, thickness
 and other parameters on reflectivity and compare multiple curves side by side.
 Choose a solver under **Calc Backend**. Use **Clone** to preserve the crystal,
-both bending radii and the scan while comparing the reduced NumPy or OpenCL
-solver with OpenCL RK45. Times exclude OpenCL setup. Flat crystals use the
+both bending radii and the scan while comparing the reduced NumPy, OpenCL
+or wgpu solver with OpenCL RK45. Times exclude OpenCL setup. Flat crystals use the
 perfect-crystal formula with these backends.
 
 We include the CPU-based PyTTE code [PyTTE1]_ [PyTTE2]_ for reference and
@@ -43,6 +43,7 @@ __license__ = "MIT license"
 
 import os, sys; sys.path.append(os.path.join(*['..']*2))  # analysis:ignore
 from dataclasses import dataclass, field
+from importlib.util import find_spec
 from threading import Event
 from types import SimpleNamespace
 import uuid
@@ -76,6 +77,7 @@ isOpenCL = mcl.isOpenCL or ':' in targetOpenCL
 # Keep solver and precision together in the per-curve backend selector.
 BACKENDS = {
     'Reduced NumPy': ('get_amplitude_pytte_numpy', None),
+    'Reduced wgpu FP32': ('get_amplitude_pytte_wgpu', 'wgpu'),
     'RK45 OpenCL FP32': ('get_amplitude_pytte', 'float32'),
     'Reduced OpenCL FP32': ('get_amplitude_pytte_opencl', 'float32'),
     'RK45 OpenCL FP64': ('get_amplitude_pytte', 'float64'),
@@ -182,6 +184,8 @@ class PlotWidget(CurvePlotWidget):
 
         self.worker = AmpCalculator()
         self.allBackends = ['auto', 'pyTTE', 'Reduced NumPy']
+        if find_spec('wgpu'):
+            self.allBackends.append('Reduced wgpu FP32')
         self.isFP64 = False
         if isOpenCL:
             try:
@@ -192,7 +196,7 @@ class PlotWidget(CurvePlotWidget):
             else:
                 self.allBackends.extend(
                     label for label, (_, precision) in BACKENDS.items()
-                    if precision and (precision == 'float32' or self.isFP64))
+                    if precision == 'float32' or (precision == 'float64' and self.isFP64))
 
         self.clone_button = qt.QPushButton("Clone")
         self.clone_button.clicked.connect(self.clone_plot)
@@ -1035,7 +1039,7 @@ class PlotWidget(CurvePlotWidget):
 
 
 class AmpCalculator(qt.QObject):
-    """Run array solvers serially and reuse each precision's OpenCL runner."""
+    """Run array solvers serially and reuse the selected device runners."""
     progress = qt.Signal(object, tuple)
     result = qt.Signal(object, object, float)
     failed = qt.Signal(object, str)
@@ -1046,6 +1050,10 @@ class AmpCalculator(qt.QObject):
 
     def context(self, precision):
         if precision in self.contexts:
+            return self.contexts[precision]
+        if precision == 'wgpu':
+            from xrt.backends.raycing.mywgpu import XRT_WGPU
+            self.contexts[precision] = XRT_WGPU()
             return self.contexts[precision]
         ucl = mcl.XRT_CL('materials.cl', precisionOpenCL=precision,
                          targetOpenCL=targetOpenCL)
@@ -1059,7 +1067,8 @@ class AmpCalculator(qt.QObject):
         kwargs = dict(scan.bending)
         if precision:
             kwargs['ucl'] = self.context(precision)
-            kwargs['signal'] = SimpleNamespace(emit=partial(self.progress.emit, scan))
+            if precision != 'wgpu':
+                kwargs['signal'] = SimpleNamespace(emit=partial(self.progress.emit, scan))
         if method == 'get_amplitude_pytte':
             kwargs['autoLimits'] = False
         solver = getattr(scan.crystal, method)
