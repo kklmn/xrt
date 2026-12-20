@@ -297,9 +297,9 @@ def solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
     if ucl is None:
         return host(slice(None))
     result, retry = evaluate(slice(None), ucl)
-    if blazeAngles is None and retry.any():
-        # Recompute just the affected rays in double precision with the
-        # same projection, including the flat and infinite-depth limits.
+    if retry.any() and (blazeAngles is None or hasattr(ucl, 'run_grating_blazed')):
+        # Preserve the projection before falling back to RK45. Near a
+        # cutoff the FP64 sign iteration can need more than 14 steps.
         failed = np.flatnonzero(retry)
         result[failed], retry[failed] = host(failed)
     return result, retry
@@ -356,11 +356,18 @@ def _solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
             # Form beta squared in grazing coordinates to preserve float32 precision.
             geometry = normal[rows], -2*tangent[rows]*step, -step**2
             layers = np.isfinite(depth) or film > 0
-            if spectrum is not None or layers:
+            webgpu = hasattr(ucl, 'run_grating_reduced')
+            if spectrum is not None or layers or webgpu:
                 geometry += (tangent[rows], step)
             rays = np.column_stack(geometry)
             args = rays, contrast[rows], selected, count, mask, weights, polarizations, spectrum
-            if layers:
+            if webgpu:
+                from .grating_layers import _layers
+                profile = tuple(_layers(depth, film, contrast[rows], coat))
+                values, failed = ucl.run_grating_reduced(
+                    *args, k[rows], profile, bool(np.isinf(depth)), _MIN_RATIO)
+                retry[rows] |= failed
+            elif layers:
                 from .grating_layers import solve_layers
                 values = solve_layers(*args, k[rows], depth, film, coat, ucl, groupSize)
             else:

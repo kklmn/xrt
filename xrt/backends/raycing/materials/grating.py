@@ -119,6 +119,13 @@ class GratingDiffraction:
         laminar = depth is not None and aspect is not None
         blazed = blaze is not None and antiblaze is not None
         useOpenCL = bool(getattr(ucl, 'cl_program', ())) or getattr(ucl, 'useZMQ', False)
+        method = ('run_grating_multilayer' if stacked else
+                  'run_zone_plate' if plate else 'run_grating_reduced')
+        useWGPU = hasattr(ucl, method)
+        if useWGPU and not (plate or stacked) and (
+                not (laminar or blazed) or finite or self.reducedSolver is None):
+            raise NotImplementedError(
+                'WebGPU requires reduced grating reflection on a semi-infinite base.')
         cotBlaze = cotAntiblaze = 0.
         if laminar and blaze is None and antiblaze is None:
             if not (depth >= 0 and 0 < aspect < 1):
@@ -158,7 +165,7 @@ class GratingDiffraction:
             if blazed and (not cotBlaze or not cotAntiblaze):
                 raise ValueError('Vertical facets require RK45 (reducedSolver=None)')
             if (blazed and max(blaze, antiblaze) > _FP32_FACET_LIMIT
-                    and useOpenCL and ucl.cl_precisionF == np.float32):
+                    and (useOpenCL or useWGPU) and ucl.cl_precisionF == np.float32):
                 warnings.warn(
                     'Reduced FP32 diffraction may lose accuracy for blaze or antiblaze '
                     'angles above 6 degrees. Check against FP64 or RK45.',
@@ -233,7 +240,7 @@ class GratingDiffraction:
             values = solve(
                 self, materialEnergy, rayEnergy / CHBAR, beamInDotNormal.ravel()[rays],
                 beamInDotG.ravel()[rays], rho.ravel()[rays], requested[:, rays].T,
-                aspect, depth*1e7, polarizations, ucl if useOpenCL else None)
+                aspect, depth*1e7, polarizations, ucl if useOpenCL or useWGPU else None)
             amplitudes[:, :, rays] = values.transpose(1, 2, 0)
             return result()
         ns = np.broadcast_to(
@@ -254,7 +261,8 @@ class GratingDiffraction:
             values, retry = solve_reduced(
                 solver, self.truncation, aspect, ns**2 - 1,
                 cosAlpha, sinAlpha, norm, PI2*1e-7*density/k, requested[:, rays].T,
-                polarizations, ucl if useOpenCL else None, self.openCLWorkGroupSize,
+                polarizations, ucl if useOpenCL or useWGPU else None,
+                self.openCLWorkGroupSize,
                 blazeAngles=(blaze, antiblaze) if blazed else None,
                 k=k, depth=depth*1e7 if laminar else None, thickness=cThickness,
                 coating=nc**2-1 if cThickness else None)
@@ -451,7 +459,7 @@ class Grating(GratingDiffraction, Coated):
             gratings share the C-method propagation between polarizations.
             The matrix sign iteration uses an analytical first inverse and
             checks the relative Newton correction before counting modes.
-            Laminar OpenCL rays with nonfinite amplitudes or excess power
+            Laminar GPU rays with numerical failures or excess power
             are retried in double precision with NumPy. Remaining failures
             use RK45 where the groove depth is finite and positive, as do
             blazed rays failing convergence, mode count or power checks.
@@ -514,7 +522,11 @@ class Grating(GratingDiffraction, Coated):
 
         With no *rho*, use the flat-surface amplitude of the material.
         An xrt OpenCL context (*ucl*) selects device propagation.
-        Rayleigh cutoffs use the NumPy boundary match. Set *calculator*
+        For reduced laminar or blazed reflection on a semi-infinite substrate,
+        *ucl* can also be an XRT_WGPU runner. Both profiles support a conformal
+        coating. Laminar grooves may have finite or infinite depth.
+        The full RK45 solver uses the NumPy boundary match at Rayleigh
+        cutoffs. Set *calculator*
         to True for identical incident directions and energies. This mode
         shares the optical constants and solves repeated densities once.
         """
@@ -887,7 +899,8 @@ class ZonePlate(Grating):
         Oblique incidence uses the same local 2D projection as Grating.
         *order* adds a leading axis for a sequence, unless *perRay* selects
         one order per ray. A single polarization is returned in both outputs.
-        Pass a materials.cl runner as *ucl* for OpenCL, otherwise use NumPy.
+        Pass a materials.cl runner as *ucl* for OpenCL or an XRT_WGPU runner
+        for WebGPU FP32. The default is NumPy FP64.
 
         Example for 30 nm outer zones and a 200 nm gold structure::
 
@@ -1054,6 +1067,8 @@ class MultilayerGrating(GratingDiffraction, Multilayer):
                       fromVacuum=True, **geometry):
         """Diffract at *rho* lines/mm, or evaluate the unpatterned bilayer
         as a regular multilayer when no line density is supplied.
+        For diffraction pass an XRT_WGPU runner as *ucl* for WebGPU FP32,
+        a materials.cl runner for OpenCL, or leave it unset for NumPy.
         """
         if not fromVacuum:
             raise ValueError('Grating diffraction requires incidence from vacuum')

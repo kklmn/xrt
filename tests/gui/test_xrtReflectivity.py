@@ -133,6 +133,57 @@ class TestReflectivity(unittest.TestCase):
         np.testing.assert_allclose(scan.data['p'][0], expected[1], atol=1e-12)
         self.assertNotIn('Coating', scan.values)
 
+    def test_wgpu_layer_backend(self):
+        backend = self.w.widget(self.root, 'Backend')
+        if backend.findText(gui.WGPU) < 0:
+            backend.addItem(gui.WGPU)
+        self.choose('Structure', 'Coated')
+        self.wait()
+        from xrt.backends.raycing import mywgpu
+        with patch.object(mywgpu, 'XRT_WGPU', autospec=True) as build:
+            solve = build.return_value.run_multilayer
+            solve.return_value = (np.ones(9), np.zeros(9))
+            self.choose('Backend', gui.WGPU)
+            scan = self.wait()
+            self.assertNotIn('OpenCL target', scan.values)
+            self.assertEqual(scan.values['Backend'], gui.WGPU)
+            self.choose('Structure', 'Multilayer')
+            self.choose('Output beam', 'Transmitted')
+            self.wait()
+            self.assertEqual(len(solve.call_args.args), 6)
+            build.assert_called_once_with()
+            multilayer = build.return_value.run_grating_multilayer
+            multilayer.return_value = (np.zeros((9, 2, 1), complex), np.zeros(9, bool))
+            self.root.values['Fourier truncation'].setText('2')
+            self.choose('Optical element', 'Grating')
+            self.assertEqual(self.wait().values['Backend'], gui.WGPU)
+            self.assertFalse(multilayer.call_args.args[-1])
+            self.choose('Output beam', 'Transmitted')
+            self.assertEqual(self.wait().values['Backend'], gui.WGPU)
+            self.assertTrue(multilayer.call_args.args[-1])
+            self.choose('Structure', 'Bulk')
+            self.assertEqual(backend.currentText(), 'NumPy')
+            self.assertFalse(backend.model().item(backend.findText(gui.WGPU)).isEnabled())
+            self.assertEqual(self.wait().values['Backend'], 'NumPy')
+
+    def test_wgpu_zone_plate(self):
+        from xrt.backends.raycing import mywgpu
+        backend = self.w.widget(self.root, 'Backend')
+        if backend.findText(gui.WGPU) < 0:
+            backend.addItem(gui.WGPU)
+        self.choose('Optical element', 'Zone plate')
+        self.wait()
+        with patch.object(mywgpu, 'XRT_WGPU', autospec=True) as build:
+            build.return_value.cl_precisionF = np.float32
+            solve = build.return_value.run_zone_plate
+            solve.return_value = (np.zeros((9, 2, 1), complex), np.zeros(9, bool))
+            self.choose('Backend', gui.WGPU)
+            self.assertEqual(self.wait().values['Backend'], gui.WGPU)
+            self.assertFalse(solve.call_args.args[-1])
+            self.choose('Output beam', 'Reflected')
+            self.assertEqual(self.wait().values['Backend'], gui.WGPU)
+            self.assertTrue(solve.call_args.args[-1])
+
     def test_mirror_and_grating_share_bilayer(self):
         self.choose('Structure', 'Multilayer')
         self.choose('Top layer', 'SiO2')
@@ -301,6 +352,30 @@ class TestReflectivity(unittest.TestCase):
             self.assertEqual(restored.values['Solver'], 'Reduced')
         self.choose('Backend', 'NumPy')
         np.testing.assert_allclose(self.wait().data['s'], cpu.data['s'])
+
+    def test_wgpu_reduced_crystal(self):
+        backend = self.w.widget(self.root, 'Backend')
+        if backend.findText(gui.WGPU) < 0:
+            backend.addItem(gui.WGPU)
+        self.choose('Structure', 'Crystal')
+        self.root.values['Bending Rm (m)'].setText('10')
+        self.wait()
+        driver = object()
+        with patch.object(self.w.worker, 'context', return_value=driver), \
+                patch.object(gui.crystals.Si, 'get_amplitude_pytte_wgpu',
+                             return_value=(np.ones(9), np.zeros(9))) as reduced:
+            self.choose('Backend', gui.WGPU)
+            self.assertEqual(self.wait().values['Solver'], 'Reduced')
+            self.assertFalse(self.w.widget(self.root, 'Solver').model().item(1).isEnabled())
+            self.choose('Diffraction', 'Laue')
+            self.choose('Output beam', 'Transmitted')
+            scan = self.wait()
+            self.assertEqual(scan.values['Backend'], gui.WGPU)
+            self.assertIs(reduced.call_args.kwargs['ucl'], driver)
+            self.assertEqual(reduced.call_args.kwargs['Ry'], 10000.)
+        self.choose('Diffraction', 'Bragg')
+        self.assertNotIn('Backend', self.wait().values)
+        self.assertEqual(backend.currentText(), 'NumPy')
 
     def test_startup_compilation_and_reuse(self):
         self.choose('Structure', 'Crystal')
