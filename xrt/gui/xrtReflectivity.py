@@ -14,8 +14,8 @@ surface or stack. A mirror has no rear face.
 Multilayers share the same top and bottom layers, thicknesses and pair count
 across mirrors, plates and grating ridges. The bottom layer touches the
 substrate. Gratings use sharp interfaces and the selected groove preset.
-With the optional wgpu package installed, coated and multilayer mirrors
-and plates can run the layer recursion on the default WebGPU adapter.
+With the optional wgpu package installed, bulk, coated and multilayer mirrors
+and plates can run Fresnel calculations on the default WebGPU adapter.
 Reduced laminar and blazed reflection also support wgpu on an infinite base.
 Zone plates and multilayer gratings support wgpu for both output beams.
 
@@ -281,9 +281,10 @@ class Scan(gr.Scan):
             if self.structure != 'Bulk':
                 fields = material.get_amplitude(energy, normal, ucl=ucl, singlePass=True)
             elif self.values['Output beam'] == 'Transmitted':
-                fields = plate_transmission(material, energy, normal, self.thickness)
+                fields = plate_transmission(material, energy, normal, self.thickness,
+                                            ucl=ucl)
             else:
-                fields = material.get_amplitude(energy, normal)[:2]
+                fields = material.get_amplitude(energy, normal, ucl=ucl)[:2]
         return {pol: field[None, :] for pol, field in zip(('s', 'p'), fields)
                 if pol in self.polarization}
 
@@ -730,10 +731,21 @@ class PlotWidget(gr.PlotWidget):
             solver = '' if 'Solver' in active or 'Zone solver' in active else (
                 'RK45' if 'RK45 tolerance' in active else 'Fourier slab')
             device = True
-        supported = ((planar and (coated or multilayer)) or
+        supported = (planar or
                      (crystal and device and v['Solver'] == 'Reduced') or
                      (grating and (reduced or multilayer)) or zone)
         self.enable_wgpu(root, v, supported)
+        backend = self.widget(root, 'Backend')
+        bulk = planar and structure == 'Bulk'
+        for i in range(backend.count()):
+            if backend.itemText(i).startswith('OpenCL'):
+                backend.model().item(i).setEnabled(not bulk)
+        if bulk:
+            device = backend.findText(WGPU) >= 0
+            if v['Backend'] not in ('NumPy', WGPU):
+                with qt.QSignalBlocker(self.model):
+                    backend.setCurrentText('NumPy')
+                v['Backend'] = 'NumPy'
         if crystal and v['Backend'] == 'NumPy':
             with qt.QSignalBlocker(self.model):
                 self.widget(root, 'Solver').setItemText(1, 'pyTTE')

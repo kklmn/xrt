@@ -7,6 +7,7 @@ import numpy as np
 from xrt.backends.raycing import materials as rm
 from xrt.backends.raycing.materials import elemental, compounds
 from xrt.backends.raycing.materials.element import elementsList
+from xrt.backends.raycing.physconsts import CHBAR
 
 
 def _catalogue():
@@ -99,18 +100,31 @@ def medium(name, rho='auto', table='Chantler total', kind='mirror'):
     return rm.Material(elements, quantities, name=name, rho=rho, kind=kind, table=table)
 
 
-def plate_transmission(material, energy, normal, thickness):
+def plate_transmission(material, energy, normal, thickness, *, ucl=None):
     """Parallel faces, thickness in mm. Follow Plate.double_refract's direct ray."""
-    n = material.get_refractive_index(energy).real
-    cos2 = 1 - (1-normal**2)/n**2
+    fresnel = getattr(ucl, 'run_fresnel', None)
+    if fresnel is not None:
+        energy = np.asarray(energy, dtype=np.float64)
+        normal = np.asarray(normal, dtype=np.float64)
+    n = material.get_refractive_index(energy)
+    cos2 = 1 - (1-normal**2)/n.real**2
     valid = (cos2 > 0) & (normal > 0)
-    fields = np.zeros((2, len(energy)), complex)
+    fields = np.zeros((2, len(energy)), np.complex64 if fresnel else complex)
     if valid.any():
         inside = np.sqrt(cos2[valid])
         e = energy[valid]
+        path_cm = 0.1*thickness/inside
+        if fresnel is not None:
+            # Keep long optical paths in FP64 and solve both faces in one dispatch.
+            index = np.broadcast_to(n, energy.shape)[valid]
+            k = index.real * e / CHBAR * 1e8
+            attenuation = abs(index.imag) * e / CHBAR * 1e8
+            propagation = np.exp((1j*k - attenuation)*path_cm)
+            fields[:, valid] = fresnel(index, normal[valid], transmit=True,
+                                       plate=(inside, propagation))
+            return fields
         front = material.get_amplitude(e, normal[valid])
         rear = material.get_amplitude(e, inside, fromVacuum=False)
-        path_cm = 0.1*thickness/inside
         propagation = np.exp((1j*rear[3] - 0.5*rear[2])*path_cm)
         fields[:, valid] = np.asarray(front[:2])*np.asarray(rear[:2])*propagation
     return fields

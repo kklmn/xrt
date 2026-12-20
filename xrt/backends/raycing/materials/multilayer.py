@@ -443,6 +443,18 @@ class Multilayer(object):
         Qb = (Q2 + (nb-1)*k28)**0.5
         Qs = (Q2 + (ns-1)*k28)**0.5
         id2 = self.idThickness**2
+        rmsbs = id2 if self.tLayer else self.substRoughness**2
+
+        if run_multilayer is not None:
+            # Keep the critical-angle subtraction and propagation constants
+            # in FP64. The shader needs index offsets, not rounded indices.
+            transmitted = 'tran' in self.geom
+            fields = run_multilayer(
+                self.dti, self.dbi, (Q, Qt, Qb, Qs), (nt-1, nb-1, ns-1),
+                k28, (id2, rmsbs),
+                substrate=self.substThickness if transmitted else None,
+                single_pass=singlePass)
+            return fields if transmitted else self._reflection(nt, *fields)
 
         roughvt = np.exp(-0.5 * Q * Qt * id2)
         rvt_s = np.complex128((Q-Qt) / (Q+Qt) * roughvt)
@@ -463,7 +475,6 @@ class Multilayer(object):
             tbt_s = np.complex128(2*Qb / (Qt+Qb) * roughtb)
             tbt_p = np.complex128(2*Qb/nb*nt / (Qt/nt*nb + Qb/nb*nt) * roughtb)
 
-        rmsbs = id2 if self.tLayer else self.substRoughness**2
         roughbs = np.exp(-0.5 * Qb * Qs * rmsbs)
         rbs_s = np.complex128((Qb-Qs) / (Qb+Qs) * roughbs)
         rbs_p = np.complex128((Qb/nb*ns - Qs/ns*nb) / (Qb/nb*ns + Qs/ns*nb) *
@@ -532,21 +543,6 @@ class Multilayer(object):
             if raycing._VERBOSITY_ > 10:
                 print('ML reflection calculated with CPU in {0:.3f} s'.format(
                       t2-t0))
-        elif run_multilayer is not None:
-            reflection = (rbs_s, rbs_p, rtb_s, rtb_p, rvt_s, rvt_p)
-            if 'tran' in self.geom:
-                if not np.isfinite(self.substThickness):
-                    raise ValueError('Transmission requires finite substThickness.')
-                phase = np.exp(0.5j * (Qs * self.substThickness))
-                round_trip = phase**2
-                transmission = (tbs_s, tbs_p, ttb_s, ttb_p, tbt_s, tbt_p,
-                                tvt_s, tvt_p, rsv_s*round_trip,
-                                rsv_p*round_trip, tsv_s*phase, tsv_p*phase)
-                ti_s, ti_p = run_multilayer(
-                    self.dti, self.dbi, Qt, Qb, reflection, transmission)
-            else:
-                ri_s, ri_p = run_multilayer(
-                    self.dti, self.dbi, Qt, Qb, reflection)
         else:
             clFloat = ucl.cl_precisionF
             clComplex = ucl.cl_precisionC
@@ -608,13 +604,17 @@ class Multilayer(object):
                     nNan, nInf, precision, hint), 'RED')
 
         if 'refl' in self.geom:
-            # n.real (i.e. delta) may be > 0, which is a problem of tabulation
-            nn = nt[0] if isinstance(nt, np.ndarray) else nt
-            if (nn - 1) > 0:  # e.g. for n[Sc][Henke] at 398eV
-                return ri_s.conjugate(), ri_p.conjugate()
-            return ri_s, ri_p
+            return self._reflection(nt, ri_s, ri_p)
         elif 'tran' in self.geom:
             return ti_s, ti_p
+
+    @staticmethod
+    def _reflection(nt, ri_s, ri_p):
+        # Some tables give Re(n) > 1, e.g. Sc (Henke) at 398 eV.
+        nt = np.asarray(nt)
+        if nt.size and (nt.flat[0] - 1) > 0:
+            return ri_s.conjugate(), ri_p.conjugate()
+        return ri_s, ri_p
 
 
 class GradedMultilayer(Multilayer):

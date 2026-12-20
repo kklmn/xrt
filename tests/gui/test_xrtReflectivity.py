@@ -133,6 +133,33 @@ class TestReflectivity(unittest.TestCase):
         np.testing.assert_allclose(scan.data['p'][0], expected[1], atol=1e-12)
         self.assertNotIn('Coating', scan.values)
 
+    def test_wgpu_bulk_backend(self):
+        backend = self.w.widget(self.root, 'Backend')
+        if backend.findText(gui.WGPU) < 0:
+            backend.addItem(gui.WGPU)
+        self.root.values['Scan range'].setText('8000, 10000')
+        self.root.values[gui.gr.ANGLE].setText('75')
+        self.wait()
+        from xrt.backends.raycing import mywgpu
+        with patch.object(mywgpu, 'XRT_WGPU', autospec=True) as build:
+            solve = build.return_value.run_fresnel
+            solve.return_value = (np.ones(9), np.zeros(9))
+            self.choose('Backend', gui.WGPU)
+            scan = self.wait()
+            self.assertEqual(scan.values['Backend'], gui.WGPU)
+            self.assertFalse(solve.call_args.kwargs['transmit'])
+            cl = backend.model().item(backend.findText('OpenCL FP32'))
+            self.assertFalse(cl.isEnabled())
+            self.choose('Output beam', 'Transmitted')
+            scan = self.wait()
+            self.assertEqual(scan.values['Backend'], gui.WGPU)
+            self.assertTrue(solve.call_args.kwargs['transmit'])
+            self.assertIn('plate', solve.call_args.kwargs)
+            self.choose('Backend', 'NumPy')
+            self.choose('Structure', 'Coated')
+            self.wait()
+            self.assertTrue(cl.isEnabled())
+
     def test_wgpu_layer_backend(self):
         backend = self.w.widget(self.root, 'Backend')
         if backend.findText(gui.WGPU) < 0:
@@ -150,7 +177,8 @@ class TestReflectivity(unittest.TestCase):
             self.choose('Structure', 'Multilayer')
             self.choose('Output beam', 'Transmitted')
             self.wait()
-            self.assertEqual(len(solve.call_args.args), 6)
+            self.assertTrue(solve.call_args.kwargs['single_pass'])
+            self.assertIsNotNone(solve.call_args.kwargs['substrate'])
             build.assert_called_once_with()
             multilayer = build.return_value.run_grating_multilayer
             multilayer.return_value = (np.zeros((9, 2, 1), complex), np.zeros(9, bool))

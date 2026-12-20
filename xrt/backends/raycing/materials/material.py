@@ -522,7 +522,7 @@ class Material(object):
         resA = resI**0.5
         return resA, resA, 0
 
-    def get_amplitude(self, E, beamInDotNormal, fromVacuum=True):
+    def get_amplitude(self, E, beamInDotNormal, fromVacuum=True, *, ucl=None):
         r"""
         Calculates amplitude of reflectivity (for 'mirror' and 'thin mirror')
         or transmittivity (for 'plate' and 'lens') [wikiFresnelEq]_,
@@ -532,6 +532,9 @@ class Material(object):
         be with vacuum; the direction is given by boolean *fromVacuum*. Returns
         a tuple of the amplitudes of s and p polarizations and the absorption
         coefficient in cm\ :sup:`-1`.
+
+        Pass an optional :class:`~xrt.backends.raycing.mywgpu.XRT_WGPU`
+        runner as *ucl* for FP32 Fresnel amplitudes with FP64 preprocessing.
 
         .. math::
 
@@ -569,7 +572,17 @@ class Material(object):
             ones = np.ones_like(E, dtype=complex)
             zeros = np.zeros_like(E, dtype=float)
             return ones, ones, zeros
+        fresnel = getattr(ucl, 'run_fresnel', None)
+        if fresnel is not None:
+            E = np.asarray(E, dtype=np.float64)
         n = self.get_refractive_index(E)
+        if fresnel is not None and self.kind in (
+                'mirror', 'thin mirror', 'grating', 'plate', 'lens'):
+            film = E / CHBAR * self.t * 1e7 if self.kind == 'thin mirror' else None
+            rs, rp = fresnel(n, beamInDotNormal, from_vacuum=fromVacuum,
+                             transmit=self.kind in ('plate', 'lens'), film=film)
+            return (rs, rp, abs(n.imag) * E / CHBAR * 2e8,
+                    n.real * E / CHBAR * 1e8)
         if fromVacuum:
             n1 = 1.
             n2 = n

@@ -3,6 +3,7 @@
 Install with ``pip install "xrt[wgpu]"``. Reuse one runner per scan worker::
 
     gpu = XRT_WGPU()
+    rs, rp, mu, k = mirror.get_amplitude(energy, sin_theta, ucl=gpu)
     rs, rp = multilayer.get_amplitude(energy, sin_theta, ucl=gpu)
     s, p = crystal.get_amplitude_pytte_wgpu(energy, -sin_theta, Ry=250., ucl=gpu)
     s, p = grating.get_amplitude(energy, sin_theta, rho=800., depth=85e-6,
@@ -97,6 +98,8 @@ class XRT_WGPU:
                 sources = [name]
                 if name in ('zone_plate', 'grating_multilayer'):
                     sources.insert(0, 'grating_slab')
+                elif name in ('planar', 'multilayer'):
+                    sources.insert(0, 'fresnel')
                 code = '\n'.join((path / (s + '.wgsl')).read_text(encoding='utf-8')
                                  for s in sources)
                 self._modules[name] = self.device.create_shader_module(
@@ -143,27 +146,65 @@ class XRT_WGPU:
         data = device.queue.read_buffer(output, 0, size)
         return np.frombuffer(data, dtype=dtype)
 
-    def run_multilayer(self, top, bottom, qt, qb, reflection, transmission=None):
-        """Pack each ray as four or ten vec4f values (see multilayer.wgsl)."""
+    def run_fresnel(self, n, normal, *, from_vacuum=True, transmit=False,
+                    film=None, plate=None):
+        """Single interface, thin mirror (k*d) or direct two-face plate ray."""
+        n = np.asarray(n, dtype=np.complex128)
+        cosine = abs(np.asarray(normal, dtype=np.float64))
+        # Form Snell's radicand before rounding. Near the critical angle
+        # the two terms can agree to more than seven significant digits.
+        ratio = 1. / n if from_vacuum else n
+        beta2 = 1. - ratio**2 * np.maximum(0., 1. - cosine**2)
+        fields = (n - 1., cosine, beta2)
+        if film is not None:
+            q = np.sqrt(beta2) * (n if from_vacuum else 1.)
+            exponent = 2j * film * q
+            # Bound the exponential, including the growing-wave convention.
+            # expm1 retains the numerator of a nearly transparent film.
+            invert = exponent.real > 0
+            bounded = np.where(invert, -exponent, exponent)
+            # Divide both sides of the film formula by q near cutoff.
+            # At q=0 the limiting derivative replaces the removable 0/0.
+            scaled = np.full_like(bounded, 2j * film)
+            np.divide(np.expm1(bounded), q, out=scaled, where=q != 0)
+            fields = (n - 1., cosine + 1j*invert, beta2,
+                      np.exp(bounded), scaled)
+        elif plate is not None:
+            inside, propagation = plate
+            rear2 = 1. - n**2 * (1. - inside**2)
+            fields = (n - 1., cosine + 1j*inside, beta2, rear2, propagation)
+        return self._run_fields('planar', fields, None, reverse=not from_vacuum,
+                                transmit=transmit, film=film is not None,
+                                plate=plate is not None)
+
+    def run_multilayer(self, top, bottom, wavevectors, offsets, k28, roughness,
+                       *, substrate=None, single_pass=False):
+        """Pass normal wavevectors and n-1 to the shared Fresnel shader."""
         if not len(top):
             raise ValueError('WebGPU multilayers require at least one pair.')
-        widths = np.column_stack((top, bottom)).astype(np.float32)
+        widths = np.empty((len(top)+1, 2), dtype=np.float32)
+        widths[0] = roughness
+        widths[1:, 0], widths[1:, 1] = top, bottom
+        q, qt, qb, qs = wavevectors
+        fields = (q + 1j*k28, qt, qb, qs, *offsets)
         uniform = np.all(top == top[0]) and np.all(bottom == bottom[0])
         if uniform:
             # Large phases can lose many radians in FP32. Evaluate each
             # distinct phase once, before conversion, even for a single film.
-            qt = np.exp(0.5j * (qt * top[0]))
-            qb = np.exp(0.5j * (qb * bottom[0]))
-        elif transmission is not None:
-            # Factor the one-way phase out of the graded recursion. Its
-            # product is independent of all the interface denominators.
-            angle = 0.5 * (qt.real * top.sum() + qb.real * bottom.sum())
-            phase = np.exp(1j * angle)
-            transmission = (*transmission[:-2], transmission[-2] * phase,
-                            transmission[-1] * phase)
-        fields = (qt, qb, *reflection, *(transmission or ()))
+            fields += (np.exp(0.5j * (qt * top[0])),
+                       np.exp(0.5j * (qb * bottom[0])))
+        if substrate is not None:
+            if not np.isfinite(substrate):
+                raise ValueError('Transmission requires finite substThickness.')
+            phase = np.exp(0.5j * (qs * substrate))
+            rear = 0. if single_pass else phase**2
+            if not uniform:
+                # Factor the graded one-way phase out of the recursion.
+                angle = 0.5 * (qt.real * top.sum() + qb.real * bottom.sum())
+                phase = phase * np.exp(1j * angle)
+            fields += (rear, phase)
         return self._run_fields('multilayer', fields, widths,
-                                transmit=transmission is not None,
+                                transmit=substrate is not None,
                                 fixed_width=bool(uniform))
 
     def run_pytte_reduced(self, d0, gradient, cb, ch, polarization, phases,
@@ -177,14 +218,15 @@ class XRT_WGPU:
 
     def _run_fields(self, name, fields, shared, **constants):
         """Batch complex pairs and return both polarizations in input order."""
-        if not np.isfinite(shared).all():
+        if shared is not None and not np.isfinite(shared).all():
             raise ValueError(f'Nonfinite WebGPU {name} parameters.')
         fields = np.broadcast_arrays(*fields)
         shape = fields[0].shape
         n = fields[0].size
         stride = len(fields) * np.dtype(np.complex64).itemsize
         batch = min(self.batch_size, _batch_limit(
-            self.device.limits, self.workgroup_size, stride, shared.nbytes))
+            self.device.limits, self.workgroup_size, max(stride, _RESULT.itemsize),
+            0 if shared is None else shared.nbytes))
         pipeline = self._pipeline(name, **constants)
         s = np.empty(n, dtype=np.complex64)
         p = np.empty_like(s)
@@ -195,7 +237,8 @@ class XRT_WGPU:
                 rays[:, i] = field.flat[start:stop]
             if not np.isfinite(rays).all():
                 raise ValueError(f'Nonfinite WebGPU {name} input.')
-            result = self._dispatch(pipeline, (rays, shared), stop-start, _RESULT)
+            inputs = (rays,) if shared is None else (rays, shared)
+            result = self._dispatch(pipeline, inputs, stop-start, _RESULT)
             failed = np.flatnonzero(result['status'])
             if failed.size:
                 status = result['status'][failed[0]]
