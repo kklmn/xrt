@@ -1,5 +1,6 @@
 """Zone plate reflection and transmission, with independent slab references."""
 import unittest
+from unittest.mock import Mock
 
 import numpy as np
 from scipy.linalg import expm
@@ -46,6 +47,58 @@ def reference(plate, energy, normal, rho, tm):
 
 
 class ZonePlateTests(unittest.TestCase):
+    def test_fp32_dispatch(self):
+        """A remote worker gets the carrier and the grazing floor per ray."""
+        remote = Mock(cl_program=[], useZMQ=True, cl_precisionF=np.float32,
+                      cl_precisionC=np.complex64)
+        remote.run_parallel.return_value = [np.zeros((3, 2, 1), dtype=np.complex64)]
+        coating = rm.Material('Si', refractiveIndex=np.sqrt(.99))
+        plate = rm.ZonePlate(coating, 1000., reducedSolver=None)
+        # The outer mode shifts by 0.4 or 0.6 at normal incidence. Only
+        # the first ray stays within the FP32 bound of 1/4.
+        energy = 1000.
+        rho = np.array([.4, .6, .1])*energy/(plate.truncation*CH*1e-7)
+        plate.get_amplitude(energy, [1., 1., .001], rho=rho, order=0, ucl=remote)
+        kernel, scalars, inputs = remote.run_parallel.call_args.args[:3]
+        self.assertEqual(kernel, 'get_amplitude_zone_plate')
+        rays = inputs[0]
+        np.testing.assert_array_equal(rays[:, 7] > 0, [True, False, False])
+        np.testing.assert_allclose(rays[:, 4], [1., 1., .05], rtol=1e-7)
+        phase = energy*plate.cThickness/CHBAR
+        np.testing.assert_allclose(rays[0, 5:7], [np.cos(phase), np.sin(phase)], atol=1e-7)
+        # Keep the typed Taylor limit compatible with older workers.
+        self.assertIsInstance(scalars[5], np.float32)
+        self.assertEqual(scalars[5], 1.)
+
+    @unittest.skipUnless(mcl.isOpenCL, 'PyOpenCL is unavailable')
+    def test_fp32_interfaces_and_cutoff(self):
+        device = mcl.XRT_CL('materials.cl', targetOpenCL='auto', precisionOpenCL='float32')
+        if not getattr(device, 'cl_program', ()):
+            self.skipTest('No compatible OpenCL device')
+        for geom in ('reflected', 'transmitted'):
+            # Mix forward and scattering rays in the full basis. The last
+            # ray also exercises the paired TM spectrum beyond cutoff.
+            plate = rm.ZonePlate('Ni', 1000., compounds.SiliconNitride(), 1000., geom=geom)
+            tangent = np.array([-.03, -.025, -.035, -.04, 0.])
+            scan = dict(E=520., beamInDotNormal=np.sqrt(1-tangent**2), beamInDotG=tangent,
+                        rho=[12400., 22000., 58000., 70000., 75000.], order=[-1, 0, 1])
+            expected = np.array(plate.get_amplitude(**scan))
+            actual = np.array(plate.get_amplitude(**scan, ucl=device))
+            np.testing.assert_allclose(actual[..., :2], expected[..., :2], rtol=0,
+                                       atol=2e-7 if geom == 'reflected' else 2e-6)
+            np.testing.assert_allclose(actual[..., 2:], expected[..., 2:], rtol=0, atol=5e-5)
+
+            # A strongly reflecting support makes four sweeps insufficient.
+            # The direct fallback must recover the field for the smallest
+            # paired basis, where the vector workspace has the least room.
+            coating = rm.Material('Si', refractiveIndex=.95)
+            support = rm.Material('Si', refractiveIndex=.1)
+            plate = rm.ZonePlate(coating, 100., support, 55., aspect=.65,
+                                 truncation=1, geom=geom)
+            scan = dict(E=[520., 580., 620.], rho=8000., order=[-1, 0, 1])
+            np.testing.assert_allclose(plate.get_amplitude(**scan, ucl=device),
+                                       plate.get_amplitude(**scan), rtol=0, atol=4e-6)
+
     def test_diverging_beam(self):
         # Representative radial components and local periods for the Ni
         # zone plate behind the capillary on the QCT beamline.

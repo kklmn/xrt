@@ -1,11 +1,11 @@
 """Laminar multilayers, positive and negative orders and both polarizations."""
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 from xrt.backends import raycing
-from xrt.backends.raycing import materials as rm, oes as roe
+from xrt.backends.raycing import materials as rm, myopencl as mcl, oes as roe
 from xrt.backends.raycing.materials import grating_layers, grating_multilayer
 from xrt.backends.raycing.physconsts import CHBAR
 from xrt.backends.raycing.sources import Beam
@@ -142,6 +142,40 @@ class TestMultilayerGrating(unittest.TestCase):
         selected = mg.get_amplitude_grating(
             self.energy, self.z, perRay=True, depth=25e-7, polarization=('p',), **self.args)
         np.testing.assert_allclose(selected, [expected[1].diagonal()]*2, atol=1e-10)
+
+    def test_fp32_reference_admittance(self):
+        """Match the incident wave with a material-dependent floor at grazing."""
+        remote = Mock(cl_program=[], useZMQ=True, cl_precisionF=np.float32,
+                      cl_precisionC=np.complex64)
+        remote.run_parallel.return_value = [np.zeros((2, 2, 3), dtype=np.complex64)]
+        mg = rm.MultilayerGrating('Si', self.stack, repeats=50, preset='etched')
+        normal = np.array([1e-6, .04])
+        mg.get_amplitude(3000., normal, ucl=remote, **self.args)
+        kernel, scalars, inputs = remote.run_parallel.call_args.args[:3]
+        self.assertEqual(kernel, 'get_amplitude_grating_multilayer')
+        rays, chi = inputs[:2]
+        floor = 0.5*np.sqrt(np.max(abs(chi[0])))
+        self.assertLess(normal[0], floor)
+        self.assertLess(floor, normal[1])
+        np.testing.assert_allclose(rays[:, 4], [floor, normal[1]], rtol=1e-7)
+        # A worker running the Taylor slab must still receive its safe limit.
+        self.assertIsInstance(scalars[6], np.float32)
+        self.assertEqual(scalars[6], 1.)
+
+    @unittest.skipUnless(mcl.isOpenCL, 'PyOpenCL is unavailable')
+    def test_fp32_etched_peak(self):
+        """Check both complex fields where repeated Cr/C layers amplify roundoff."""
+        device = mcl.XRT_CL('materials.cl', targetOpenCL='auto', precisionOpenCL='float32')
+        if not getattr(device, 'cl_program', ()):
+            self.skipTest('No compatible OpenCL device')
+        si, cr, c = [rm.Material(symbol, rho=rho, table='Henke')
+                     for symbol, rho in [('Si', 2.33), ('Cr', 7.19), ('C', 2.2)]]
+        mg = rm.MultilayerGrating(si, [(cr, 47.25), (c, 57.75)], repeats=50,
+                                  preset='etched', truncation=7)
+        normal = np.sin(np.deg2rad(np.linspace(1.1, 1.3, 51)))
+        expected = mg.get_amplitude(3000., normal, **self.args)
+        actual = mg.get_amplitude(3000., normal, ucl=device, **self.args)
+        np.testing.assert_allclose(actual, expected, atol=1e-4, rtol=0)
 
     def test_signed_density_and_calculator(self):
         mg = rm.MultilayerGrating('Si', self.stack, repeats=4, preset='etched')
