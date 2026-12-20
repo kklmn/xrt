@@ -200,7 +200,7 @@ class CrystalFromCell(Crystal):
                  atomsFraction=None, tK=0,
                  t=None, factDW=1.,
                  geom='Bragg reflected', table='Chantler total',
-                 volumetricDiffraction=False, useTT=False, nu=0, mosaicity=0,
+                 volumetricDiffraction=False, useTT=False, nu=None, mosaicity=0,
                  **kwargs):
         u"""
         *name*: str
@@ -233,6 +233,10 @@ class CrystalFromCell(Crystal):
         *atomsFraction*: a list of float or None
             Atomic fractions. If None, all values are 1.
 
+        *nu*: float or None
+            Use the tabulated elastic tensor for bending by default. An
+            explicit Poisson's ratio, including zero, selects isotropic
+            bending instead.
 
         """
         self.table = table
