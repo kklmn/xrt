@@ -10,8 +10,11 @@ grating_blazed for the C-method surface match.
 
 from functools import lru_cache
 from itertools import combinations
+from typing import NamedTuple
 
 import numpy as np
+
+from .grating_basis import groups, reduced_widths
 
 
 # Minimum interval ratio for the initial Newton scale.
@@ -22,14 +25,33 @@ _SIZES = {'4+4': (4, 4), '4+4+4': (4, 8), '8+4+4': (8, 8), '16+4+4': (16, 8)}
 REDUCED_SOLVERS = (*_SIZES, 'auto')
 
 
+class _Basis(NamedTuple):
+    """Explicit and auxiliary dimensions of a single reduced projection."""
+
+    count: int
+    auxiliary: int = 8
+    opposite: int = 0
+    facet: bool = False
+    predicted: bool = False
+
+    @property
+    def direct(self):
+        return self.count-self.opposite
+
+    @property
+    def orders(self):
+        return np.r_[-np.arange(self.direct), np.arange(1, self.opposite+1)]
+
+
 def select_reduced_solver(solver, orders, truncation):
-    """Choose one basis for the whole call, before splitting or batching rays."""
+    """Validate coverage. Automatic widths are selected with the ray data."""
     highest = np.max(np.abs(orders), initial=0)
+    minimum_basis = solver
     if solver == 'auto':
-        solver = '8+4+4' if highest < 8 else '16+4+4'
-    count, aux = _SIZES[solver]
+        minimum_basis = '8+4+4' if highest < 8 else '16+4+4'
+    count, aux = _SIZES[minimum_basis]
     if highest >= count:
-        raise ValueError(f'{solver} supports orders of magnitude 0 to {count-1}')
+        raise ValueError(f'{minimum_basis} supports orders of magnitude 0 to {count-1}')
     minimum = max(count-1, (count+aux)//2)
     if truncation < minimum:
         raise ValueError(f'{solver} requires truncation >= {minimum}')
@@ -39,13 +61,17 @@ def select_reduced_solver(solver, orders, truncation):
 @lru_cache(maxsize=16)
 def _projection(solver, truncation, aspect, pivot=False):
     """Project the omitted harmonics once per groove shape and truncation."""
-    count, aux = _SIZES[solver]
+    spec = _Basis(*_SIZES[solver]) if isinstance(solver, str) else solver
+    count, aux = spec.count, spec.auxiliary
     modes = np.arange(-truncation, truncation+1)
-    physical = -np.arange(count)
-    omitted = modes[(modes > 0) | (modes <= -count)]
-    # Keep the four original source waves for each perturbative block.
-    # Higher explicit orders no longer contribute to the omitted subspace.
-    difference = omitted[:, None] - physical[:4]
+    physical = spec.orders
+    omitted = modes[(modes > spec.opposite) | (modes <= -spec.direct)]
+    # Expanded facet spectra use two sources at each edge of the window.
+    # The laminar projection always starts at the incident quartet.
+    sources = physical[:4]
+    if spec.facet and spec.opposite:
+        sources = np.array([1-spec.direct, 2-spec.direct, spec.opposite, spec.opposite-1])
+    difference = omitted[:, None] - sources
     # The mixing denominator b_p^2 - b_j^2 is proportional to j-p
     # to first order in wavelength/period. Keep the full Fourier mask.
     land = aspect*np.sinc(aspect*(modes[:, None] - modes))
@@ -197,12 +223,12 @@ def _match(y, normal, physical, vacuum, selected):
     return np.take_along_axis(field, selected, axis=1)
 
 
-def _numpy(rays, contrast, selected, count, mask, weights, polarizations, spectrum):
+def _numpy(rays, contrast, selected, spec, mask, weights, polarizations, spectrum):
     n = len(mask)
-    aux = n - count
+    count, aux = spec.count, spec.auxiliary
     center = len(weights)//2
     modes = np.arange(-center, center+1)
-    physical = center - np.arange(count)
+    physical = center + spec.orders
     result = np.empty((len(rays), len(polarizations), selected.shape[1]), complex)
     # Tile CPU temporaries only. Each live matrix costs n*n complex numbers
     # per ray, which becomes substantial for a full Monte Carlo beam.
@@ -227,13 +253,13 @@ def _numpy(rays, contrast, selected, count, mask, weights, polarizations, spectr
     return result
 
 
-def _opencl(rays, contrast, selected, count, mask, weights, polarizations, spectrum,
+def _opencl(rays, contrast, selected, spec, mask, weights, polarizations, spectrum,
             ucl, groupSize):
     real, cmplx = ucl.cl_precisionF, ucl.cl_precisionC
     n = len(mask)
     # Keep the active increment and both sweep matrices local. On smaller
     # devices run_parallel can move the roots and spare increment to scratch.
-    aux = n - count
+    count, aux = spec.count, spec.auxiliary
     size = np.dtype(cmplx).itemsize
     fixed = 3*n*n + count + aux*aux + 16 + max(8*n, len(weights))
     extra = (3 if spectrum is not None else 1)*n*n
@@ -241,7 +267,7 @@ def _opencl(rays, contrast, selected, count, mask, weights, polarizations, spect
     rays = np.column_stack((rays, rays[:, 0]**2 + contrast.real*mask[0, 0]))
     kernel = 'get_amplitude_grating_reduced_te'
     # ZMQ workers infer precision from the floating-point scalar.
-    sizes = [np.int32(n), np.int32(count), np.int32(len(weights)),
+    sizes = [np.int32(n), np.int32(count), np.int32(spec.direct), np.int32(len(weights)),
              np.int32(selected.shape[1])]
     scalars = [real(_MIN_RATIO)]
     shared = [np.ascontiguousarray(mask, dtype=real),
@@ -267,7 +293,7 @@ def _opencl(rays, contrast, selected, count, mask, weights, polarizations, spect
 
 def solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
                   norm, signedStep, orders, polarizations, ucl, groupSize,
-                  *, k, depth, thickness, coating, blazeAngles=None):
+                  *, k, depth, thickness, coating, blazeAngles=None, autoTruncation=False):
     """Return flux-normalized amplitudes and the rays requiring RK45."""
     def evaluate(rows, device):
         # Individual numerical failures are checked after flux normalization.
@@ -277,7 +303,7 @@ def solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
                 solver, truncation, aspect, contrast[rows], normal[rows], tangent[rows],
                 norm[rows], signedStep[rows], orders[rows], polarizations, device,
                 groupSize, k[rows], depth, thickness,
-                coating[rows] if coating is not None else None, blazeAngles)
+                coating[rows] if coating is not None else None, blazeAngles, autoTruncation)
 
     def host(rows):
         try:
@@ -305,21 +331,63 @@ def solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
     return result, retry
 
 
+def _basis_groups(solver, truncation, autoTruncation, aspect, blazeAngles,
+                  normal, tangent, signedStep, harmonic, contrast, coating, active):
+    """Yield one common projection for each set of active ray/order pairs."""
+    if solver != 'auto':
+        spec = _Basis(*_SIZES[solver])
+        for _, rows, keep in groups(active, None):
+            yield spec, truncation, rows, keep
+        return
+
+    # Orders outside the predictor's first eight beams need the original
+    # one-sided 16-wave window. Do not impose it on unrelated rays.
+    high = abs(harmonic) >= 8
+    if high.any():
+        for _, rows, keep in groups(active & high, None):
+            yield _Basis(16), truncation, rows, keep
+        active = active & ~high
+    if not active.any():
+        return
+
+    strength = abs(contrast)
+    if coating is not None:
+        strength = np.maximum(strength, abs(coating))
+    widths = reduced_widths(normal, tangent, abs(signedStep), harmonic,
+                            strength, aspect, blazeAngles)
+    # A user-specified parent range must leave room for both quartets.
+    available = 2*truncation+1-8
+    widths = np.minimum(widths, 4*(available//4))
+    for count, rows, keep in groups(active, widths):
+        opposite = count-max(8, count//2)
+        facet = blazeAngles is not None
+        spec = _Basis(int(count), opposite=int(opposite), facet=facet, predicted=True)
+        # Limit mixing of open and evanescent modes near the sign split.
+        parent = 19 if autoTruncation and facet and count == 28 else truncation
+        yield spec, parent, rows, keep
+
+
+def _orientations(batches, mirror):
+    """Split a ray only if its requested orders need both orientations."""
+    for spec, parent, rows, keep in batches:
+        reflected = mirror[rows]
+        if keep.shape[1] > 1:
+            both = (keep & reflected).any(axis=1) & (keep & ~reflected).any(axis=1)
+            if both.any():
+                yield spec, parent, rows[both], keep[both] & reflected[both], -1.
+                keep[both] &= ~reflected[both]
+        yield spec, parent, rows, keep, np.where((keep & reflected).any(axis=1), -1., 1.)
+
+
 def _solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
                    norm, signedStep, orders, polarizations, ucl, groupSize,
-                   k, depth, thickness, coating, blazeAngles):
+                   k, depth, thickness, coating, blazeAngles, autoTruncation=False):
     # A film of the same material simply translates the whole grating.
     # Keep its phase shift, but skip propagation through an artificial interface.
     if thickness and not np.any(coating):
         thickness = 0.
     film = thickness if thickness and not np.array_equal(contrast, coating) else 0.
-    if blazeAngles is None:
-        count, _ = _SIZES[solver]
-        pivot = bool(np.isinf(depth))
-        mask, weights, _ = _projection(solver, truncation, aspect, pivot)
-        spectrum = (_tm_projection(solver, truncation, aspect, pivot)
-                    if 1 in polarizations else None)
-    else:
+    if blazeAngles is not None:
         from .grating_blazed import solve_blazed
     harmonic = orders*np.sign(signedStep[:, None]).astype(int)
     shift = orders*signedStep[:, None]
@@ -336,36 +404,37 @@ def _solve_reduced(solver, truncation, aspect, contrast, normal, tangent,
     # Reverse the Fourier indices for positive harmonics. Pair the specular
     # wave with the orders on the side of decreasing tangential wave number.
     mirror = (harmonic > 0) | ((harmonic == 0) & (tangent[:, None] < 0))
-    for reflected in (False, True):
-        keep = active & (mirror == reflected)
-        rows = np.flatnonzero(keep.any(axis=1))
-        if not rows.size:
-            continue
-        step = abs(signedStep[rows])
-        if reflected:
-            step = -step
-        selected = np.where(keep[rows], abs(harmonic[rows]), 0)
+    batches = _basis_groups(solver, truncation, autoTruncation, aspect, blazeAngles,
+                            normal, tangent, signedStep, harmonic, contrast,
+                            coating if film else None, active)
+    for spec, parent, rows, keep, direction in _orientations(batches, mirror):
+        selected = np.where(keep, abs(harmonic[rows]), 0)
+        step = direction*abs(signedStep[rows])
         coat = coating[rows] if film else None
         if blazeAngles is not None:
             values, failed = solve_blazed(
-                solver, truncation, blazeAngles, normal[rows], tangent[rows],
+                spec, parent, blazeAngles, normal[rows], tangent[rows],
                 step, contrast[rows], selected, polarizations, ucl, groupSize,
                 coat, k[rows]*film if film else None)
             retry[rows] |= failed
         else:
+            pivot = bool(np.isinf(depth))
+            mask, weights, _ = _projection(spec, parent, aspect, pivot)
+            spectrum = (_tm_projection(spec, parent, aspect, pivot)
+                        if 1 in polarizations else None)
             # Form beta squared in grazing coordinates to preserve float32 precision.
             geometry = normal[rows], -2*tangent[rows]*step, -step**2
             layers = np.isfinite(depth) or film > 0
             if spectrum is not None or layers:
                 geometry += (tangent[rows], step)
             rays = np.column_stack(geometry)
-            args = rays, contrast[rows], selected, count, mask, weights, polarizations, spectrum
+            args = rays, contrast[rows], selected, spec, mask, weights, polarizations, spectrum
             if layers:
                 from .grating_layers import solve_layers
                 values = solve_layers(*args, k[rows], depth, film, coat, ucl, groupSize)
             else:
                 values = _numpy(*args) if ucl is None else _opencl(*args, ucl, groupSize)
-        result[rows] += np.where(keep[rows, None, :], values, 0.)
+        result[rows] += np.where(keep[:, None, :], values, 0.)
 
     # Restore xrt's groove origin and outgoing phase convention.
     if blazeAngles is None:

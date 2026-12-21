@@ -8,6 +8,7 @@ import numpy as np
 from xrt.backends import raycing
 from xrt.backends.raycing import materials as rm, oes as roe
 from xrt.backends.raycing.materials import elemental, grating_blazed, grating_reduced
+from xrt.backends.raycing.materials.grating_basis import reduced_widths
 from xrt.backends.raycing.physconsts import CHBAR
 from xrt.backends.raycing.sources import Beam
 
@@ -170,7 +171,7 @@ class ReducedGratingTests(unittest.TestCase):
                                      for c in inv.call_args_list), 6)
                 np.testing.assert_allclose(p, expected, atol=3e-6, rtol=0)
 
-    def test_auto_selects_one_basis_for_the_requested_orders(self):
+    def test_auto_keeps_minimum_basis_for_weak_coupling(self):
         auto = rm.Grating(substrate=self.substrate, reducedSolver='auto')
         for order, solver in [(0, '8+4+4'), (3, '8+4+4'), (4, '8+4+4'),
                               (7, '8+4+4'), (8, '16+4+4'), (15, '16+4+4')]:
@@ -179,6 +180,11 @@ class ReducedGratingTests(unittest.TestCase):
                 args = dict(self.args, rho=[800., -800., 800., -800.],
                             order=[-order, order, 0, order], polarization=('s', 'p'))
                 scan = np.array(fixed.get_amplitude(500., self.normal, **args))
+                if order >= 8:
+                    # An unrelated high order no longer forces the specular
+                    # column into the one-sided 16-wave basis.
+                    small = rm.Grating(substrate=self.substrate, reducedSolver='8+4+4')
+                    scan[:, 2] = small.get_amplitude(500., self.normal, **dict(args, order=0))
                 np.testing.assert_array_equal(auto.get_amplitude(500., self.normal, **args),
                                               scan)
                 actual = auto.get_amplitude(500., self.normal, calculator=True,
@@ -186,6 +192,47 @@ class ReducedGratingTests(unittest.TestCase):
                 np.testing.assert_allclose(actual, scan.diagonal(axis1=1, axis2=2),
                                            rtol=0, atol=1e-12)
                 self.assertEqual(auto.reducedSolver, 'auto')
+
+    def test_bethe_windows_and_parent_truncation(self):
+        # Same grazing cutoff indices and contrasts as the browser selector.
+        step = np.full(4, .0005)
+        t = 1-step*np.array([.5, 1.5, 5., 10.])
+        z = np.sqrt(1-t*t)
+        order = np.full((4, 1), -1)
+        strength = np.full(4, abs(.0045+.0001j))
+        width = reduced_widths(z, t, step, order, strength, .5, None)
+        np.testing.assert_array_equal(width[:, 0], [8, 12, 16, 16])
+        mirrored = reduced_widths(z, -t, step, -order, strength, .5, None)
+        np.testing.assert_array_equal(mirrored, width)
+        angles = np.deg2rad([1.5, 6.])
+        cases = [(25, True, 28, 19), (25, False, 28, 25),
+                 (10, False, 12, 10), (8, False, 8, 8)]
+        for truncation, automatic, count, parent in cases:
+            batches = grating_reduced._basis_groups(
+                'auto', truncation, automatic, None, angles, z, t, step,
+                order, strength, None, np.array([[False], [False], [False], [True]]))
+            (spec, n, _, _), = batches
+            self.assertEqual((spec.count, n), (count, parent))
+            _, _, basis, (_, p) = grating_blazed._geometry(spec, n, *angles)
+            projected = basis.T @ (np.arange(-n, n+1)[:, None]*basis)
+            np.testing.assert_allclose(projected, np.diag(p), atol=1e-12)
+            np.testing.assert_array_equal(spec.orders[:8], -np.arange(8))
+
+    def test_bethe_mixed_requests_match_individual_calls(self):
+        g = rm.Grating(substrate='Au', reducedSolver='auto')
+        energy = np.array([200., 1000., 1245., 1000., 500.])
+        normal = np.sin(np.deg2rad([2., 3.475, 3., 4.25, 2.]))
+        rho = np.array([1200., 400., -400., 600., 800.])
+        orders = np.array([0, -1, 1, -1, -7])
+        for profile in (dict(aspect=.5, depth=15e-6),
+                        dict(blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.))):
+            args = dict(E=energy, beamInDotNormal=normal, rho=rho, **profile)
+            scan = np.asarray(g.get_amplitude(order=orders, **args))
+            single = np.stack([g.get_amplitude(order=m, **args) for m in orders], axis=1)
+            np.testing.assert_allclose(scan, single, atol=1e-11, rtol=0)
+            selected = g.get_amplitude(order=orders, perRay=True, **args)
+            np.testing.assert_allclose(selected, scan.diagonal(axis1=1, axis2=2),
+                                       atol=1e-11, rtol=0)
 
     def test_larger_solver_limits(self):
         for solver, minimum, highest in [('8+4+4', 8, 7), ('16+4+4', 15, 15)]:
@@ -490,7 +537,7 @@ class ReducedGratingTests(unittest.TestCase):
             np.testing.assert_allclose(actual[i], expected, atol=1e-10, rtol=0)
 
     def test_blazed_retry_only_failed_rays(self):
-        g = rm.Grating(substrate=self.substrate, reducedSolver='auto')
+        g = rm.Grating(substrate=self.substrate, reducedSolver='8+4+4')
         args = dict(rho=800., order=-1, blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.))
         # At 5 degrees and 750 eV the rotated sign picks the wrong mode count.
         # Substitute known amplitudes to check the subset and scatter operation.

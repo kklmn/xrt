@@ -15,6 +15,8 @@ import numpy as np
 # Rotate before taking the matrix sign to separate propagating and decaying
 # modes. The tilted facets displace evanescent roots off the imaginary axis.
 _ROTATION = np.exp(-1j*np.deg2rad(70.))
+# Expanded facet spectra can put a mode across the -70 degree split.
+_EXPANDED_ROTATION = np.exp(-1j*np.deg2rad(80.))
 # The sign should have n positive and n negative eigenvalues. A misplaced
 # mode changes its trace by 2. Leave room for roundoff and incomplete convergence.
 _TRACE_TOLERANCE = 1e-2
@@ -28,12 +30,13 @@ _MAX_SIGN_STEPS = 20
 
 @lru_cache(maxsize=16)
 def _geometry(solver, truncation, blaze, antiblaze):
-    from .grating_reduced import _projection, _SIZES
+    from .grating_reduced import _Basis, _projection, _SIZES
 
     front, back = np.tan([blaze, antiblaze])
     a = front/(front+back)  # horizontal fraction of the antiblaze
     height = a*back  # groove depth / period
-    mask, _, basis = _projection(solver, truncation, a)
+    spec = _Basis(*_SIZES[solver]) if isinstance(solver, str) else solver
+    mask, _, basis = _projection(spec, truncation, a)
     modes = np.arange(-truncation, truncation+1)
     # Center the antiblaze so that the slope and all projections are real.
     # For the unprojected mask F, F[j-p]/(j-p) at j != p is proportional to
@@ -45,7 +48,7 @@ def _geometry(solver, truncation, blaze, antiblaze):
     # the last column. Eliminate the explicit quartet containing order zero
     # first, then the remaining explicit orders and finally the auxiliaries
     # in increasing order of |p|.
-    count, _ = _SIZES[solver]
+    count = spec.count
     aux = basis[:, count:]
     p, vectors = np.linalg.eigh(aux.T @ (modes[:, None]*aux))
     order = np.argsort(abs(p))
@@ -54,7 +57,7 @@ def _geometry(solver, truncation, blaze, antiblaze):
     rotation = rotation[:, ::-1]
     basis = basis @ rotation
     mask = rotation.T @ mask @ rotation
-    p = np.r_[-np.arange(count), p[order]][::-1]
+    p = np.r_[spec.orders, p[order]][::-1]
     eye = np.eye(len(mask))
     slope = front*eye - (front+back)*mask
     c = np.linalg.inv(eye + slope @ slope)
@@ -137,7 +140,7 @@ def _matrix_sign(z, inverse):
     return z, failed
 
 
-def _admittance(coeffs, normal, tangent, step, chi, sign):
+def _admittance(coeffs, normal, tangent, step, chi, sign, rotation=_ROTATION):
     """Select the outgoing subspace with (I +/- sign(Z))/2."""
     z, scale = _operator(coeffs, normal, tangent, step, chi)
     n = z.shape[-1]//2
@@ -149,7 +152,7 @@ def _admittance(coeffs, normal, tangent, step, chi, sign):
     valid = ~failed
     if valid.any():
         z[valid], failed[valid] = _matrix_sign(
-            z[valid]*_ROTATION, inverse[valid]*_ROTATION.conjugate())
+            z[valid]*rotation, inverse[valid]*rotation.conjugate())
 
     # Solve for W/U using the right block column of the outgoing projector.
     valid = ~failed
@@ -205,7 +208,7 @@ def _facets(q, t, a, height):
     return a*back + (1-a)*front, height*(front-back)
 
 
-def _numpy(rays, contrast, selected, geometry, polarizations, coating, length):
+def _numpy(rays, contrast, selected, geometry, polarizations, coating, length, rotation):
     a, height, basis, coeffs = geometry
     modes = np.arange(len(basis)) - len(basis)//2
     n = basis.shape[1]
@@ -218,8 +221,8 @@ def _numpy(rays, contrast, selected, geometry, polarizations, coating, length):
         normal, tangent, step = rays[block].T
         chi = contrast[block]
         try:
-            top, badTop = _admittance(coeffs, normal, tangent, step, 0., 1)
-            sub, badSub = _admittance(coeffs, normal, tangent, step, chi, -1)
+            top, badTop = _admittance(coeffs, normal, tangent, step, 0., 1, rotation)
+            sub, badSub = _admittance(coeffs, normal, tangent, step, chi, -1, rotation)
             if coating is not None:
                 film = _film(coeffs, normal, tangent, step, coating[block], length[block])
         except np.linalg.LinAlgError:
@@ -264,7 +267,7 @@ def _numpy(rays, contrast, selected, geometry, polarizations, coating, length):
     return result, failed
 
 
-def _opencl(rays, contrast, selected, geometry, polarizations, coating, length,
+def _opencl(rays, contrast, selected, geometry, polarizations, coating, length, rotation,
             ucl, groupSize):
     real, cmplx = ucl.cl_precisionF, ucl.cl_precisionC
     a, height, basis, coeffs = geometry
@@ -288,10 +291,14 @@ def _opencl(rays, contrast, selected, geometry, polarizations, coating, length,
         compactMatch = packed + (2*n+3) + 2*n + 3*modes
         saved = system
     dims = [np.int32(i) for i in (n, modes, orders, polarizations[0], len(polarizations))]
+    # Spill the active triangle as well if even the compact sweep is too
+    # large. Only pivot rows and boundary vectors then need local storage.
+    pivot = (2*n if coating is not None else n) + 3
+    local = max(16*n+16, pivot+2*n+3*modes)
     blocks, projectedOrders = coeffs
     tolerance = _SIGN_TOLERANCE_FP32 if real == np.float32 else _SIGN_TOLERANCE
     constants = [real(v) for v in (a, height, np.linalg.norm(blocks[0]),
-                                   _ROTATION.real, _ROTATION.imag, _TRACE_TOLERANCE,
+                                   rotation.real, rotation.imag, _TRACE_TOLERANCE,
                                    tolerance)]
     output = np.zeros((len(rays), len(polarizations), orders), dtype=cmplx)
     status = np.zeros(len(rays), np.int32)
@@ -306,8 +313,11 @@ def _opencl(rays, contrast, selected, geometry, polarizations, coating, length,
         workGroupSize=groupSize, workGroupSizeHint=n*n,
         scratchBytesPerPoint=surfaces*size,
         localMemoryBytes=max(sweep+packed, match)*size,
-        localMemoryFallback=(dims + [np.int32(1)] + constants,
-                             (surfaces+saved)*size, max(sweep, compactMatch)*size))
+        localMemoryFallback=[
+            (dims + [np.int32(1)] + constants,
+             (surfaces+saved)*size, max(sweep, compactMatch)*size),
+            (dims + [np.int32(2)] + constants,
+             (surfaces+saved+packed)*size, local*size)])
     if isinstance(reply[0], str) and reply[0] == 'ERROR':
         raise RuntimeError(reply[1])
     return reply[0].reshape(output.shape), reply[1] != 0
@@ -318,7 +328,8 @@ def solve_blazed(solver, truncation, angles, normal, tangent, step, contrast,
     geometry = _geometry(solver, truncation, *angles)
     a, height = geometry[:2]
     rays = np.column_stack((normal, tangent, step))
-    args = rays, contrast, selected, geometry, polarizations, coating, length
+    rotation = _EXPANDED_ROTATION if getattr(solver, 'opposite', 0) else _ROTATION
+    args = rays, contrast, selected, geometry, polarizations, coating, length, rotation
     values, failed = _numpy(*args) if ucl is None else _opencl(*args, ucl, groupSize)
     shift = -selected*step[:, None]
     beta = np.sqrt(normal[:, None]**2 - shift*(2*tangent[:, None]+shift))

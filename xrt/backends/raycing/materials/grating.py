@@ -48,15 +48,26 @@ def _pack_tangent_projections(tangents, laminar, cotBlaze, cotAntiblaze):
 class GratingDiffraction:
     """Shared geometry and order selection for profiled grating materials."""
 
-    def _set_grating_parameters(self, truncation, openCLWorkGroupSize):
-        self.truncation = index(truncation)
-        if self.truncation < 1:
-            raise ValueError('truncation must be positive')
+    def _set_grating_parameters(self, truncation, openCLWorkGroupSize, default):
+        self._defaultTruncation = default
+        self.truncation = truncation
         if openCLWorkGroupSize not in (None, 'auto'):
             openCLWorkGroupSize = index(openCLWorkGroupSize)
             if openCLWorkGroupSize <= 0:
                 raise ValueError('openCLWorkGroupSize must be positive')
         self.openCLWorkGroupSize = openCLWorkGroupSize or 'auto'
+
+    @property
+    def truncation(self):
+        return self._defaultTruncation if self._truncation is None else self._truncation
+
+    @truncation.setter
+    def truncation(self, value):
+        if value is not None:
+            value = index(value)
+            if value < 1:
+                raise ValueError('truncation must be positive')
+        self._truncation = value
 
     @property
     def geom(self):
@@ -257,7 +268,8 @@ class GratingDiffraction:
                 polarizations, ucl if useOpenCL else None, self.openCLWorkGroupSize,
                 blazeAngles=(blaze, antiblaze) if blazed else None,
                 k=k, depth=depth*1e7 if laminar else None, thickness=cThickness,
-                coating=nc**2-1 if cThickness else None)
+                coating=nc**2-1 if cThickness else None,
+                autoTruncation=self._truncation is None)
             if roughness:
                 nSurface = nc if cThickness else ns
                 normalIndex = np.sqrt(nSurface**2 - sinAlpha**2).real
@@ -425,7 +437,8 @@ class Grating(GratingDiffraction, Coated):
 
         *truncation*: int or None
             Retain Fourier orders from -truncation to +truncation.
-            None selects 25 for reduced solvers and 15 for the full solver.
+            None selects 15 for the full solver and 25 for reduced solvers
+            (19 for the widest automatic blazed projection).
 
         *integrationTolerance*: float
             Relative and absolute tolerance of the RK45 solver for finite
@@ -438,11 +451,14 @@ class Grating(GratingDiffraction, Coated):
             The first number counts the explicit orders
             including order zero. The remaining blocks are auxiliary fields.
 
-            'auto' selects '8+4+4' for maximum absolute orders 0–7 and
-            '16+4+4' for 8–15. All rays in one call share the selected
-            basis. Specify a fixed size for consistent amplitudes across
-            calls with different order sets. The smaller '4+4+4' is
-            available explicitly for orders up to magnitude 3.
+            'auto' uses a Bethe coupling estimate per ray and requested
+            order. For magnitudes 0–7 the first eight
+            explicit waves are retained and the window can grow on both
+            sides of incidence to 16 waves for laminar or 28 for blazed
+            profiles, plus eight auxiliary fields. Orders 8–15 use the
+            one-sided '16+4+4'. Explicit truncation limits the available
+            space. Choose a fixed basis to check convergence. The smaller
+            '4+4+4' is available explicitly for orders up to magnitude 3.
             '4+4+4', '8+4+4' and '16+4+4' require Fourier truncations of
             at least 6, 8 and 15 respectively. Semi-infinite laminar gratings
             share the last two TE inverse sweeps with the TM iteration.
@@ -484,9 +500,8 @@ class Grating(GratingDiffraction, Coated):
             geom=geom, substThickness=substThickness,
             surfaceRoughness=surfaceRoughness, substRoughness=substRoughness,
             name=name, **kwargs)
-        if truncation is None:
-            truncation = 15 if reducedSolver is None else 25
-        self._set_grating_parameters(truncation, openCLWorkGroupSize)
+        self._set_grating_parameters(truncation, openCLWorkGroupSize,
+                                     15 if reducedSolver is None else 25)
         self.integrationTolerance = float(integrationTolerance)
         if reducedSolver is not None and reducedSolver not in REDUCED_SOLVERS:
             raise ValueError(f'reducedSolver must be None or one of {REDUCED_SOLVERS}')
@@ -922,7 +937,7 @@ class MultilayerGrating(GratingDiffraction, Multilayer):
     hiddenParams = Multilayer.hiddenParams | {'idThickness', 'ridge', 'repeats'}
 
     def __init__(self, substrate=None, ridge=None, groove=None, repeats=None,
-                 preset='coated', truncation=7, openCLWorkGroupSize='auto',
+                 preset='coated', truncation=None, openCLWorkGroupSize='auto',
                  name='', geom='reflected', substThickness=None,
                  tLayer=None, tThickness=0., bLayer=None, bThickness=0.,
                  nPairs=1, grooveRepeats=None, **kwargs):
@@ -959,7 +974,12 @@ class MultilayerGrating(GratingDiffraction, Multilayer):
 
         *truncation*
             Keep every Fourier order from -truncation to +truncation, including
-            evanescent waves. Check convergence for each geometry.
+            evanescent waves. With None, select ±7, ±8, ±9, ±11 or ±15 per
+            ray and order for the three bilayer presets using omitted
+            coupling and proximity to a Bragg peak. Lossless stacks share
+            the widest prediction across both beams and all orders. Custom
+            stacks default to ±7. An integer fixes the range for all rays.
+            Check convergence for each geometry.
 
         Example for 50 Cr/C pairs with a 7.5 nm substrate step::
 
@@ -1020,8 +1040,7 @@ class MultilayerGrating(GratingDiffraction, Multilayer):
                          bLayer=resolve(bLayer), bThickness=bThickness,
                          nPairs=nPairs, substrate=resolve(substrate), name=name,
                          geom=geom, substThickness=substThickness, **kwargs)
-        self._set_grating_parameters(7 if truncation is None else truncation,
-                                     openCLWorkGroupSize)
+        self._set_grating_parameters(truncation, openCLWorkGroupSize, 7)
         self.preset = preset
         self.grooveRepeats = grooveRepeats
         if preset == 'checkerboard' and (

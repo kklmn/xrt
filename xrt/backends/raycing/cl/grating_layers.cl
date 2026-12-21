@@ -19,7 +19,8 @@ static void layer_product(int n, __local const reduced_complex *a,
 // grating_layers._propagate. A and the load Y may live in device scratch
 // on devices with limited local memory. The products and sweeps stay local.
 static int layer_propagate(
-        int n, int count, int modes, int tm, int compact, reduced_real length,
+        int n, int count, int modes, int tm, int compact, int maxPoleDoublings,
+        reduced_real length,
         reduced_complex land, reduced_complex groove,
         __global const reduced_real *rays, __global const reduced_real *mask,
         __global const reduced_real *spectrum, __local const reduced_complex *d,
@@ -139,9 +140,8 @@ static int layer_propagate(
                     atomic_or(pole, 1);
             barrier(CLK_LOCAL_MEM_FENCE);
             if (*pole) {
-                // Bound the work at 64 matches. For earlier poles the host
-                // retries this ray in double precision.
-                if (steps-step > 6)
+                // Bound the number of matches before a double precision retry.
+                if (steps-step > maxPoleDoublings)
                     return 0;
                 repeats = 1 << (steps-step);
                 step = steps-1;
@@ -173,7 +173,8 @@ static int layer_propagate(
 }
 
 __kernel void get_amplitude_grating_layers(
-        int n, int count, int modes, int orders, int firstPol, int pols, int compact,
+        int n, int count, int direct, int modes, int orders, int firstPol, int pols,
+        int maxPoleDoublings, int compact,
         reduced_real depth, reduced_real thickness, reduced_real minRatio,
         __global const reduced_real *rays, __global const reduced_complex *materials,
         __global const int *selected, __global const reduced_real *mask,
@@ -204,7 +205,7 @@ __kernel void get_amplitude_grating_layers(
     if (infinite) {
         // Only the coating remains above the patterned half-space. Compute
         // both loads once and keep the TM root until TE propagation ends.
-        layer_project(count, aux, modes, 1, rays, weights, cmp0, column, projected);
+        layer_project(count, direct, aux, modes, 1, rays, weights, cmp0, column, projected);
         reduced_roots(n, count, modes, compact, minRatio, rays[6], substrate,
                       rays, mask, coupled ? spectrum : 0, projected, work, adj, column, saved);
     }
@@ -220,9 +221,9 @@ __kernel void get_amplitude_grating_layers(
             }
             barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE);
             if (pol) // The previous surface match replaced D with vacuum.
-                layer_project(count, aux, modes, 1, rays, weights, cmp0, column, projected);
+                layer_project(count, direct, aux, modes, 1, rays, weights, cmp0, column, projected);
         } else {
-            layer_project(count, aux, modes, 0, rays, weights, substrate, column, projected);
+            layer_project(count, direct, aux, modes, 0, rays, weights, substrate, column, projected);
             for (int p = lane; p < nn; p += lanes) {
                 reduced_complex b = layer_entry(p/n, p%n, count, aux, projected);
                 reduced_complex load = tm ? div_c(b, cmp1+substrate) : b;
@@ -230,7 +231,7 @@ __kernel void get_amplitude_grating_layers(
                 else y[p] = load;
             }
             barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE);
-            layer_project(count, aux, modes, 1, rays, weights, cmp0, column, projected);
+            layer_project(count, direct, aux, modes, 1, rays, weights, cmp0, column, projected);
         }
 
         // From the substrate to vacuum, as in grating_layers._layers.
@@ -248,7 +249,7 @@ __kernel void get_amplitude_grating_layers(
                 groove = cmp0;
             }
             if (width > 0 && !layer_propagate(
-                    n, count, modes, tm, compact, width*rays[5], land, groove,
+                    n, count, modes, tm, compact, maxPoleDoublings, width*rays[5], land, groove,
                     rays, mask, spectrum, projected, e, first, second,
                     adj, column, a, y, saved)) {
                 for (int j = lane; j < orders*pols; j += lanes)
@@ -261,7 +262,7 @@ __kernel void get_amplitude_grating_layers(
                 e[p] = saved[nn+p];
             barrier(CLK_LOCAL_MEM_FENCE);
         }
-        layer_project(count, aux, modes, 0, rays, weights, cmp0, column, projected);
+        layer_project(count, direct, aux, modes, 0, rays, weights, cmp0, column, projected);
         reduced_match(n, count, orders, rays[0], compact ? e : y, projected,
                       first, second, adj, column, selected, output+pol*orders);
     }

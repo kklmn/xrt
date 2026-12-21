@@ -441,6 +441,11 @@ class XRT_CL(object):
                     for program, device in zip(self.cl_program, devices)
                     for name in kernelNames]
         groupInfo = cl.kernel_work_group_info
+        # One (scalars, scratch, local) tuple, or a sequence of layouts
+        # in preference order. Make this choice on the executing host.
+        fallbacks = localMemoryFallback or ()
+        if len(fallbacks) == 3 and not isinstance(fallbacks[1], (tuple, list)):
+            fallbacks = (fallbacks,)
         needsLocalMemory = localMemoryBytes or localMemoryBytesPerWorkItem
         if needsLocalMemory:
             availableLocal = min(
@@ -453,8 +458,8 @@ class XRT_CL(object):
             for kernel, device in launches)
         if localMemoryBytesPerWorkItem:
             minimumLocal = localMemoryBytes
-            if localMemoryFallback is not None:
-                minimumLocal = min(minimumLocal, localMemoryFallback[2])
+            for _, _, required in fallbacks:
+                minimumLocal = min(minimumLocal, required)
             maxGroupSize = min(maxGroupSize,
                                (availableLocal-minimumLocal)//localMemoryBytesPerWorkItem)
         if workGroupSize == 'auto':
@@ -470,12 +475,12 @@ class XRT_CL(object):
 
         if needsLocalMemory:
             groupLocalBytes = workGroupSize * localMemoryBytesPerWorkItem
+            for layout in fallbacks:
+                if localMemoryBytes + groupLocalBytes <= availableLocal:
+                    break
+                scalarArgs, scratchBytesPerPoint, localMemoryBytes = layout
             if localMemoryBytes + groupLocalBytes > availableLocal:
-                if localMemoryFallback is not None:
-                    scalarArgs, scratchBytesPerPoint, localMemoryBytes = (
-                        localMemoryFallback)
-                if localMemoryBytes + groupLocalBytes > availableLocal:
-                    raise ValueError(f'{kernelName} exceeds OpenCL local memory')
+                raise ValueError(f'{kernelName} exceeds OpenCL local memory')
 
         pointBytes = [np.asarray(arg).nbytes // dimension
                       for args in (slicedROArgs, slicedRWArgs)
@@ -548,7 +553,8 @@ class XRT_CL(object):
         localMemoryBytesPerWorkItem adds a separate local buffer sized
         after choosing the group size. If the local memory request does not fit,
         localMemoryFallback can supply alternate scalar arguments, scratch
-        bytes per point, and dynamic local memory bytes.
+        bytes per point, and dynamic local memory bytes. For more than
+        one fallback, supply a list of such tuples in preference order.
         """
 
         if self.useZMQ:

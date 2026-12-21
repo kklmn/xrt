@@ -104,7 +104,7 @@ static inline void reduced_match(
 // Project the diagonal beta, beta^2 or substrate admittance into a
 // physical diagonal and a dense auxiliary block.
 static void layer_project(
-        int count, int aux, int modes, int squared,
+        int count, int direct, int aux, int modes, int squared,
         __global const reduced_real *rays, __global const reduced_real *weights,
         reduced_complex chi, __local reduced_complex *beta,
         __local reduced_complex *projected)
@@ -124,9 +124,11 @@ static void layer_project(
     }
     barrier(CLK_LOCAL_MEM_FENCE);
     for (int p = lane; p < count+aux*aux; p += lanes) {
-        if (p < count)
-            projected[p] = beta[modes/2-p];
-        else {
+        if (p < count) {
+            // Explicit waves are ordered 0, -1, ..., 1-direct, +1, +2, ...
+            int m = p < direct ? -p : p-direct+1;
+            projected[p] = beta[modes/2+m];
+        } else {
             // Signed Fourier terms can nearly cancel in an auxiliary
             // block at grazing incidence. Compensate the FP32 sum.
             reduced_complex sum = cmp0, correction = cmp0;
@@ -489,7 +491,7 @@ REDUCED_INLINE void reduced_roots(
 }
 
 REDUCED_INLINE void reduced_amplitudes(
-        int n, int physical, int modes, int orders, int compact, reduced_real minRatio,
+        int n, int physical, int direct, int modes, int orders, int compact, reduced_real minRatio,
         __global const reduced_real *rays, reduced_complex chi, __global const int *selected,
         __global const reduced_real *land, __global const reduced_real *weights,
         __global reduced_complex *amplitudes, __local reduced_complex *work,
@@ -502,10 +504,10 @@ REDUCED_INLINE void reduced_amplitudes(
     __local reduced_complex *projected = work+(compact ? 3 : 3+roots)*nn;
     __local reduced_complex *adj = projected+physical+aux*aux;
     __local reduced_complex *column = adj+16;
-    layer_project(physical, aux, modes, 1, rays, weights, cmp0, column, projected);
+    layer_project(physical, direct, aux, modes, 1, rays, weights, cmp0, column, projected);
     reduced_roots(n, physical, modes, compact, minRatio, rays[spectrum ? 5 : 3],
                   chi, rays, land, spectrum, projected, work, adj, column, saved);
-    layer_project(physical, aux, modes, 0, rays, weights, cmp0, column, projected);
+    layer_project(physical, direct, aux, modes, 0, rays, weights, cmp0, column, projected);
 
     for (int tm = !outputTE; tm <= (spectrum != 0); ++tm) {
         __local reduced_complex *root = work;
@@ -522,7 +524,7 @@ REDUCED_INLINE void reduced_amplitudes(
 }
 
 __kernel void get_amplitude_grating_reduced_te(
-        const int n, const int physicalCount, const int modeCount,
+        const int n, const int physicalCount, const int direct, const int modeCount,
         const int orderCount, const int compact, reduced_real minRatio,
         __global const reduced_real *rays,
         __global const reduced_complex *contrast,
@@ -533,13 +535,13 @@ __kernel void get_amplitude_grating_reduced_te(
         __global reduced_complex *saved, __local reduced_complex *work)
 {
     int ray = get_group_id(0);
-    reduced_amplitudes(n, physicalCount, modeCount, orderCount, compact, minRatio,
+    reduced_amplitudes(n, physicalCount, direct, modeCount, orderCount, compact, minRatio,
                        rays + 4*ray, contrast[ray], selected + ray*orderCount, land, weights,
                        amplitudes + ray*orderCount, work, saved, 1, 0);
 }
 
 __kernel void get_amplitude_grating_reduced_sp(
-        const int n, const int physicalCount, const int modeCount,
+        const int n, const int physicalCount, const int direct, const int modeCount,
         const int orderCount, const int compact, reduced_real minRatio,
         const int polCount,
         __global const reduced_real *rays,
@@ -552,7 +554,7 @@ __kernel void get_amplitude_grating_reduced_sp(
         __global reduced_complex *saved, __local reduced_complex *work)
 {
     int ray = get_group_id(0);
-    reduced_amplitudes(n, physicalCount, modeCount, orderCount, compact, minRatio,
+    reduced_amplitudes(n, physicalCount, direct, modeCount, orderCount, compact, minRatio,
                        rays + 6*ray, contrast[ray], selected + ray*orderCount, land, weights,
                        amplitudes + ray*orderCount*polCount, work, saved, polCount == 2, spectrum);
 }
