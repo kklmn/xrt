@@ -449,7 +449,7 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
                                                 scratchBytesPerPoint=scratch))
 
         for solver, count, physical in [('4+4+4', 4, 4), ('auto', 4, 8),
-                                        ('auto', 8, 8), ('auto', 16, 16)]:
+                                        ('auto', 8, 8), ('16+4+4', 16, 16)]:
             g = rm.Grating(substrate=substrate, reducedSolver=solver, openCLWorkGroupSize=17)
             args = dict(rho=800., depth=np.inf, aspect=0.6, order=-np.arange(count))
             reference = np.array(g.get_amplitude(energies, normal, **args))
@@ -457,7 +457,7 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
                     patch.object(self.ucl, 'run_parallel', wraps=self.ucl.run_parallel) as run:
                 actual = g.get_amplitude(energies, normal, ucl=self.ucl, **args)
                 run.assert_called_once()
-                self.assertEqual(run.call_args.args[1][:3], [physical+8, physical, 51])
+                self.assertEqual(run.call_args.args[1][:4], [physical+8, physical, physical, 51])
                 np.testing.assert_allclose(actual, reference, atol=self.atol, rtol=0)
             orders = np.arange(len(energies)) % count
             for pol in [('s',), ('p',), ('s', 'p')]:
@@ -477,7 +477,7 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
                     blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.))
 
         def force_compact(kernel, scalars, *args, **kwargs):
-            fallback, scratch, size = kwargs.pop('localMemoryFallback')
+            fallback, scratch, size = kwargs.pop('localMemoryFallback')[-1]
             return self.ucl.run_parallel_max(
                 kernel, fallback, *args, **dict(kwargs, localMemoryBytes=size,
                                                 scratchBytesPerPoint=scratch))
@@ -490,9 +490,13 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
                     self.ucl, 'run_parallel', wraps=self.ucl.run_parallel) as launch:
                 expected = np.array(g.get_amplitude(energy, normal, order=orders, **args))
                 actual = g.get_amplitude(energy, normal, order=orders, ucl=self.ucl, **args)
-                launch.assert_called_once()
-                self.assertEqual(launch.call_args.args[0],
-                                 'get_amplitude_grating_blazed_reduced')
+                sizes = [call.args[1][0] for call in launch.call_args_list]
+                if solver == 'auto':
+                    self.assertGreater(len(set(sizes)), 1)
+                else:
+                    launch.assert_called_once()
+                for call in launch.call_args_list:
+                    self.assertEqual(call.args[0], 'get_amplitude_grating_blazed_reduced')
                 np.testing.assert_allclose(actual, expected, atol=self.atol, rtol=0)
             choice = np.arange(len(energy)) % count
             for pol in ('s', 'p'):
@@ -503,9 +507,34 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
                     ref = expected['sp'.index(pol), choice, np.arange(len(choice))]
                     np.testing.assert_allclose(actual, (ref, ref), atol=self.atol, rtol=0)
 
+    def test_bethe_opencl_windows(self):
+        # Include a 28+4+4 projection. Its FP64 triangle alone exceeds
+        # 32 KiB. Exercise the device-selected and fully spilled layouts.
+        energy = np.array([200., 500., 1000., 1245., 1000., 1500., 4000.])
+        args = dict(E=energy, beamInDotNormal=np.sin(np.deg2rad(
+            [2., 2., 3.475, 3., 4.25, 5., 5.])), order=-1,
+            rho=[1200., 800., 400., 400., 600., 400., 400.])
+        gold = rm.Material('Au', rho=19.32, table='Chantler total')
+        bare = rm.Grating(substrate=gold, reducedSolver='auto')
+        coated = rm.Grating(substrate='Si', coating=gold, cThickness=50., reducedSolver='auto')
+        facets = dict(blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.))
+        for material, profile in [(bare, facets), (coated, facets),
+                                  (bare, dict(aspect=.5, depth=15e-6)),
+                                  (bare, dict(aspect=.5, depth=np.inf))]:
+            with self.subTest(profile=profile, coating=material.cThickness):
+                reference = material.get_amplitude(**args, **profile)
+                with patch.object(self.ucl, 'run_parallel', wraps=self.ucl.run_parallel) as run:
+                    actual = material.get_amplitude(**args, **profile, ucl=self.ucl)
+                sizes = {call.args[1][0] for call in run.call_args_list}
+                self.assertEqual(sizes, {16, 20, 28, 36} if profile is facets else {16, 20})
+                self.assertEqual(sum(c.kwargs['dimension'] for c in run.call_args_list),
+                                 len(energy))
+                np.testing.assert_allclose(actual, reference, atol=self.atol, rtol=0)
+
     def test_coated_reduced_profiles_and_compact_workspace(self):
         def force_compact(kernel, scalars, *args, **kwargs):
-            fallback, scratch, size = kwargs.pop('localMemoryFallback')
+            layouts = kwargs.pop('localMemoryFallback')
+            fallback, scratch, size = layouts[0] if isinstance(layouts, list) else layouts
             self.assertLess(size, kwargs['localMemoryBytes'])
             return self.ucl.run_parallel_max(
                 kernel, fallback, *args, **dict(kwargs, localMemoryBytes=size,
@@ -637,7 +666,7 @@ class OpenCLGratingAmplitudeTests(unittest.TestCase):
         self.assertTrue(np.isfinite(steep).all())
 
     def test_blazed_reduced_mixed_rk45_retry(self):
-        g = rm.Grating(substrate=rm.Material('Ni', rho=8.902), reducedSolver='auto')
+        g = rm.Grating(substrate=rm.Material('Ni', rho=8.902), reducedSolver='8+4+4')
         args = dict(rho=800., order=-1, blaze=np.deg2rad(1.5), antiblaze=np.deg2rad(6.))
         # Ordinary convergence, slow convergence near cutoff, wrong mode count.
         energy = np.array([200., 407., 750.])

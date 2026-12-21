@@ -7,6 +7,7 @@ import numpy as np
 from xrt.backends import raycing
 from xrt.backends.raycing import materials as rm, myopencl as mcl, oes as roe
 from xrt.backends.raycing.materials import grating_layers, grating_multilayer
+from xrt.backends.raycing.materials.grating_basis import stack_widths
 from xrt.backends.raycing.physconsts import CHBAR
 from xrt.backends.raycing.sources import Beam
 
@@ -122,6 +123,8 @@ class TestMultilayerGrating(unittest.TestCase):
             explicit = rm.MultilayerGrating(
                 'Si', self.stack, repeats=50, preset='custom',
                 groove=() if name == 'etched' else self.stack)
+            # Compare the two layer plans in exactly the same Fourier space.
+            mg.truncation = explicit.truncation
             expected = explicit.get_amplitude(
                 self.energy, self.z, depth=offset*1e-7, **self.args)
             field = mg.get_amplitude(self.energy, self.z, depth=75e-7, **self.args)
@@ -188,6 +191,43 @@ class TestMultilayerGrating(unittest.TestCase):
         np.testing.assert_allclose(result, expected, atol=1e-12)
         self.assertEqual(result[0][-1], 0.)  # evanescent +1
         self.assertGreater(abs(result[0][0]), 0.)
+
+    def test_bethe_stack_widths(self):
+        # Move the two refracted beams through the first and second Bragg
+        # peaks at fixed order spacing, as in the web predictor checks.
+        step = np.full(4, .0005)
+        t = 1-step*np.array([1., 1., 4., 8.])
+        z = np.sqrt(1-t*t)
+        order = -np.ones((4, 1), int)
+        bottom = np.full(4, .0002+0j)
+        top = np.full(4, .0003+0j)
+        mean = (2*bottom.real+3*top.real)/5
+        k = np.array([0., 1., 1., 2.])*np.pi/(50*np.sqrt(z*z+mean))
+        k[0] = .1
+        args = z, t, step, order, k, .3, bottom, top, 20., 30., 40
+        predicted = stack_widths(*args, etched=False, transmit=False)
+        np.testing.assert_array_equal(predicted[:, 0], [7, 11, 11, 15])
+        k[:] = 1.9
+        top.imag[:] = .003
+        for transmit, width in [(False, 8), (True, 9)]:
+            predicted = stack_widths(*args, etched=True, transmit=transmit)
+            self.assertEqual(predicted[0, 0], width)
+
+    def test_auto_bilayer_matches_fixed_widths(self):
+        mg = rm.MultilayerGrating('Si', self.stack, repeats=50, preset='coated')
+        scan = dict(E=self.energy, beamInDotNormal=self.z, depth=7.5e-6, **self.args)
+        with patch.object(grating_multilayer, '_numpy', wraps=grating_multilayer._numpy) as run:
+            actual = np.array(mg.get_amplitude(**scan))
+        self.assertEqual({len(c.args[5]) for c in run.call_args_list}, {15, 23})
+        selected = mg.get_amplitude(**scan, perRay=True)
+        np.testing.assert_allclose(selected, actual.diagonal(axis1=1, axis2=2), atol=1e-11)
+        mg.truncation = 7
+        narrow = np.array(mg.get_amplitude(**scan))
+        mg.truncation = 11
+        wide = np.array(mg.get_amplitude(**scan))
+        self.assertGreater(np.max(abs(narrow-wide)), 1e-6)
+        np.testing.assert_allclose(np.minimum(abs(actual-narrow), abs(actual-wide)), 0.,
+                                   atol=1e-11)
 
     def test_profiled_rays(self):
         mg = rm.MultilayerGrating(substrate='Si', tLayer='C', tThickness=52.5,

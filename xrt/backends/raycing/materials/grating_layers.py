@@ -50,14 +50,14 @@ def _layers(depth, thickness, substrate, coating):
         yield min(depth, thickness), coating, 0.
 
 
-def _numpy(rays, contrast, selected, count, mask, weights, polarizations, spectrum,
+def _numpy(rays, contrast, selected, spec, mask, weights, polarizations, spectrum,
            k, depth, thickness, coating):
     n = len(mask)
-    aux = n-count
+    count, aux = spec.count, spec.auxiliary
     eye = np.eye(n)
     center = len(weights)//2
     modes = np.arange(-center, center+1)
-    physical = center - np.arange(count)
+    physical = center + spec.orders
     result = np.empty((len(rays), len(polarizations), selected.shape[1]), complex)
     tile = max(1, (4*1024**2)//(n*n*np.dtype(complex).itemsize))
     for start in range(0, len(rays), tile):
@@ -99,20 +99,21 @@ def _numpy(rays, contrast, selected, count, mask, weights, polarizations, spectr
     return result
 
 
-def solve_layers(rays, contrast, selected, count, mask, weights, polarizations, spectrum,
+def solve_layers(rays, contrast, selected, spec, mask, weights, polarizations, spectrum,
                  k, depth, thickness, coating, ucl, groupSize):
     if ucl is None:
-        return _numpy(rays, contrast, selected, count, mask, weights, polarizations,
+        return _numpy(rays, contrast, selected, spec, mask, weights, polarizations,
                       spectrum, k, depth, thickness, coating)
 
     real, cmplx = ucl.cl_precisionF, ucl.cl_precisionC
-    n, modes = len(mask), len(weights)
+    n, modes, count = len(mask), len(weights), spec.count
     size = np.dtype(cmplx).itemsize
     # The compact layout moves A and the incident load to device scratch.
     # Three matrices remain local for the symmetric block sweeps.
     fixed = 3*n*n + count + (n-count)**2 + 16 + max(8*n, modes)
-    dims = [np.int32(v) for v in (n, count, modes, selected.shape[1],
-                                  polarizations[0], len(polarizations))]
+    dims = [np.int32(v) for v in (n, count, spec.direct, modes, selected.shape[1],
+                                  polarizations[0], len(polarizations),
+                                  8 if spec.predicted else 6)]
     params = [real(depth), real(thickness), real(_MIN_RATIO)]
     # A coated half-space initializes both loads before film propagation.
     coupled = int(np.isinf(depth) and spectrum is not None)

@@ -674,9 +674,8 @@ class PlotWidget(CurvePlotWidget):
     def about(self):
         qt.QMessageBox.about(self, 'xrtGrating', __doc__.split('\n\n', 1)[1] +
             '\nEnter orders separated by commas. Use inf for a semi-infinite '
-            'laminar grating with a reduced solver. The automatic Fourier '
-            'truncation is 25 for reduced solvers, 15 for RK45 and finite-base '
-            'laminar gratings, and 7 for multilayers and zone plates. '
+            'laminar grating with a reduced solver. Auto estimates the basis '
+            'for each ray and order from the grating profile and optical constants. '
             'For multilayers enter one repeat from the '
             'substrate to vacuum, e.g. Cr 5, C 5 in nm. '
             'Δφ is the phase of s relative to p, in radians.')
@@ -773,8 +772,12 @@ class PlotWidget(CurvePlotWidget):
         values['Orders'].setToolTip('Comma-separated integers, e.g. 0, -1, -2, -3')
         values['Depth (nm)'].setToolTip('Enter inf for a semi-infinite grating.')
         values['Fourier truncation'].setToolTip(
-            'Auto uses 25 for Reduced, 15 for RK45 and finite-base laminar '
-            'gratings, and 7 for multilayers and zone plates.')
+            'Auto uses 25 for Reduced (19 for the widest blazed basis), '
+            '15 for RK45 and finite-base laminar gratings, 7–15 for bilayer '
+            'presets, and 7 for custom stacks and zone plates.')
+        self.tree_view.indexWidget(values['Basis'].index()).setToolTip(
+            'Auto uses the Bethe estimate for each ray and diffraction order. '
+            'Choose a fixed basis to compare convergence.')
         for side in ('Ridge', 'Groove'):
             values[side+' stack (nm)'].setToolTip(
                 'Bottom to top, e.g. Cr 5, C 5. Use None for an empty stack. '

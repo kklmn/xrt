@@ -155,8 +155,8 @@ def main():
                                f'Could not initialize OpenCL on {targetOpenCL!r}')
 
     if args.reduced_solver:
-        choice = 'auto -> ' if args.reduced_solver == 'auto' else ''
-        backend += f' ({choice}{selected} reduced)'
+        choice = 'per-ray Bethe' if selected == 'auto' else selected
+        backend += f' ({choice} reduced)'
     else:
         backend += ' (RK45)'
     print(f'{args.geometry.capitalize()} {composition} grating, {lineDensity:g} lines/mm, '
