@@ -121,6 +121,23 @@ class BentCrystalTests(unittest.TestCase):
         self.assertEqual(np.shape(empty), (2, 0))
 
     @unittest.skipUnless(mcl.isOpenCL, 'PyOpenCL is unavailable')
+    def test_rk45_default_laue_asymmetry(self):
+        ucl = mcl.XRT_CL('materials.cl', targetOpenCL='auto', precisionOpenCL='auto')
+        if not ucl.cl_ctx:
+            self.skipTest('No OpenCL device')
+        for geometry in ('Laue reflected', 'Laue transmitted'):
+            with self.subTest(geometry=geometry):
+                crystal = crystals.Si(hkl=(1, 1, 1), t=.1, geom=geometry)
+                theta = crystal.get_Bragg_angle(25000.) + np.linspace(-4., 4., 9)*1e-6
+                args = (25000., -np.cos(theta), -np.cos(theta), -np.sin(theta))
+                solve = crystal.get_amplitude_pytte
+                reference = solve(*args, Ry=10000., ucl=ucl, alphaAsym=0.)
+                self.assertGreater(np.max(np.abs(reference)), 0.)
+                for kwargs in ({}, {'alphaAsym': None}):
+                    result = solve(*args, Ry=10000., ucl=ucl, **kwargs)
+                    np.testing.assert_array_equal(result, reference)
+
+    @unittest.skipUnless(mcl.isOpenCL, 'PyOpenCL is unavailable')
     def test_thick_laue_fp32_phase(self):
         ucl = mcl.XRT_CL('materials.cl', targetOpenCL='auto', precisionOpenCL='float32')
         if not ucl.cl_ctx:
