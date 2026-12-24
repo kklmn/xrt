@@ -20,8 +20,9 @@ utilizing the power of modern GPUs. One can use this widget to conveniently
 study the influence of crystal type, bending radius, asymmetry angle, thickness
 and other parameters on reflectivity and compare multiple curves side by side.
 Choose a solver under **Calc Backend**. Use **Clone** to preserve the crystal,
-both bending radii and the scan while comparing the reduced NumPy or OpenCL
-solver with OpenCL RK45. Times exclude OpenCL setup. Flat crystals use the
+both bending radii and the scan while comparing the Strain-Gradient Expansion
+(SGE) on NumPy or OpenCL with OpenCL RK45.
+Times exclude OpenCL setup. Flat crystals use the
 perfect-crystal formula with these backends.
 
 We include the CPU-based PyTTE code [PyTTE1]_ [PyTTE2]_ for reference and
@@ -75,11 +76,11 @@ isOpenCL = mcl.isOpenCL or ':' in targetOpenCL
 
 # Keep solver and precision together in the per-curve backend selector.
 BACKENDS = {
-    'Reduced NumPy': ('get_amplitude_pytte_numpy', None),
+    'SGE NumPy': ('get_amplitude_pytte_numpy', None),
     'RK45 OpenCL FP32': ('get_amplitude_pytte', 'float32'),
-    'Reduced OpenCL FP32': ('get_amplitude_pytte_opencl', 'float32'),
+    'SGE OpenCL FP32': ('get_amplitude_pytte_opencl', 'float32'),
     'RK45 OpenCL FP64': ('get_amplitude_pytte', 'float64'),
-    'Reduced OpenCL FP64': ('get_amplitude_pytte_opencl', 'float64'),
+    'SGE OpenCL FP64': ('get_amplitude_pytte_opencl', 'float64'),
 }
 
 
@@ -181,7 +182,7 @@ class PlotWidget(CurvePlotWidget):
         self.axes.set_xlabel('{0} (µrad)'.format(self.xlabel_base_angle))
 
         self.worker = AmpCalculator()
-        self.allBackends = ['auto', 'pyTTE', 'Reduced NumPy']
+        self.allBackends = ['auto', 'pyTTE', 'SGE NumPy']
         self.isFP64 = False
         if isOpenCL:
             try:
