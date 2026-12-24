@@ -43,14 +43,14 @@ class BentCrystalTests(unittest.TestCase):
     def test_weak_reflection_at_short_radius(self):
         # Si(10,10,0) is particularly sensitive to cancellation in the
         # phase integrals. Reference from the finite-slab Weber solution
-        # with 40 decimal digits, at offsets in microradians.
+        # with 50 decimal digits, at offsets in microradians.
         crystal = rm.CrystalSi(hkl=(10, 10, 0), t=0.1)
         theta = crystal.get_Bragg_angle(20000.) + np.array([-150, -80, -4, 10])*1e-6
         expected = [
-            [0.01351045786-0.02681258091j, 0.05701818079+0.10032102604j,
-             -0.12874015708-0.06490226448j, 0.02305181360-0.00466186754j],
-            [-0.00395814623+0.00818293953j, -0.01783230859-0.03016310962j,
-             0.03926516249+0.01971238701j, -0.00698421169+0.00140643266j]]
+            [0.00750001637+0.06151413854j, -0.11780782338-0.00498175311j,
+             -0.12222587211-0.07096664256j, 0.02100381268-0.00438439192j],
+            [-0.00262478506-0.01857058738j, 0.03582205915+0.00094542468j,
+             0.03725439640+0.02157091338j, -0.00636150651+0.00133060161j]]
         result = crystal.get_amplitude_pytte_numpy(20000., -np.sin(theta), Ry=250.)
         np.testing.assert_allclose(result, expected, rtol=0, atol=5e-8)
 
