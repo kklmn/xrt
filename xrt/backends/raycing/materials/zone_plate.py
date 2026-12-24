@@ -1,7 +1,7 @@
 """Diffraction from a single binary layer on an optional uniform support.
 
 Use the full symmetric Fourier slab as the reference. At normal incidence
-the reduced solver pairs opposite orders. For a diverging beam it keeps
+the RFB solver pairs opposite orders. For a diverging beam it keeps
 the two signs separate and projects each tail onto four auxiliary fields.
 Both solvers match the two faces of the slab.
 All internal lengths are in angstroms.

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Reduced C-method for triangular gratings in classical incidence.
+"""C-method with a reduced Fourier basis (RFB) for triangular gratings.
 
 Translate the height coordinate by the surface profile. The same propagation
 operator then describes s and p in each homogeneous half-space. Only the

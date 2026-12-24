@@ -23,11 +23,11 @@ Set substrateElement and optional coatingElement to elemental symbols
 to use their tabulated densities. Set coatingThicknessNm in nm.
 
 Set reducedSolver to None or pass --rk45 to use the full solver.
-The reduced solvers support finite and infinite laminar depths and use
-the C-method for blazed gratings. Use --depth-nm inf for infinite depth.
-'auto' uses 8+4+4 through order magnitude 7 and 16+4+4
-through 15. RK45 and '4+4' default to s polarization in this benchmark.
-The other reduced solvers default to both polarizations.
+The Reduced Fourier Basis (RFB) method supports finite and infinite laminar
+depths and uses the C-method for blazed gratings. Use --depth-nm inf for
+infinite depth. With 'auto', the Bethe predictor selects the RFB rank for
+each ray and order. RK45 and '4+4' default to s polarization in this benchmark.
+The other RFB configurations default to both polarizations.
 The script then plots the diffraction efficiencies versus photon energy.
 """
 
@@ -49,7 +49,7 @@ targetOpenCL = (0, 0)  # None for NumPy, or select an exact device name or (plat
 precisionOpenCL = 'float32'
 reducedSolver = None  # None, 'auto', '4+4', '4+4+4', '8+4+4' or '16+4+4'.
 gratingGeometry = 'laminar'
-truncation = None  # Use the material default of 25 for reduced solvers and 15 otherwise.
+truncation = None  # Use the material default of 25 for RFB and 15 otherwise.
 integrationTolerance = 1e-5
 polarization = None  # Override with ('s',), ('p',) or ('s', 'p').
 substrateElement = 'Au'
@@ -74,7 +74,7 @@ def main():
     solver.add_argument('--rk45', action='store_true',
                         help='Use RK45 for the full Fourier system.')
     solver.add_argument('--reduced-solver', choices=REDUCED_SOLVERS,
-                        help='Use the reduced laminar or blazed solver.')
+                        help='Use RFB for laminar or blazed gratings.')
     parser.add_argument('--max-order', type=int,
                         help='Scan from order 0 to the negative of this magnitude.')
     parser.add_argument('--truncation', type=int, default=truncation)
@@ -156,7 +156,7 @@ def main():
 
     if args.reduced_solver:
         choice = 'per-ray Bethe' if selected == 'auto' else selected
-        backend += f' ({choice} reduced)'
+        backend += f' (RFB {choice})'
     else:
         backend += ' (RK45)'
     print(f'{args.geometry.capitalize()} {composition} grating, {lineDensity:g} lines/mm, '

@@ -171,7 +171,7 @@ class GratingDiffraction:
             if (blazed and max(blaze, antiblaze) > _FP32_FACET_LIMIT
                     and useOpenCL and ucl.cl_precisionF == np.float32):
                 warnings.warn(
-                    'Reduced FP32 diffraction may lose accuracy for blaze or antiblaze '
+                    'RFB FP32 diffraction may lose accuracy for blaze or antiblaze '
                     'angles above 6 degrees. Check against FP64 or RK45.',
                     RuntimeWarning, stacklevel=2)
             if self.reducedSolver == '4+4' and polarizations != (0,):
@@ -278,11 +278,11 @@ class GratingDiffraction:
             if not retry.any() or (laminar and (depth == 0 or np.isinf(depth))):
                 # RK45 requires a nonzero finite relief.
                 if retry.any():
-                    unresolved(rays[retry], f'reduced solver {solver} failed at depth {depth}')
+                    unresolved(rays[retry], f'RFB {solver} failed at depth {depth}')
                 amplitudes[:, :, rays] = values.transpose(1, 2, 0)
                 return result()
 
-            # Retain successful reduced rays. The usual RK45 dispatch,
+            # Retain successful RFB results. The usual RK45 dispatch,
             # including device selection and cutoff handling, does the rest.
             amplitudes[:, :, rays[~retry]] = values[~retry].transpose(1, 2, 0)
             rays = rays[retry]
@@ -437,7 +437,7 @@ class Grating(GratingDiffraction, Coated):
 
         *truncation*: int or None
             Retain Fourier orders from -truncation to +truncation.
-            None selects 15 for the full solver and 25 for reduced solvers
+            None selects 15 for the full solver and 25 for RFB
             (19 for the widest automatic blazed projection).
 
         *integrationTolerance*: float
@@ -445,9 +445,10 @@ class Grating(GratingDiffraction, Coated):
             laminar and blazed gratings.
 
         *reducedSolver*: None, '4+4', '4+4+4', '8+4+4', '16+4+4' or 'auto'
-            Experimental approximation for finite or semi-infinite laminar
-            gratings and blazed gratings with finite facet slopes. Both
-            profiles support a coating. None keeps the full RK45 solver.
+            The experimental Reduced Fourier Basis (RFB) method supports finite
+            or semi-infinite laminar gratings and blazed gratings with finite
+            facet slopes. Both profiles support a coating. Choose None for the
+            full RK45 solver.
             The first number counts the explicit orders
             including order zero. The remaining blocks are auxiliary fields.
 
@@ -471,7 +472,7 @@ class Grating(GratingDiffraction, Coated):
             are retried in double precision with NumPy. Remaining failures
             use RK45 where the groove depth is finite and positive, as do
             blazed rays failing convergence, mode count or power checks.
-            For reduced OpenCL FP32 the recommended maximum angle of either
+            For RFB in OpenCL FP32 the recommended maximum angle of either
             facet is 6 degrees. Steeper profiles issue a warning and still
             run. Check against RK45 for steep facets and near Rayleigh cutoffs.
 
@@ -845,7 +846,8 @@ class ZonePlate(Grating):
         of one period. Gaps and exterior half-spaces are vacuum.
 
         *truncation* sets the Fourier range from -N through +N (default N=7).
-        At normal incidence *reducedSolver* pairs opposite orders exactly.
+        At normal incidence the Reduced Fourier Basis (RFB) method pairs
+        opposite orders exactly.
         For larger N, '4+4+4', '8+4+4' and '16+4+4' retain the first 4, 8
         or 16 order magnitudes, including zero. Request orders within that
         range. Two blocks of four perturbative fields represent the higher
@@ -857,7 +859,7 @@ class ZonePlate(Grating):
         the basis for higher requested orders. It keeps all pairs for larger
         phases or if any Fourier order reaches cutoff.
 
-        For a diverging beam, the reduced solver keeps both signs of the
+        For a diverging beam, RFB keeps both signs of the
         low orders and projects the higher orders onto four auxiliary
         fields per side. For N=7 and first order, 'auto' keeps 0 and ±1
         explicitly. The signed reduction is experimental. It requires

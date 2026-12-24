@@ -136,8 +136,10 @@ class TestGratingCalculator(unittest.TestCase):
         self.assertFalse(w.export_button.isEnabled())
         self.assertIsNone(self.root.scan)
         self.root.values['Scan range'].setText('320, 420')
+        self.assertEqual(self.widget('Solver').currentText(), 'RFB')
         self.widget('Basis').setCurrentText('4+4')
         self.wait()
+        self.assertEqual(self.root.scan.values['Solver'], 'RFB')
         self.assertEqual(self.root.scan.polarization, ('s',))
         self.assertFalse(self.widget('Curves').buttons[1].isEnabled())
         self.root.values['Scan points'].setText('3')
@@ -284,6 +286,7 @@ class TestGratingCalculator(unittest.TestCase):
         self.assertEqual(scan.values['Output beam'], 'Transmitted')
         self.assertFalse(scan.fixed_cff)
         np.testing.assert_array_equal(scan.normal, np.ones(41))
+        self.assertEqual(scan.values['Zone solver'], 'RFB (auto)')
         self.assertEqual(scan.material().reducedSolver, 'auto')
         for key in ('Substrate', 'Base (nm)', 'Lines/mm', 'Coating', 'Depth (nm)',
                     'Solver', 'Basis', 'Cff', 'Support (nm)'):
