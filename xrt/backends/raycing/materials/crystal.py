@@ -667,8 +667,8 @@ class Crystal(Material):
 
         Parameters
         ----------
-        alpha : float
-            Angle of asymmetry in radians.
+        alpha : float, optional
+            Angle of asymmetry in radians. None means a symmetric cut.
         Rm : float
             Meridional curvature in mm.
         Rs : float
@@ -685,7 +685,7 @@ class Crystal(Material):
         Rmum = Rm*1e3 if Rm not in [np.inf, None] else np.inf  # [um] Mer
         Rsum = Rs*1e3 if Rs not in [np.inf, None] else np.inf  # [um] Sag
         geotag = 0 if self.geom.startswith('B') else np.pi*0.5
-        alpha = 0 if alpha is None else alpha+geotag
+        alpha = (0. if alpha is None else alpha) + geotag
 
         classname = type(self).__name__
         thickness = 1. if self.t is None else self.t
@@ -829,8 +829,8 @@ class Crystal(Material):
         p-polarizations (:math:`\gamma = s, p`) in Bragg and Laue cases, based
         on modified `PyTTE code <https://github.com/aripekka/pyTTE>`_
 
-        *alphaAsymm*: float
-            Angle of asymmetry in radians.
+        *alphaAsym*: float, optional
+            Angle of asymmetry in radians. None means a symmetric cut.
 
         *inPlaneRotation*: float
             Counterclockwise-positive rotation of the crystal directions around
@@ -882,7 +882,7 @@ class Crystal(Material):
             return self.get_amplitude(
                 E, beamInDotNormal, beamOutDotNormal,
                 beamInDotHNormal, xd, yd)
-        alphaAsym = 0 if alphaAsym is None else alphaAsym+geotag
+        alphaAsym = (0. if alphaAsym is None else alphaAsym) + geotag
         Ryum = Ry*1e3 if Ry not in [np.inf, None] else np.inf  # [um] Mer
         Rxum = Rx*1e3 if Rx not in [np.inf, None] else np.inf  # [um] Sag
 
