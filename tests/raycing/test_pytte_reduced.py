@@ -138,6 +138,29 @@ class BentCrystalTests(unittest.TestCase):
                     np.testing.assert_array_equal(result, reference)
 
     @unittest.skipUnless(mcl.isOpenCL, 'PyOpenCL is unavailable')
+    def test_thick_laue_rk45_fp32(self):
+        ucl = mcl.XRT_CL('materials.cl', targetOpenCL='auto', precisionOpenCL='float32')
+        if not ucl.cl_ctx:
+            self.skipTest('No OpenCL device')
+        crystal = crystals.Si(hkl=(1, 1, 1), t=5., geom='Laue reflected', useTT=True)
+        alpha = np.radians(44.)
+        offsets = np.linspace(-80., 1020., 500)[37:40]
+        theta = crystal.get_Bragg_angle(50000.) + offsets*1e-6
+        # Near 47 um the middle angle reaches |Dh/D0| ~ 2000 for p.
+        # Check the complex exit fields against the 40-digit Weber solution
+        # to catch both a stalled step controller and accumulated phase drift.
+        expected = [
+            [0.2566156266+0.4616474590j, 0.6272293135+0.2626026389j,
+             0.4027861658-0.5167363327j],
+            [0.2509824577+0.4639064143j, 0.6234914370+0.2701140640j,
+             0.4096922601-0.5109221868j]]
+        result = crystal.get_amplitude_pytte(
+            50000., -np.cos(theta+alpha), -np.cos(theta-alpha), -np.sin(theta),
+            alphaAsym=alpha, Ry=10000., Rx=np.inf, inPlaneRotation=0.,
+            ucl=ucl, autoLimits=False, tolerance=1e-6, maxSteps=500000)
+        np.testing.assert_allclose(result, expected, rtol=0, atol=0.015)
+
+    @unittest.skipUnless(mcl.isOpenCL, 'PyOpenCL is unavailable')
     def test_thick_laue_fp32_phase(self):
         ucl = mcl.XRT_CL('materials.cl', targetOpenCL='auto', precisionOpenCL='float32')
         if not ucl.cl_ctx:
