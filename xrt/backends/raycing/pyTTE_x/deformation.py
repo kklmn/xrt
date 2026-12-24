@@ -1,5 +1,5 @@
 from __future__ import division, print_function
-from numpy import array, finfo, cos, sin, arctan2, isinf
+from numpy import array, finfo, cos, sin, arctan2, degrees, isinf
 from .elastic_tensors import rotate_elastic_matrix
 from .rotation_matrix import inplane_rotation
 
@@ -267,8 +267,8 @@ def anisotropic_plate_fixed_shape(R1, R2, S, thickness):
         alpha = 0.5*arctan2(Da*(invR2+invR1) - Ba*(invR2-invR1),
                             Aa*(invR2-invR1) - Ca*(invR2+invR1))
 
-    # rotate S by alpha
-    Sp = rotate_elastic_matrix(S, 'S', inplane_rotation(alpha))
+    # alpha is in radians. The matrix helper takes degrees.
+    Sp = rotate_elastic_matrix(S, 'S', inplane_rotation(degrees(alpha)))
 
     # Compute torques
     m_divider = 2*(Sp[0, 0]*Sp[1, 1] - Sp[0, 1]*Sp[0, 1])
@@ -283,10 +283,12 @@ def anisotropic_plate_fixed_shape(R1, R2, S, thickness):
 
     # Coefficients for the Jacobian
     coef1 = Sp[2, 0]*mx + Sp[2, 1]*my
-    coef2 = ((Sp[4, 0]*mx + Sp[4, 1]*my)*cos(alpha) -
-             (Sp[3, 0]*mx + Sp[3, 1]*my)*sin(alpha))
-    coef3 = ((Sp[4, 0]*mx + Sp[4, 1]*my)*sin(alpha) +
-             (Sp[3, 0]*mx + Sp[3, 1]*my)*cos(alpha))
+    # Transform the xz and yz engineering shears back from the torque
+    # frame to the wafer axes with the inverse rotation.
+    xz = Sp[4, 0]*mx + Sp[4, 1]*my
+    yz = Sp[3, 0]*mx + Sp[3, 1]*my
+    coef2 = xz*cos(alpha) + yz*sin(alpha)
+    coef3 = yz*cos(alpha) - xz*sin(alpha)
 
     def jacobian(x, z):
         ux_x = -invR1*(z+0.5*thickness)
