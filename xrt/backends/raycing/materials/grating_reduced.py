@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Reduced surface admittance for laminar and blazed gratings.
+"""Reduced Fourier Basis (RFB) for laminar and blazed gratings.
 
 Center the land or the antiblaze facet to make the Fourier mask real and
 symmetric. The explicit orders couple to one or two blocks of four auxiliary
@@ -26,7 +26,7 @@ REDUCED_SOLVERS = (*_SIZES, 'auto')
 
 
 class _Basis(NamedTuple):
-    """Explicit and auxiliary dimensions of a single reduced projection."""
+    """Explicit and auxiliary dimensions of a single RFB projection."""
 
     count: int
     auxiliary: int = 8
@@ -104,7 +104,7 @@ def _projection(solver, truncation, aspect, pivot=False):
 
 @lru_cache(maxsize=16)
 def _land_modes(truncation, aspect):
-    """Share the land eigensystem across all reduced sizes."""
+    """Share the land eigensystem across all RFB sizes."""
     modes = np.arange(-truncation, truncation+1)
     land = aspect*np.sinc(aspect*(modes[:, None] - modes))
     return np.linalg.eigh(land)

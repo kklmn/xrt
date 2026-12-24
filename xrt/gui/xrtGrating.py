@@ -12,6 +12,9 @@ gratings, follow a fixed cff. In fixed cff mode,
 switching axes converts the scan endpoints and resamples the chosen axis
 uniformly. One reference order sets the incidence for all plotted orders.
 
+RFB stands for Reduced Fourier Basis. The Bethe predictor selects
+the explicit orders for each ray when the grating basis is set to auto.
+
 For zone plates, Local uses one period (a material zone and a gap).
 Whole plate averages diffracted power over a uniformly illuminated
 annulus at normal incidence. The central stop is excluded from the area.
@@ -19,7 +22,7 @@ The paraxial model uses twice the outer zone width as the rim period
 and scales line density with r/R. Scan normalized radius at fixed energy
 to see local s and p or the mean of each ring. Angle scans are local.
 At normal incidence s is along the zone and p across it.
-The reduced solver pairs opposite orders at normal incidence. For tilted
+RFB pairs opposite orders at normal incidence. For tilted
 rays it keeps the two signs separate and can compress the higher orders.
 Select Fourier slab for a full reference at the same truncation.
 
@@ -67,12 +70,13 @@ RANGES = {ENERGY: 'Energy range (eV)', ANGLE: 'Grazing range (°)',
           RADIUS: 'Radius range (r/R)'}
 FIXED_CFF = 'Fixed cff'
 WHOLE = 'Whole plate'
-ZONE_SOLVERS = {'Reduced (auto)': 'auto', 'Reduced 4+4+4': '4+4+4',
-                'Reduced 8+4+4': '8+4+4', 'Reduced 16+4+4': '16+4+4',
+ZONE_SOLVERS = {'RFB (auto)': 'auto', 'RFB 4+4+4': '4+4+4',
+                'RFB 8+4+4': '8+4+4', 'RFB 16+4+4': '16+4+4',
                 'Fourier slab': None}
 ZONE_SOLVER_TIP = (
-    'Reduced pairs opposite orders at normal incidence. At a tilt it keeps '
-    'both signs and can approximate higher orders with four fields per side. '
+    'The Reduced Fourier Basis (RFB) method pairs opposite orders at normal '
+    'incidence. At a tilt it keeps both signs and can approximate higher '
+    'orders with four fields per side. '
     'The first number counts explicit order magnitudes starting at zero. '
     'Rays outside the approximation use the full Fourier slab. Select '
     'Fourier slab to use it for every ray.')
@@ -342,7 +346,7 @@ class Scan:
                 coating=self.medium('Zone material'), cThickness=10*height,
                 substrate=self.medium('Support') if support != 'None' else None,
                 substThickness=thickness, aspect=fraction, geom=geom,
-                reducedSolver=ZONE_SOLVERS[v.get('Zone solver', 'Reduced (auto)')],
+                reducedSolver=ZONE_SOLVERS[v.get('Zone solver', 'RFB (auto)')],
                 truncation=7 if truncation is None else truncation)
 
         base = float(v['Base (nm)'])
@@ -585,9 +589,9 @@ class PlotWidget(CurvePlotWidget):
         ('Scan points', '901'),
         ('Orders', '-1'),
         ('Calculation',),
-        ('Solver', 'Reduced', ['Reduced', 'RK45']),
+        ('Solver', 'RFB', ['RFB', 'RK45']),
         ('Basis', 'auto', list(REDUCED_SOLVERS)),
-        ('Zone solver', 'Reduced (auto)', list(ZONE_SOLVERS)),
+        ('Zone solver', 'RFB (auto)', list(ZONE_SOLVERS)),
         ('RK45 tolerance', '1e-5'),
         ('Fourier truncation', 'auto'),
         ('Radial points', '32'),
@@ -674,7 +678,7 @@ class PlotWidget(CurvePlotWidget):
     def about(self):
         qt.QMessageBox.about(self, 'xrtGrating', __doc__.split('\n\n', 1)[1] +
             '\nEnter orders separated by commas. Use inf for a semi-infinite '
-            'laminar grating with a reduced solver. Auto estimates the basis '
+            'laminar grating with RFB. Auto estimates the basis '
             'for each ray and order from the grating profile and optical constants. '
             'For multilayers enter one repeat from the '
             'substrate to vacuum, e.g. Cr 5, C 5 in nm. '
@@ -772,11 +776,11 @@ class PlotWidget(CurvePlotWidget):
         values['Orders'].setToolTip('Comma-separated integers, e.g. 0, -1, -2, -3')
         values['Depth (nm)'].setToolTip('Enter inf for a semi-infinite grating.')
         values['Fourier truncation'].setToolTip(
-            'Auto uses 25 for Reduced (19 for the widest blazed basis), '
+            'Auto uses 25 for RFB (19 for the widest blazed basis), '
             '15 for RK45 and finite-base laminar gratings, 7–15 for bilayer '
             'presets, and 7 for custom stacks and zone plates.')
         self.tree_view.indexWidget(values['Basis'].index()).setToolTip(
-            'Auto uses the Bethe estimate for each ray and diffraction order. '
+            'RFB in auto mode uses the Bethe estimate for each ray and diffraction order. '
             'Choose a fixed basis to compare convergence.')
         for side in ('Ridge', 'Groove'):
             values[side+' stack (nm)'].setToolTip(
@@ -954,12 +958,12 @@ class PlotWidget(CurvePlotWidget):
             root.optic_summary.clear()
 
         selectable = (laminar or blazed) and reflected and not finite
-        reduced = selectable and values['Solver'] == 'Reduced'
-        rk45 = (blazed or selectable) and not reduced
+        rfb = selectable and values['Solver'] == 'RFB'
+        rk45 = (blazed or selectable) and not rfb
         root.calculation_summary.setText(
             '' if selectable or plate else 'RK45' if rk45 else 'Fourier slab')
         buttons = self.tree_view.indexWidget(fields['Curves'].index())
-        s_only = reduced and values['Basis'] == '4+4'
+        s_only = rfb and values['Basis'] == '4+4'
         if s_only and buttons.buttons[1].isEnabled():
             root.previous_curves = buttons.getActive()
             buttons.setActive(['s', 'η'])
@@ -1001,7 +1005,7 @@ class PlotWidget(CurvePlotWidget):
             ANGLE: axis == ENERGY and not (fixed_cff or whole),
             ENERGY: (axis == ANGLE and not fixed_cff) or (radial and plate),
             'Cff': fixed_cff, 'Cff order': fixed_cff,
-            'Basis': reduced, 'RK45 tolerance': rk45,
+            'Basis': rfb, 'RK45 tolerance': rk45,
             'OpenCL target': values['Backend'] != 'NumPy',
         }
         for name, show in visible.items():

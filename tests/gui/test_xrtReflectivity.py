@@ -193,7 +193,7 @@ class TestReflectivity(unittest.TestCase):
         self.assertEqual(list(scan.data), ['η'])
         self.assertEqual(scan.material().reducedSolver, 'auto')
         self.w.axis.setCurrentText(gui.RADIUS)
-        self.choose('Zone solver', 'Reduced 8+4+4')
+        self.choose('Zone solver', 'RFB 8+4+4')
         scan = self.wait()
         np.testing.assert_allclose(scan.rho, scan.x/60e-6)
         self.assertEqual(scan.material().reducedSolver, '8+4+4')
@@ -212,7 +212,7 @@ class TestReflectivity(unittest.TestCase):
         self.root.values['Bending Rm (m)'].setText('10')
         self.assertEqual(self.wait().values['Solver'], 'SGE')
         self.choose('Optical element', 'Grating')
-        self.assertEqual(self.wait().values['Solver'], 'Reduced')
+        self.assertEqual(self.wait().values['Solver'], 'RFB')
         self.choose('Optical element', 'Crystal')
         self.assertEqual(self.wait().values['Solver'], 'SGE')
 

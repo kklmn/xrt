@@ -19,6 +19,9 @@ Angles are measured from the surface. Bragg offsets refer to the lattice
 planes at the reference energy. Whole zone plates use the illuminated
 annulus at normal incidence. The radius scan uses r/R on the plate.
 
+RFB stands for Reduced Fourier Basis. For gratings, the automatic basis
+uses the Bethe predictor to select explicit orders for each ray.
+
 Set a finite bending radius to compare the Strain-Gradient Expansion (SGE) with
 pyTTE on NumPy or RK45 on OpenCL. Bent Bragg transmission uses pyTTE.
 Flat crystals use the perfect-crystal solution.
@@ -615,7 +618,7 @@ class PlotWidget(gr.PlotWidget):
                 crystal = root.optic == 'Crystal'
                 cpu_crystal = crystal and root.values['Backend'].text() == 'NumPy'
                 menu = self.widget(root, 'Solver')
-                menu.setItemText(0, 'SGE' if crystal else 'Reduced')
+                menu.setItemText(0, 'SGE' if crystal else 'RFB')
                 menu.setItemText(1, 'pyTTE' if cpu_crystal else 'RK45')
             auto = root.text() == root.auto_name
             root.auto_name = self.default_name(root, root.values)
@@ -647,7 +650,7 @@ class PlotWidget(gr.PlotWidget):
         summary = ''
         solver = 'Fresnel'
         device = False
-        reduced = False
+        rfb = False
         whole = zone and axis != ANGLE and v['Calculation mode'] == gr.WHOLE
         if crystal:
             active.update(('Crystal', 'hkl', 'Diffraction', 'Thickness (mm)', 'Asymmetry (°)',
@@ -711,10 +714,10 @@ class PlotWidget(gr.PlotWidget):
                         active.update(('Depth (nm)', 'Land / period'))
                     if not transmitted and v['Base (nm)'].lower() in ('inf', '+inf', 'infinity'):
                         active.add('Solver')
-                        reduced = v['Solver'] == 'Reduced'
+                        rfb = v['Solver'] == 'RFB'
                     if not transmitted and (blazed or 'Solver' in active):
                         active.add('RMS roughness (nm)')
-                    if reduced:
+                    if rfb:
                         active.add('Basis')
                     elif blazed or 'Solver' in active:
                         active.add('RK45 tolerance')
@@ -740,7 +743,7 @@ class PlotWidget(gr.PlotWidget):
         root.headers['Optic'].setText(summary)
         root.headers['Calculation'].setText(solver)
         buttons = self.widget(root, 'Curves')
-        s_only = reduced and v['Basis'] == '4+4'
+        s_only = rfb and v['Basis'] == '4+4'
         if not whole and root.averaging:
             buttons.setActive(root.local_curves)
         if s_only and buttons.buttons[1].isEnabled():
