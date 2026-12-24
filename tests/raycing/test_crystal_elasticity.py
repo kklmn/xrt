@@ -9,6 +9,14 @@ from xrt.backends.raycing.materials.crystal import isPyTTE
 
 @unittest.skipUnless(isPyTTE, 'pyTTE is unavailable')
 class CrystalElasticityTests(unittest.TestCase):
+    def test_default_laue_asymmetry(self):
+        # Bent Laue elements pass alpha=None when no asymmetry is specified.
+        crystal = crystals.Si(hkl=(1, 1, 1), t=.1, geom='Laue reflected')
+        crystal.set_OE_properties(0., Rm=10000.)
+        symmetric = crystal.djparams
+        crystal.set_OE_properties(None, Rm=10000.)
+        np.testing.assert_array_equal(crystal.djparams, symmetric)
+
     def test_fixed_shape_matches_wafer_frame(self):
         from xrt.backends.raycing.pyTTE_x.deformation import anisotropic_plate_fixed_shape
         from xrt.backends.raycing.pyTTE_x.elastic_tensors import (
