@@ -1234,6 +1234,26 @@ float4 ksi_next_rk4(
     return (float4)(ksi + zstep*(k1 + TWO*k2 + TWO*k3 + k4)*REVSIX);
 }
 
+// Dormand-Prince b5 - b4. Each k already includes the signed depth step.
+// Form the complex defect before adding the state. Near a zero of D0 the
+// spacing of the rounded |Dh/D0| values can exceed the FP32 tolerance.
+static inline float pytte_rk_error(float4 k1, float4 k3, float4 k4,
+                                  float4 k5, float4 k6, float4 k7) {
+    const float4 delta = k1*(float)(71./57600.) - k3*(float)(71./16695.)
+                       + k4*(float)(71./1920.) - k5*(float)(17253./339200.)
+                       + k6*(float)(22./525.) - k7*(float)(1./40.);
+    return max(abs_c(delta.xy), abs_c(delta.zw));
+}
+
+// Kahan summation of accepted depth steps. The accumulated depth is
+// z - correction, including the residual when clipping the last step.
+static inline void pytte_advance_depth(float *z, float *correction, float step) {
+    const float increment = step - *correction;
+    const float next = *z + increment;
+    *correction = (next - *z) - increment;
+    *z = next;
+}
+
 float4 ksi_next_rkdp(
                 float z,
                 float zstep,
@@ -1245,9 +1265,8 @@ float4 ksi_next_rkdp(
                 float2 cb,
                 float2 ch) {
 
-    float4 k1, k2, k3, k4, k5, k6, k7, ksi_new4, ksi_new5;
+    float4 k1, k2, k3, k4, k5, k6, k7, ksi_new5;
     float2 strain_z;
-    float err_sigma, err_pi;
 
     strain_z = strain_z0 + (float2)(cz0*(z), 0);
     k1 = zstep * ksi_prime(Cpol, ksi, strain_z, cb, ch);
@@ -1264,11 +1283,7 @@ float4 ksi_next_rkdp(
     strain_z = strain_z0 + (float2)(cz0*(z+zstep), 0);
     ksi_new5 = ksi + k1*cy_dp[5][0] + k3*cy_dp[5][2] + k4*cy_dp[5][3] + k5*cy_dp[5][4] + k6*cy_dp[5][5];
     k7 = zstep * ksi_prime(Cpol, ksi_new5, strain_z, cb, ch);
-    ksi_new4 = ksi + k1*c_out_dp4[0] + k3*c_out_dp4[2] + k4*c_out_dp4[3] + k5*c_out_dp4[4] + k6*c_out_dp4[5] + k7*c_out_dp4[6];
-
-    err_sigma = fabs(abs_c(ksi_new4.s01) - abs_c(ksi_new5.s01));
-    err_pi = fabs(abs_c(ksi_new4.s23) - abs_c(ksi_new5.s23));
-    *rk_error = max(err_sigma, err_pi);
+    *rk_error = pytte_rk_error(k1, k3, k4, k5, k6, k7);
 
     return ksi_new5;
 }
@@ -1284,9 +1299,8 @@ float4 ksi_next_rkdp_(
                 float2 cb,
                 float2 ch) {
 
-    float4 k1, k2, k3, k4, k5, k6, k7, ksi_new4, ksi_new5;
+    float4 k1, k2, k3, k4, k5, k6, k7, ksi_new5;
     float2 strain_z;
-    float err_sigma, err_pi;
 
     strain_z = strain_z0 + (float2)(cz0*(z), 0);
     k1 = zstep * ksi_prime(Cpol, ksi, strain_z, cb, ch);
@@ -1303,11 +1317,7 @@ float4 ksi_next_rkdp_(
     strain_z = strain_z0 + (float2)(cz0*(z+zstep), 0);
     ksi_new5 = ksi + 35*k1/384 + 500*k3/1113 + 125*k4/192 - 2187*k5/6784 + 11*k6/84;
     k7 = zstep * ksi_prime(Cpol, ksi_new5, strain_z, cb, ch);
-    ksi_new4 = ksi + 5179*k1/57600 + 7571*k3/16695 + 393*k4/640 - 92097*k5/339200 + 187*k6/2100 + k7/40;
-
-    err_sigma = fabs(abs_c(ksi_new4.s01) - abs_c(ksi_new5.s01));
-    err_pi = fabs(abs_c(ksi_new4.s23) - abs_c(ksi_new5.s23));
-    *rk_error = max(err_sigma, err_pi);
+    *rk_error = pytte_rk_error(k1, k3, k4, k5, k6, k7);
 
     return ksi_new5;
 }
@@ -1344,9 +1354,8 @@ float8 d0h_next_rkdp(
                 float2 ch,
                 float2 g0) {
 
-    float8 k1, k2, k3, k4, k5, k6, k7, d0h_new4, d0h_new5;
+    float8 k1, k2, k3, k4, k5, k6, k7, d0h_new5;
     float2 strain_z;
-    float err_sigma, err_pi;
 
     strain_z = strain_z0 + (float2)(cz0*(z), 0);
     k1 = zstep * d0h_prime(Cpol, d0h, strain_z, cb, ch, g0);
@@ -1363,11 +1372,8 @@ float8 d0h_next_rkdp(
     strain_z = strain_z0 + (float2)(cz0*(z+zstep), 0);
     d0h_new5 = d0h + k1*cy_dp[5][0] + k3*cy_dp[5][2] + k4*cy_dp[5][3] + k5*cy_dp[5][4] + k6*cy_dp[5][5];
     k7 = zstep * d0h_prime(Cpol, d0h_new5, strain_z, cb, ch, g0);
-    d0h_new4 = d0h + k1*c_out_dp4[0] + k3*c_out_dp4[2] + k4*c_out_dp4[3] + k5*c_out_dp4[4] + k6*c_out_dp4[5] + k7*c_out_dp4[6];
-
-    err_sigma = fabs(abs_c(d0h_new4.s01) - abs_c(d0h_new5.s01));
-    err_pi = fabs(abs_c(d0h_new4.s45) - abs_c(d0h_new5.s45));
-    *rk_error = max(err_sigma, err_pi);
+    *rk_error = pytte_rk_error(k1.s0145, k3.s0145, k4.s0145,
+                               k5.s0145, k6.s0145, k7.s0145);
 
     return d0h_new5;
 }
@@ -1384,9 +1390,8 @@ float8 d0h_next_rkdp_(
                 float2 ch,
                 float2 g0) {
 
-    float8 k1, k2, k3, k4, k5, k6, k7, d0h_new4, d0h_new5;
+    float8 k1, k2, k3, k4, k5, k6, k7, d0h_new5;
     float2 strain_z;
-    float err_sigma, err_pi;
 
     strain_z = strain_z0 + (float2)(cz0*(z), 0);
     k1 = zstep * d0h_prime(Cpol, d0h, strain_z, cb, ch, g0);
@@ -1403,11 +1408,8 @@ float8 d0h_next_rkdp_(
     strain_z = strain_z0 + (float2)(cz0*(z+zstep), 0);
     d0h_new5 = d0h + 35*k1/384 + 500*k3/1113 + 125*k4/192 - 2187*k5/6784 + 11*k6/84;
     k7 = zstep * d0h_prime(Cpol, d0h_new5, strain_z, cb, ch, g0);
-    d0h_new4 = d0h + 5179*k1/57600 + 7571*k3/16695 + 393*k4/640 - 92097*k5/339200 + 187*k6/2100 + k7/40;
-
-    err_sigma = fabs(abs_c(d0h_new4.s01) - abs_c(d0h_new5.s01));
-    err_pi = fabs(abs_c(d0h_new4.s45) - abs_c(d0h_new5.s45));
-    *rk_error = max(err_sigma, err_pi);
+    *rk_error = pytte_rk_error(k1.s0145, k3.s0145, k4.s0145,
+                               k5.s0145, k6.s0145, k7.s0145);
 
     return d0h_new5;
 }            
@@ -1544,6 +1546,7 @@ __kernel void get_amplitudes_pytte(const float c1,
 
 
     float rke = 0;
+    float z_correction = 0;
     unsigned int np = 0;
     unsigned int tsteps = 0;
 
@@ -1559,7 +1562,7 @@ __kernel void get_amplitudes_pytte(const float c1,
                                     cb_global[ii], ch_global[ii], g0_global[ii]);
             if (rke < tol) {
                 d0h = d0h_new;
-                z = z + zstep;
+                pytte_advance_depth(&z, &z_correction, zstep);
                 np += 1;
             };
             if (rke > 0) {
@@ -1567,9 +1570,7 @@ __kernel void get_amplitudes_pytte(const float c1,
             } else {
                 zstep *= 4.0;
             }    
-            if (z+zstep < -t) {
-                zstep = -t-z;
-            };
+            zstep = max(zstep, (-t - z) + z_correction);
         }
         mem_fence(CLK_LOCAL_MEM_FENCE);
         if (td==0) { // Diffracted
@@ -1592,7 +1593,7 @@ __kernel void get_amplitudes_pytte(const float c1,
                                     cb_global[ii], ch_global[ii]);
             if (rke < tol) {
                 ksi = ksi_new;
-                z = z + zstep;
+                pytte_advance_depth(&z, &z_correction, zstep);
                 np += 1;
             };
             if (rke > 0) {
@@ -1601,9 +1602,7 @@ __kernel void get_amplitudes_pytte(const float c1,
                 zstep *= 4.0;
             }
     
-            if (z+zstep > 0) {
-                zstep = -z;
-            };
+            zstep = min(zstep, -z + z_correction);
     
         }
         mem_fence(CLK_LOCAL_MEM_FENCE);
