@@ -19,7 +19,7 @@ Angles are measured from the surface. Bragg offsets refer to the lattice
 planes at the reference energy. Whole zone plates use the illuminated
 annulus at normal incidence. The radius scan uses r/R on the plate.
 
-Set a finite bending radius to compare the reduced crystal solver with
+Set a finite bending radius to compare the Strain-Gradient Expansion (SGE) with
 pyTTE on NumPy or RK45 on OpenCL. Bent Bragg transmission uses pyTTE.
 Flat crystals use the perfect-crystal solution.
 """
@@ -222,8 +222,8 @@ class Scan(gr.Scan):
         if (not np.all((theta > 0) & (theta <= np.pi/2))
                 or not np.all(self.directions[0] < 0)):
             raise ValueError('Check incidence and asymmetry for this crystal geometry.')
-        self.reduced = v.get('Solver') == 'Reduced'
-        if self.bent and (self.reduced or device):
+        self.sge = v.get('Solver') == 'SGE'
+        if self.bent and (self.sge or device):
             if geom == 'Bragg transmitted':
                 raise ValueError('Bent Bragg transmission requires pyTTE.')
             # The material API takes meridional Ry and sagittal Rx in mm.
@@ -246,7 +246,7 @@ class Scan(gr.Scan):
         args = [self.energy[indices]] + [a[indices] for a in self.directions]
         if not self.bent:
             return crystal.get_amplitude(*args)
-        if self.reduced:
+        if self.sge:
             if ucl is None:
                 return crystal.get_amplitude_pytte_numpy(*args, **self.bending)
             return crystal.get_amplitude_pytte_opencl(*args, ucl=ucl, **self.bending)
@@ -612,10 +612,11 @@ class PlotWidget(gr.PlotWidget):
                 self.switch_optic(root, name)
             if name in ('Structure', 'Optical element', 'Backend'):
                 # Keep the selected method when switching the numerical backend.
-                cpu_crystal = (root.optic == 'Crystal' and
-                               root.values['Backend'].text() == 'NumPy')
-                self.widget(root, 'Solver').setItemText(
-                    1, 'pyTTE' if cpu_crystal else 'RK45')
+                crystal = root.optic == 'Crystal'
+                cpu_crystal = crystal and root.values['Backend'].text() == 'NumPy'
+                menu = self.widget(root, 'Solver')
+                menu.setItemText(0, 'SGE' if crystal else 'Reduced')
+                menu.setItemText(1, 'pyTTE' if cpu_crystal else 'RK45')
             auto = root.text() == root.auto_name
             root.auto_name = self.default_name(root, root.values)
             if auto:

@@ -1,4 +1,4 @@
-"""Sixth-order strain-gradient expansion for two-beam crystal diffraction.
+"""Sixth-order strain-gradient expansion (SGE) for two-beam crystal diffraction.
 
 In micrometres, after removing the trace, the propagation matrix is
 i * [[-d/2, -B], [H, d/2]], where d(z) = d0 + g*z. Away from the

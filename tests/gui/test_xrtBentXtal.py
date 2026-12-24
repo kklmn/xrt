@@ -47,9 +47,9 @@ class TestBentCrystalCalculator(unittest.TestCase):
 
     def test_numpy_without_opencl(self):
         root = self.window()
-        self.assertIn('Reduced NumPy', self.w.allBackends)
+        self.assertIn('SGE NumPy', self.w.allBackends)
         self.assertFalse(any('OpenCL' in key for key in self.w.allBackends))
-        self.change('Calc Backend', 'Reduced NumPy')
+        self.change('Calc Backend', 'SGE NumPy')
         self.change('Energy', '20000')
         self.change('hkl', '10, 10, 0')
         self.change('Thickness', '0.1')
@@ -62,10 +62,10 @@ class TestBentCrystalCalculator(unittest.TestCase):
             20000., -np.sin(crystal.get_Bragg_angle(20000.)+x), Ry=250.)
         np.testing.assert_allclose([s, p], expected, atol=1e-11)
         self.assertGreater(root.elapsed, 0)
-        self.assertIn('Reduced NumPy', self.w.plot_lines[root.plot_index][0].get_label())
+        self.assertIn('SGE NumPy', self.w.plot_lines[root.plot_index][0].get_label())
         with patch.object(self.w, 'save_curve') as save:
             self.w.export_curve()
-            self.assertIn('Reduced NumPy', save.call_args.args[3])
+            self.assertIn('SGE NumPy', save.call_args.args[3])
 
     def test_clone_and_switch_solvers(self):
         # Simulate both precisions so the GUI routing test also runs on a
@@ -80,9 +80,9 @@ class TestBentCrystalCalculator(unittest.TestCase):
         with patch.object(gui.mcl, 'XRT_CL', side_effect=runner) as build, \
                 patch.object(gui.rxtl.Si, 'get_amplitude_pytte', side_effect=amplitudes) as rk, \
                 patch.object(gui.rxtl.Si, 'get_amplitude_pytte_opencl',
-                             side_effect=amplitudes) as reduced:
+                             side_effect=amplitudes) as sge:
             original = self.window(opencl=True)
-            self.change('Calc Backend', 'Reduced NumPy')
+            self.change('Calc Backend', 'SGE NumPy')
             self.change('Scan Points', '41')
             self.change('Scan Units', 'eV')
             self.change('Scan Range', '-0.5, 1.2')
@@ -98,24 +98,24 @@ class TestBentCrystalCalculator(unittest.TestCase):
             self.wait()
             np.testing.assert_allclose(copy.curves[0], original.curves[0])
             self.assertFalse(rk.call_args.kwargs['autoLimits'])
-            self.change('Calc Backend', 'Reduced OpenCL FP64')
+            self.change('Calc Backend', 'SGE OpenCL FP64')
             self.wait()
-            self.assertIs(reduced.call_args.kwargs['ucl'], rk.call_args.kwargs['ucl'])
-            self.assertNotIn('autoLimits', reduced.call_args.kwargs)
-            for call in (rk.call_args, reduced.call_args):
+            self.assertIs(sge.call_args.kwargs['ucl'], rk.call_args.kwargs['ucl'])
+            self.assertNotIn('autoLimits', sge.call_args.kwargs)
+            for call in (rk.call_args, sge.call_args):
                 np.testing.assert_allclose(call.args[0], original.curves[0]+9000.)
                 self.assertEqual(call.kwargs['Ry'], -2000.)
                 self.assertEqual(call.kwargs['Rx'], 250.)
                 self.assertAlmostEqual(call.kwargs['inPlaneRotation'], np.radians(20))
-            self.change('Calc Backend', 'Reduced OpenCL FP32')
+            self.change('Calc Backend', 'SGE OpenCL FP32')
             self.wait()
-            self.assertIs(reduced.call_args.kwargs['ucl'].cl_precisionF, np.float32)
+            self.assertIs(sge.call_args.kwargs['ucl'].cl_precisionF, np.float32)
             self.assertEqual(build.call_count, 2)
-            self.assertEqual(original.backend, 'Reduced NumPy')
+            self.assertEqual(original.backend, 'SGE NumPy')
 
     def test_replaced_and_deleted_scans(self):
         root = self.window()
-        self.change('Calc Backend', 'Reduced NumPy')
+        self.change('Calc Backend', 'SGE NumPy')
         self.change('Bending Rs', '0.25')
         first = root.scan
         self.change('Scan Points', '37')

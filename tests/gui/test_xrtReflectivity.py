@@ -207,6 +207,15 @@ class TestReflectivity(unittest.TestCase):
         self.assertEqual(scan.material().substThickness, 1000.)
         self.assertEqual(set(scan.data), {'s', 'p'})
 
+    def test_solver_follows_optic(self):
+        self.choose('Structure', 'Crystal')
+        self.root.values['Bending Rm (m)'].setText('10')
+        self.assertEqual(self.wait().values['Solver'], 'SGE')
+        self.choose('Optical element', 'Grating')
+        self.assertEqual(self.wait().values['Solver'], 'Reduced')
+        self.choose('Optical element', 'Crystal')
+        self.assertEqual(self.wait().values['Solver'], 'SGE')
+
     def test_crystal_rocking_curve_and_offsets(self):
         self.choose('Structure', 'Crystal')
         self.w.axis.setCurrentText(gui.DTHETA)
@@ -227,7 +236,7 @@ class TestReflectivity(unittest.TestCase):
         self.root.values['Bending Rm (m)'].setText('10')
         scan = self.wait()
         self.assertTrue(scan.bent)
-        self.assertEqual(scan.values['Solver'], 'Reduced')
+        self.assertEqual(scan.values['Solver'], 'SGE')
         self.assertFalse(hasattr(scan, 'params'))
         crystal = gui.crystals.Si(hkl=(1, 1, 1), geom='Laue transmitted', t=.01)
         theta = crystal.get_Bragg_angle(9000.)
@@ -252,7 +261,7 @@ class TestReflectivity(unittest.TestCase):
             rk.assert_called_once()
         self.choose('Backend', 'NumPy', clone)
         self.assertEqual(self.wait(clone).values['Solver'], 'pyTTE')
-        self.choose('Solver', 'Reduced', clone)
+        self.choose('Solver', 'SGE', clone)
         np.testing.assert_allclose(self.wait(clone).data['p'], scan.data['p'])
         self.assertIs(self.root.scan, numerical)
 
@@ -268,24 +277,24 @@ class TestReflectivity(unittest.TestCase):
         result = (np.ones(9, complex), np.zeros(9, complex))
         with patch.object(self.w.worker, 'context', return_value=driver), \
                 patch.object(gui.crystals.Si, 'get_amplitude_pytte_opencl',
-                             return_value=result) as reduced, \
+                             return_value=result) as sge, \
                 patch.object(gui.crystals.Si, 'get_amplitude_pytte',
                              return_value=result) as rk:
             self.choose('Backend', 'OpenCL FP64')
             gpu = self.wait()
-            self.assertEqual(gpu.values['Solver'], 'Reduced')
-            self.assertNotIn('autoLimits', reduced.call_args.kwargs)
+            self.assertEqual(gpu.values['Solver'], 'SGE')
+            self.assertNotIn('autoLimits', sge.call_args.kwargs)
             self.choose('Solver', 'RK45')
             self.assertEqual(self.wait().values['Solver'], 'RK45')
             self.assertFalse(rk.call_args.kwargs['autoLimits'])
-            for method in (reduced, rk):
+            for method in (sge, rk):
                 kwargs = method.call_args.kwargs
                 self.assertIs(kwargs['ucl'], driver)
                 self.assertEqual(kwargs['Ry'], -2000.)
                 self.assertEqual(kwargs['Rx'], 250.)
                 self.assertAlmostEqual(kwargs['alphaAsym'], np.radians(3))
                 self.assertAlmostEqual(kwargs['inPlaneRotation'], np.radians(20))
-            self.choose('Solver', 'Reduced')
+            self.choose('Solver', 'SGE')
             self.wait()
         self.choose('Output beam', 'Transmitted')
         transmission = self.wait()
@@ -298,7 +307,7 @@ class TestReflectivity(unittest.TestCase):
             self.choose('Output beam', 'Reflected')
             restored = self.wait()
             self.assertEqual(restored.values['Backend'], 'OpenCL FP64')
-            self.assertEqual(restored.values['Solver'], 'Reduced')
+            self.assertEqual(restored.values['Solver'], 'SGE')
         self.choose('Backend', 'NumPy')
         np.testing.assert_allclose(self.wait().data['s'], cpu.data['s'])
 

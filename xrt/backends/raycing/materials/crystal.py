@@ -729,7 +729,7 @@ class Crystal(Material):
             beamInDotHNormal=None, xd=None, yd=None,
             alphaAsym=0., inPlaneRotation=None, Ry=None, Rx=None):
         """Calculate s and p amplitudes with the sixth-order strain-gradient
-        expansion in NumPy. The geometry and units follow
+        expansion (SGE) in NumPy. The geometry and units follow
         :meth:`get_amplitude_pytte`. *Ry* and *Rx* are the meridional and
         sagittal radii in mm. Angles are in radians and *E* is in eV.
 
