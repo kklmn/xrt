@@ -137,9 +137,25 @@ class BentLaueCylinder(OE):
         if hasattr(matSur, 'set_OE_properties'):
             matSur.set_OE_properties(self.alpha, self.R, None)
 
+    @property
+    def deterministicDepth(self):
+        """Boolean flag to compute deterministic Bragg resonance depth
+        instead of uniform random depth sampling inside the crystal.
+        Enable it to simulate the phase space (z-z') accurately, e.g.
+        to observe the non-dispersive cancellation in two
+        consecutive diffractions and to locate the focal waist.
+        Disable it to simulate rocking curves and
+        flux of the diffracted beam accurately."""
+        return self._deterministicDepth
+
+    @deterministicDepth.setter
+    def deterministicDepth(self, value):
+        self._deterministicDepth = bool(value)
+
     def __pop_kwargs(self, **kwargs):
         self.R = kwargs.pop('R', 1.0e4)
         self.crossSection = kwargs.pop('crossSection', 'parabolic')
+        self.deterministicDepth = kwargs.pop('deterministicDepth', False)
         return kwargs
 
     def local_z(self, x, y):
@@ -225,6 +241,8 @@ class BentLaueCylinder(OE):
         hnorm = np.linalg.norm(hprime, axis=0)
         hprime /= hnorm
 
+        if self._deterministicDepth:
+            return [hprime[0, :], hprime[1, :], hprime[2, :], a, b, c, hnorm]
         return [hprime[0, :], hprime[1, :], hprime[2, :], a, b, c]
 
 
