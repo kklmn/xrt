@@ -392,10 +392,7 @@ class OEMesh3D():
     in vec3 varyingNormalDirection;  // surface normal vector in world space
     in vec3 localPos;
 
-    //uniform mat4 model;
-    //uniform mat4 projection;
-    //uniform mat4 view;
-
+    uniform mat4 projection;
     uniform mat4 v_inv;
     uniform vec2 texlimitsx;
     uniform vec2 texlimitsy;
@@ -408,6 +405,32 @@ class OEMesh3D():
     uniform vec2 beamLimitsZ;
     uniform float histogramOpacity;
     uniform float surfOpacity;
+
+    uniform mat4 localFrame;
+    uniform mat4 lightFromLocal;
+    uniform sampler2DShadow shadowMap;
+    uniform int hasShadow;
+    const vec3 keyLight = vec3(0.36, -0.48, 0.80);
+
+    float visibility(vec3 worldNormal)
+    {
+      if (hasShadow == 0)
+        return 1.0;
+
+      // Match WebGlow's two-unit normal bias in its 6000-unit assembly.
+      vec3 p = (lightFromLocal * vec4(localPos, 1.0)).xyz;
+      p += (2.0 / 5300.0) * vec3(dot(worldNormal, vec3(0.8, 0.6, 0.0)),
+                                  dot(worldNormal, vec3(-0.48, 0.64, 0.6)),
+                                  -dot(worldNormal, keyLight));
+      // Both passes use OpenGL clip coordinates, including depth.
+      vec3 uvz = p * 0.5 + 0.5;
+      vec2 pixel = 1.0 / vec2(textureSize(shadowMap, 0));
+      float lit = 0.0;
+      for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x)
+          lit += texture(shadowMap, uvz + vec3(vec2(x, y) * pixel, 0.0));
+      return lit / 9.0;
+    }
 
     out vec4 fragColor;
 
@@ -453,8 +476,11 @@ class OEMesh3D():
             surface = coatingMaterial;
         }
       vec3 normalDirection = normalize(varyingNormalDirection);
-      vec3 viewDirection = normalize(vec3(v_inv * vec4(0.0, 0.0, 0.0, 1.0) -
-                                          w_position));
+      // In orthographic mode every fragment sees the same eye direction.
+      vec3 viewDirection = projection[3][3] == 0.0
+        ? normalize(v_inv[3].xyz - w_position.xyz) : v_inv[2].xyz;
+      normalDirection = faceforward(normalDirection, -viewDirection,
+                                    normalDirection);
 
       vec3 ambientLighting = vec3(scene_ambient) * vec3(surface.ambient);
 
@@ -478,9 +504,19 @@ class OEMesh3D():
       diffuseReflection *= diffuseScale;
       specularReflection *= specularScale;
       specularReflection += vec3(surface.specular) * fresnelScale *
-        pow(1.0 - max(0.0, dot(normalDirection, viewDirection)), 5.0);
-      fragColor = vec4(ambientLighting + diffuseReflection +
-                       specularReflection, surfOpacity);
+        pow(clamp(1.0 - dot(normalDirection, viewDirection), 0.0, 1.0), 5.0);
+
+      vec3 worldNormal = normalize(transpose(mat3(localFrame)) * normalDirection);
+      float direct = max(0.0, dot(worldNormal, keyLight));
+      vec3 sky = reflect(-viewDirection, normalDirection);
+      float panel = smoothstep(0.1, 0.9, sky.z) +
+                    0.45 * pow(max(0.0, sky.x), 12.0);
+      vec3 metal = (ambientLighting + diffuseReflection) *
+                   (0.60 + 0.32 * normalDirection.z) +
+                   specularReflection + 0.23 * panel * surface.specular.rgb +
+                   surface.ambient.rgb * (0.12 + 0.36 * direct);
+      vec3 shaded = metal * (0.64 + 0.36 * visibility(worldNormal));
+      fragColor = vec4(shaded * vec3(0.97, 1.0, 1.07), surfOpacity);
       if (useBeamTexture != 0)
         {
           vec2 uv = (localPos.xy - vec2(beamLimitsX.x, beamLimitsY.x)) /
@@ -2163,7 +2199,7 @@ class OEMesh3D():
         self.vao[nsIndex] = vao
 
         self.surfaceBounds.pop(nsIndex, None)
-        if getattr(self.oe, 'mount', None) is not None:
+        if self.oe is None or getattr(self.oe, 'mount', None) is not None:
             finite = points[np.isfinite(points).all(axis=1)]
             if len(finite):
                 self.surfaceBounds[nsIndex] = np.array((
@@ -2195,6 +2231,7 @@ class OEMesh3D():
                     store.pop(index).destroy()
                 self.arrLengths.pop(index)
                 self.transMatrix.pop(index)
+                self.surfaceBounds.pop(index, None)
 
     def delete_contour(self, nsIndex):
         for store in (self.vao_c, self.vbo_contour):
@@ -2928,7 +2965,8 @@ class OEMesh3D():
         return texture
 
     def render_surface(self, mMod, mView, mProj, oeIndex=0,
-                       isSelected=False, shader=None, material=None):
+                       isSelected=False, shader=None, material=None,
+                       lightMatrix=None):
 
         vao = self.vao[oeIndex]
         options = getattr(self.oe, 'renderOptions', None) or {}
@@ -2954,6 +2992,12 @@ class OEMesh3D():
 #        mvp = mMod*oeOrientation*mView
         shader.setUniformValue("m_3x3_inv_transp", model.normalMatrix())
         shader.setUniformValue("v_inv", mView.inverted()[0])
+        shader.setUniformValue("localFrame", self.parent.mModLocal)
+        # Reserve a distinct sampler unit even when shadows are disabled.
+        shader.setUniformValue("shadowMap", 2)
+        shader.setUniformValue("hasShadow", int(lightMatrix is not None))
+        if lightMatrix is not None:
+            shader.setUniformValue("lightFromLocal", lightMatrix)
 
         if self.oe is None:
             default = 'Steel'

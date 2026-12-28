@@ -22,6 +22,7 @@ from .._utils import (generate_hsv_texture, create_qt_buffer, update_qt_buffer,
                       is_dcm, snsc)
 from ..ogl import CoordinateBox, Beam3D, OEMesh3D
 from ..ogl.stage_meshes import stage_plates
+from ..ogl.shadows import AssemblyShadows
 
 from ...commons import qt
 from ...commons import gl
@@ -191,6 +192,7 @@ class xrtGlWidget(qt.QOpenGLWidget):
 
         self.meshDict = OrderedDict()
         self.stagePlateMesh = None
+        self.shadows = AssemblyShadows()
         self.beamBufferDict = OrderedDict()
 
         self.arrayOfRays = arrayOfRays
@@ -1384,6 +1386,7 @@ class xrtGlWidget(qt.QOpenGLWidget):
                     mesh.delete_mesh()
                 del self.meshDict[meshId]
 
+            self.shadows.destroy()
             if self.stagePlateMesh is not None:
                 self.stagePlateMesh.delete_mesh()
                 self.stagePlateMesh = None
@@ -2502,6 +2505,32 @@ class xrtGlWidget(qt.QOpenGLWidget):
             if not depthTest:
                 gl.glDisable(gl.GL_DEPTH_TEST)
 
+    def _shadow_casters(self, stages):
+        if not self.showShadows or not self.beamline.stagesDict:
+            return
+        for i, (_, index, pose) in enumerate(stages):
+            yield i, self.stagePlateMesh, index, pose
+        for uuid, mesh in self.meshDict.items():
+            if mesh is None or not mesh.isEnabled:
+                continue
+            if getattr(mesh.oe, 'mount', None) is None:
+                continue
+            item = self.parent.getItem(uuid, 'surface')
+            if item is None or item.checkState() != qt.Qt.Checked:
+                continue
+            if is_aperture(mesh.oe):
+                indices = _aperture_surfaces(mesh.oe)
+            elif is_oe(mesh.oe) and not is_plate(mesh.oe):
+                indices = (0, 1) if is_dcm(mesh.oe) else (0,)
+            else:
+                continue
+            for index in indices:
+                if index not in mesh.surfaceBounds or mesh.vao.get(index) is None:
+                    continue
+                matrix = mesh.surface_orientation(index)
+                pose = np.array(matrix.data()).reshape(4, 4, order='F')
+                yield (mesh, index), mesh, index, pose
+
     def paintGL(self):
         def makeCenterStr(centerList, prec):
             retStr = '('
@@ -2585,7 +2614,7 @@ class xrtGlWidget(qt.QOpenGLWidget):
                 oeid = self.deletionQueue.popleft()
                 self.delete_all_oe_buffers(oeid)
 
-            gl.glEnable(gl.GL_STENCIL_TEST)
+            stages = []
             stage_contours = []
             active_cradles = set()
             if self.beamline.stagesDict:
@@ -2600,19 +2629,25 @@ class xrtGlWidget(qt.QOpenGLWidget):
                         self.stagePlateMesh.prepare_stage_plate(index)
                     if isinstance(index, tuple):
                         active_cradles.add(index)
-                    stencilNum = self._stencil_id(stage.uuid)
-                    gl.glStencilFunc(gl.GL_ALWAYS, stencilNum, 0xff)
-                    isSelected = stencilNum != 0 and stencilNum == self.selectedOE
-                    model = mMMLoc * qt.QMatrix4x4(*pose.ravel())
-                    self.stagePlateMesh.render_surface(
-                        model, self.mView, self.mProj, index,
-                        isSelected=isSelected,
-                        shader=self.shaderMesh,
-                        material=stage.renderOptions['color'])
-                    if self.showContours:
-                        stage_contours.append((index, model, stencilNum))
+                    stages.append((stage, index, pose))
             if self.stagePlateMesh is not None:
                 self.stagePlateMesh.discard_unused_cradles(active_cradles)
+
+            shadows = self.shadows.prepare(self._shadow_casters(stages))
+            gl.glEnable(gl.GL_STENCIL_TEST)
+            for i, (stage, index, pose) in enumerate(stages):
+                stencilNum = self._stencil_id(stage.uuid)
+                gl.glStencilFunc(gl.GL_ALWAYS, stencilNum, 0xff)
+                isSelected = stencilNum != 0 and stencilNum == self.selectedOE
+                model = mMMLoc * qt.QMatrix4x4(*pose.ravel())
+                self.stagePlateMesh.render_surface(
+                    model, self.mView, self.mProj, index,
+                    isSelected=isSelected,
+                    shader=self.shaderMesh,
+                    material=stage.renderOptions['color'],
+                    lightMatrix=shadows.get(i))
+                if self.showContours:
+                    stage_contours.append((index, model, stencilNum))
 
             visibleContours = []
 
@@ -2638,7 +2673,9 @@ class xrtGlWidget(qt.QOpenGLWidget):
                                     mMMLoc, self.mView,
                                     self.mProj, int(is2ndXtal),
                                     isSelected=isSelected,
-                                    shader=self.shaderMesh)
+                                    shader=self.shaderMesh,
+                                    lightMatrix=shadows.get(
+                                        (mesh3D, int(is2ndXtal))))
                                 if self.showContours:
                                     visibleContours.append((
                                         mesh3D, 'surface', int(is2ndXtal)))
@@ -2654,7 +2691,8 @@ class xrtGlWidget(qt.QOpenGLWidget):
                                 mesh3D.render_surface(
                                     mMMLoc, self.mView,
                                     self.mProj, blade, isSelected=isSelected,
-                                    shader=self.shaderMesh)
+                                    shader=self.shaderMesh,
+                                    lightMatrix=shadows.get((mesh3D, blade)))
                                 if self.showContours:
                                     visibleContours.append((
                                         mesh3D, 'surface', blade))
@@ -3210,6 +3248,8 @@ class xrtGlWidget(qt.QOpenGLWidget):
                 raise
             print("paintGL failed:", e)
             return
+        finally:
+            self.shadows.release()
 
         if self.parent is not None:
             self.parent.tryPostPropagationActions()
