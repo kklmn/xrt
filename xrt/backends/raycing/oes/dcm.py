@@ -346,9 +346,6 @@ class DCM(OE):
             gb2.state[~good2] = self.lostNum
         if good2.sum() == 0:
             return gb2, lo1, lo2
-        if lostAsOver and not np.any(lo2.state[good2] == 1):
-            # Bracketing needs candidates even when every ray missed face 1.
-            lo2.state[overAfter1] = 1
         self._reflect_local(
             good2, lo2, gb2,
             -self.pitch - self.bragg + self.cryst2pitch + self.cryst2finePitch,

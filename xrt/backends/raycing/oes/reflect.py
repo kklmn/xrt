@@ -757,8 +757,10 @@ class OEMainMethods(object):
         else:
             invertNormal = 1 if fromVacuum else -1
 
-#        mainPartForBracketing = lb.state[good] > 0
         mainPartForBracketing = lb.state[good] == 1
+        if not np.any(mainPartForBracketing):
+            # All rays may have missed the preceding surface.
+            mainPartForBracketing = lb.state[good] > 0
         tMin = np.zeros_like(lb.x)
         tMax = np.zeros_like(lb.x)
         tMin[good], tMax[good], elev = self._bracketing(
