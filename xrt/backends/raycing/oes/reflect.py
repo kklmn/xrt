@@ -919,10 +919,50 @@ class OEMainMethods(object):
                     if crystalVD:
                         # Max depth for flat crystal.
                         thMax = -matSur.t / beamInDotSurfaceNormal
-                        # Point of diffraction along the path is approximated
-                        # with uniform distribution.
-                        dpth = np.random.rand(len(lb.a[goodN])) * thMax
-                        # dpth = np.linspace(0, 1, len(lb.a[goodN])) * thMax
+                        if getattr(self, 'deterministicDepth', False):
+                            sin_thetaB0 = 12398.42 / (2.0 * matSur.d * lb.E[goodN])
+
+                            # 1. Entrance (s = 0): reuse already-computed values
+                            theta0 = np.arcsin(np.clip(np.abs(beamInDotNormal), 0.0, 1.0))
+                            thetaB0 = np.arcsin(sin_thetaB0)
+                            # 2. Exit (s = thMax): call local_n_depth
+                            n1 = self.local_n_depth(
+                                lb.x[goodN] + lb.a[goodN]*thMax,
+                                lb.y[goodN] + lb.b[goodN]*thMax,
+                                lb.z[goodN] + lb.c[goodN]*thMax)
+                            dot1 = np.clip(
+                                np.abs(lb.a[goodN]*n1[0] + lb.b[goodN]*n1[1] +
+                                lb.c[goodN]*n1[2]), 0.0, 1.0)
+                            theta1 = np.arcsin(dot1)
+                            thetaB1 = np.arcsin(sin_thetaB0 * n1[6])
+
+                            dtheta0 = theta0 - thetaB0
+                            dtheta1 = theta1 - thetaB1
+                            dtheta_spread = dtheta1 - dtheta0
+                            dpth_full = np.where(
+                                np.abs(dtheta_spread) > 1e-12,
+                                -dtheta0 / dtheta_spread * thMax,
+                                0.5 * thMax)
+                            #now, it can happen that the Bragg condition
+                            #will be satisfied slightly outside entrance or
+                            #exit Xtal's surfaces because the reflectivity curve
+                            #can be very wide for strongly bent crystals
+                            #and this is physical. However,
+                            #we cannot let these rays change direction
+                            #from outside the Xtal volume. That would be unphysical
+                            #Here we assign them to either entrance or exit surface.
+                            #we have to suppress these ray later as with Takagi Taupin
+                            #these surface clamped ray will get high reflectivity
+                            #and create unphysical specular kicks with look like
+                            #bumps in the phase space.
+                            #This cannot be handled correctly without the wave optics
+                            dpth = np.clip(dpth_full, 0.0, thMax)
+                        else:
+                            # Point of diffraction along the path is approximated
+                            # with uniform distribution.
+                            dpth = np.random.rand(len(lb.a[goodN])) * thMax
+
+                # dpth = np.linspace(0, 1, len(lb.a[goodN])) * thMax
                         lb.x[goodN] += lb.a[goodN] * dpth
                         lb.y[goodN] += lb.b[goodN] * dpth
                         lb.z[goodN] += lb.c[goodN] * dpth
@@ -934,6 +974,7 @@ class OEMainMethods(object):
                             lb.a[goodN]*oeNormal[0] +\
                             lb.b[goodN]*oeNormal[1] +\
                             lb.c[goodN]*oeNormal[2]
+                        beamInDotNormal_phys = beamInDotNormal.copy()
                         lb.theta = np.zeros_like(lb.x)
                         beamInDotNormal[beamInDotNormal < -1] = -1
                         beamInDotNormal[beamInDotNormal > 1] = 1
@@ -1089,6 +1130,18 @@ class OEMainMethods(object):
                             beamOutDotSurfaceNormal, beamInDotNormal,
                             alphaAsym=self.alpha,
                             Ry=Ry, Rx=Rx, ucl=self.ucl)
+                        #we have to suppress those rays which diffract
+                        #very close to the entrance or exit surface and which
+                        #we clamped to the surfaces
+                        #as they would get high reflectivity and
+                        #produce unphysical specular surface kicks
+                        #which look like a bump(s) in the phase space
+                        #only wave optics can handle that correctly
+                        if (getattr(self, 'deterministicDepth', False) and
+                                'reflected' in getattr(matSur, 'geom', '')):
+                            out_of_bounds = (dpth_full < 0.0) | (dpth_full > thMax)
+                            refl[0][out_of_bounds] = 0.0
+                            refl[1][out_of_bounds] = 0.0
 
                         # if '_R' in self.__dict__.keys():
                         #     Ry = self.R
