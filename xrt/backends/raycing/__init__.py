@@ -149,22 +149,26 @@ def center_property():
     return property(getter, setter)
 
 
-def check_alarm(self, incoming, beam):
-    """Appends an alarm string to the list of beamline alarms if the alarm
-    condition is fulfilled."""
+def check_alarm(self, incoming, beam, incidentBeam=None):
+    """Report losses among the rays incident on this element.
+
+    Use the final states in *beam* and, when supplied, the intensities
+    in *incidentBeam* before transmission.
+    """
     incomingSum = incoming.sum()
     try:
         objName = self.name
     except AttributeError:
         objName = self.__class__.__name__
     if incomingSum > 0:
-        badState = beam.state == self.lostNum
-        badSum = badState.sum()
-        badFlux = (beam.Jss[badState] + beam.Jpp[badState]).sum()
-        allFlux = (beam.Jss + beam.Jpp).sum()
-        ratio = float(badSum)/incomingSum
-        ratioFlux = badFlux / allFlux
+        badState = beam.state[incoming] == self.lostNum
+        ratio = float(badState.sum()) / incomingSum
         if ratio > self.alarmLevel:
+            if incidentBeam is None:
+                incidentBeam = beam
+            flux = incidentBeam.Jss[incoming] + incidentBeam.Jpp[incoming]
+            allFlux = flux.sum()
+            ratioFlux = flux[badState].sum() / allFlux if allFlux > 0 else 0.
             alarmStr = ('{0}{1} absorbes {2:.2%} of rays or {3:.2%} of flux ' +
                         'at {4:.0%} alarm level!').format(
                 'Alarm! ', objName, ratio, ratioFlux, self.alarmLevel)

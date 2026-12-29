@@ -17,6 +17,8 @@ __date__ = "30 Apr 2026"
 class OEMainMethods(object):
     """The base class hosting the main reflection methods."""
 
+    _alarmPerSurface = True
+
     @raycing.append_to_flow_decorator
     def reflect(self, beam=None, needLocal=True, noIntersectionSearch=False,
                 returnLocalAbsorbed=None):
@@ -757,8 +759,10 @@ class OEMainMethods(object):
         else:
             invertNormal = 1 if fromVacuum else -1
 
-#        mainPartForBracketing = lb.state[good] > 0
         mainPartForBracketing = lb.state[good] == 1
+        if not np.any(mainPartForBracketing):
+            # All rays may have missed the preceding surface.
+            mainPartForBracketing = lb.state[good] > 0
         tMin = np.zeros_like(lb.x)
         tMax = np.zeros_like(lb.x)
         tMin[good], tMax[good], elev = self._bracketing(
@@ -1247,5 +1251,5 @@ class OEMainMethods(object):
             np.max(np.vstack((vlb.x[good], vlb.y[good], vlb.z[good])),
                    axis=1))).reshape(2, 3)])
 #        print(self.name, self.footprint)
-        if self.alarmLevel is not None:
+        if self.alarmLevel is not None and self._alarmPerSurface:
             raycing.check_alarm(self, good, vlb)
