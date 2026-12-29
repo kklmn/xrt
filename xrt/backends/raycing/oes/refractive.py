@@ -18,6 +18,8 @@ class Plate(DCM):
     those missing both surfaces remain over rays with their incident intensity.
     """
 
+    # A plate miss can only be classified after checking both surfaces.
+    _alarmPerSurface = False
     hiddenMethods = DCM.hiddenMethods + ['double_reflect']
     hiddenParams = ['order', 'bragg', 'cryst1roll', 'cryst2roll',
                     'cryst2pitch', 'cryst2finePitch', 'cryst2perpTransl',
@@ -227,6 +229,9 @@ class Plate(DCM):
                                            fromVacuum1=True,
                                            fromVacuum2=False,
                                            lostAsOver=lostAsOver)
+
+        if self.alarmLevel is not None:
+            raycing.check_alarm(self, beam.state > 0, gb, incidentBeam=beam)
 
         if needLocal:
             footprints = [self._get_surface_footprint(lb)

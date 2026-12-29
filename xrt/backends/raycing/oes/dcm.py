@@ -342,8 +342,6 @@ class DCM(OE):
             lo2.x[~good2] = 0.
             lo2.y[~good2] = 0.
             lo2.z[~good2] = 0.
-        if hasattr(self, 't'):  # is instance of Plate
-            gb2.state[~good2] = self.lostNum
         if good2.sum() == 0:
             return gb2, lo1, lo2
         self._reflect_local(
@@ -363,8 +361,6 @@ class DCM(OE):
         raycing.virgin_local_to_global(self.bl, gb2, self.center, goodAfter2)
 # not intersected rays remain unchanged except their state:
         notGood = ~goodAfter2
-        if hasattr(self, 't'):  # is instance of Plate
-            gb2.state[notGood] = self.lostNum
         if notGood.sum() > 0:
             rs.copy_beam(gb2, beam, notGood)
         if lostAsOver:

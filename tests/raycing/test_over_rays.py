@@ -45,3 +45,63 @@ class OverRayTest(unittest.TestCase):
         expected = [mirror.lostNum, 1, 3]
         np.testing.assert_array_equal(reflected.state, expected)
         np.testing.assert_array_equal(local.state, expected)
+
+
+class PlateAlarmTest(unittest.TestCase):
+    def setUp(self):
+        self.bl = raycing.BeamLine()
+        self.plate = oes.Plate(
+            self.bl, 'Filter1', center=[0., 100., 0.], pitch=np.pi/2, t=1.,
+            material=materials.Material('C', rho=3.52, kind='plate'),
+            limPhysX=[-5., 5.], limPhysY=[-5., 5.], alarmLevel=0.)
+        self.beam = sources.Beam(5, forceState=1)
+        self.beam.E[:] = 9000.
+        # Two upstream losses, including one from a previous pass.
+        self.beam.state[:2] = [-1001, self.plate.lostNum]
+        self.beam.Jss[:] = [100., 100., 1., 3., 5.]
+        self.beam.Jpp[2] = 1.
+
+    def test_upstream_losses_keep_their_state_and_raise_no_alarm(self):
+        for needLocal in (True, False):
+            with self.subTest(needLocal=needLocal):
+                output, _, _ = self.plate.double_refract(
+                    self.beam, needLocal=needLocal)
+                np.testing.assert_array_equal(
+                    output.state, [-1001, self.plate.lostNum, 1, 1, 1])
+                self.assertEqual(self.bl.alarms, [])
+
+    def test_plate_counts_clipped_ray_once_using_incident_flux(self):
+        self.beam.x[2] = 6.
+        output, _, _ = self.plate.double_refract(self.beam)
+        self.assertEqual(output.state[2], self.plate.lostNum)
+        self.assertEqual(len(self.bl.alarms), 1)
+        self.assertIn('33.33% of rays or 20.00% of flux', self.bl.alarms[0])
+
+    def test_no_rays_reach_second_surface(self):
+        self.beam.x[:] = 6.
+        output, _, _ = self.plate.double_refract(self.beam, needLocal=False)
+        lost = self.plate.lostNum
+        np.testing.assert_array_equal(
+            output.state, [-1001, lost, lost, lost, lost])
+        self.assertEqual(len(self.bl.alarms), 1)
+        self.assertIn('100.00% of rays or 100.00% of flux', self.bl.alarms[0])
+
+    def test_withdrawn_plate_raises_no_alarm(self):
+        self.beam.x[:] = 6.
+        output, _, _ = self.plate.double_refract(self.beam, lostAsOver=True)
+        np.testing.assert_array_equal(
+            output.state, [-1001, self.plate.lostNum, 3, 3, 3])
+        self.assertEqual(self.bl.alarms, [])
+
+    def test_single_face_hits_are_lost_and_double_miss_is_over(self):
+        # Cross the upper edge in opposite directions between the faces.
+        self.beam.c[2:4] = [-0.01, 0.01]
+        self.beam.b[:] = np.sqrt(1. - self.beam.c**2)
+        self.beam.z[2:] = [6.005, 3.995, 6.]
+        output, _, _ = self.plate.double_refract(
+            self.beam, needLocal=False, lostAsOver=True)
+        lost = self.plate.lostNum
+        np.testing.assert_array_equal(
+            output.state, [-1001, lost, lost, lost, 3])
+        self.assertEqual(len(self.bl.alarms), 1)
+        self.assertIn('66.67% of rays or 50.00% of flux', self.bl.alarms[0])
