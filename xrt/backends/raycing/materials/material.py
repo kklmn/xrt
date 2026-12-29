@@ -429,18 +429,29 @@ class Material(object):
 
     def get_refractive_index(self, E):
         r"""
-        Calculates refractive index at given *E*. *E* can be an array.
+        Calculates the refractive index at photon energy *E*, which can be
+        a scalar or an array.
 
         .. math::
 
-            n = 1 - \frac{r_0\lambda^2 N_A \rho}{2\pi M}\sum_i{x_i f_i(0)}
+            n = 1 - \frac{r_0\lambda^2 N_A \rho}{2\pi M}\sum_i{x_i f_i(0)},
 
-        where :math:`r_0` is the classical electron radius, :math:`\lambda` is
-        the wavelength, :math:`N_A` is Avogadro’s number, :math:`\rho` is the
-        material density, *M* is molar mass, :math:`x_i` are atomic
-        concentrations (coefficients in the chemical formula) and
-        :math:`f_i(0)` are the complex atomic scattering factor for the forward
-        scattering.
+        where :math:`r_0` is the classical electron radius, :math:`\lambda`
+        is the wavelength, :math:`N_A` is Avogadro's number, :math:`\rho` is
+        the material density, *M* is the molar mass, :math:`x_i` are the
+        stoichiometric coefficients in the chemical formula, and
+        :math:`f_i(0)` are the complex atomic scattering factors in the
+        forward-scattering direction.
+
+        The returned refractive index follows the convention of a positive
+        imaginary part:
+
+        .. math::
+
+            n = 1 - \delta + i\beta,
+
+        where :math:`\delta > 0` and :math:`\beta > 0`.
+
         """
         E = np.asarray(E)
 
@@ -470,8 +481,10 @@ class Material(object):
         xf = np.zeros_like(E, dtype=complex)
         for elem, xi in zip(self.elements, self.quantities):
             xf += (elem.Z + elem.get_f1f2(E)) * xi
-        return 1 - 1e-24 * AVOGADRO * R0 / PI2 * (CH/E)**2 * self.rho * \
+        n = 1 - 1e-24 * AVOGADRO * R0 / PI2 * (CH/E)**2 * self.rho * \
             xf / self.mass  # 1e-24 = A^3/cm^3
+        n = n.real + 1j*np.abs(n.imag)  # to guarantee "+"iβ: n = 1 - δ + iβ
+        return n
 
     def get_absorption_coefficient(self, E):  # mu0
         r"""
@@ -522,42 +535,47 @@ class Material(object):
         resA = resI**0.5
         return resA, resA, 0
 
-    def get_amplitude(self, E, beamInDotNormal, fromVacuum=True):
+    def get_amplitude(self, E, beamInDotNormal, fromVacuum=True,
+                      vacuumMaterial=None):
         r"""
-        Calculates amplitude of reflectivity (for 'mirror' and 'thin mirror')
-        or transmittivity (for 'plate' and 'lens') [wikiFresnelEq]_,
-        [Als-Nielsen]_. *E* is energy, *beamInDotNormal* is cosine of the angle
-        between the incoming beam and the normal (:math:`\theta_1` below), both
-        can be scalars or arrays. The interface of the material is assumed to
-        be with vacuum; the direction is given by boolean *fromVacuum*. Returns
-        a tuple of the amplitudes of s and p polarizations and the absorption
-        coefficient in cm\ :sup:`-1`.
+        Calculates the reflection amplitudes (for 'mirror' and 'thin mirror')
+        or transmission amplitudes (for 'plate' and 'lens') [wikiFresnelEq]_,
+        [Als-Nielsen]_. *E* is the photon energy, and *beamInDotNormal* is the
+        cosine of the angle between the incident beam and the surface normal
+        (:math:`\theta_1` below). Both parameters can be scalars or arrays.
+        The material is assumed to have an interface with vacuum; the
+        propagation direction across the interface is specified by the boolean
+        parameter *fromVacuum*. Returns a tuple containing the s- and
+        p-polarization amplitudes and the absorption coefficient in
+        cm\ :sup:`-1`.
 
         .. math::
 
-            r_s^{\rm mirror} &= \frac{n_1\cos{\theta_1} - n_2\cos{\theta_2}}
-            {n_1\cos{\theta_1} + n_2\cos{\theta_2}}\\
-            r_p^{\rm mirror} &= \frac{n_2\cos{\theta_1} - n_1\cos{\theta_2}}
-            {n_2\cos{\theta_1} + n_1\cos{\theta_2}}\\
+            a &= n_1\cos{\theta_1}\\
+            q &= n_2\cos{\theta_2} = \sqrt{n_2^2 - n_1^2\sin^2\theta_1}\\
+            r_s^{\rm mirror} &= \frac{a - q}{a + q}\\
+            r_p^{\rm mirror} &= \frac{n_2^2a - n_1^2q}{n_2^2a + n_1^2q}\\
             r_{s,p}^{\rm thin\ mirror} &= r_{s,p}^{\rm mirror}\frac{1 - p^2}
             {1 - (r_{s,p}^{\rm mirror})^2p^2},
 
-        where the phase factor
-        :math:`p^2 = \exp(2iEtn_2\cos{\theta_2}/c\hbar)`.
+        where the phase factor is
+        :math:`p^2 = \exp(2iEtq/c\hbar)`.
 
         .. math::
 
-            t_s^{\rm plate,\ lens} &= 2\frac{n_1\cos{\theta_1}}
-            {n_1\cos{\theta_1} + n_2\cos{\theta_2}}t_f\\
-            t_p^{\rm plate,\ lens} &= 2\frac{n_1\cos{\theta_1}}
-            {n_2\cos{\theta_1} + n_1\cos{\theta_2}}t_f\\
+            t_s^{\rm plate,\ lens} &= 2\frac{a}{a + q}\\
+            t_p^{\rm plate,\ lens} &= 2\frac{a n_1n_2}{n_2^2a + n_1^2q}.
 
-        where :math:`t_f = \sqrt{\frac{\Re(n_2n_1)\cos{\theta_2}}
-        {cos{\theta_1}}}/|n_1|`.
+        The transmission amplitudes are sometimes multiplied by
+        flux-normalization factors to account for the change in energy flux
+        upon refraction. These factors must *not* be applied here because
+        the ray amplitudes represent physical electric fields rather than
+        flux-normalized amplitudes.
 
-        .. [wikiFresnelEq] http://en.wikipedia.org/wiki/Fresnel_equations .
+        .. [wikiFresnelEq] http://en.wikipedia.org/wiki/Fresnel_equations
         .. [Als-Nielsen] Jens Als-Nielsen, Des McMorrow, *Elements of Modern
            X-ray Physics*, John Wiley and Sons, 2001.
+
         """
 # in case `assign_auto_material_kind hasn't happened before, which can be
 # e.g. in calculator where materials are used without oes:
@@ -570,36 +588,71 @@ class Material(object):
             zeros = np.zeros_like(E, dtype=float)
             return ones, ones, zeros
         n = self.get_refractive_index(E)
+        if vacuumMaterial is None:
+            vn = 1.
+        else:
+            vn = vacuumMaterial.get_refractive_index(E)
         if fromVacuum:
-            n1 = 1.
+            n1 = vn
             n2 = n
         else:
             n1 = n
-            n2 = 1.
-        cosAlpha = abs(beamInDotNormal)
-        sinAlpha2 = 1 - beamInDotNormal**2
-        if isinstance(sinAlpha2, np.ndarray):
-            sinAlpha2[sinAlpha2 < 0] = 0
-        n1cosAlpha = n1 * cosAlpha
-#        cosBeta = np.sqrt(1 - (n1.real/n2.real*sinAlpha)**2)
-        cosBeta = np.sqrt(1 - (n1/n2)**2*sinAlpha2)
-        n2cosBeta = n2 * cosBeta
+            n2 = vn
+
+        # ct = np.clip(np.abs(beamInDotNormal), 0, 1)
+        # st2 = 1 - ct**2
+        # if isinstance(st2, np.ndarray):
+        #     st2[st2 < 0] = 0
+        # a = n1 * ct  # = n₁cosθ₁
+        # q = np.sqrt(n2**2 - st2*n1**2 + 0j)  # = n₂cosθ₂
+        # if self.kind in ('mirror', 'thin mirror', 'grating'):  # reflectivity
+        #     rs = (a - q) / (a + q)
+        #     rp = (n2**2*ct - n1*q) / (n2**2*ct + n1*q)
+        #     if self.kind == 'thin mirror':
+        #         p2 = np.exp(2j * E / CHBAR * q * self.t * 1e7)
+        #         rs *= (1 - p2) / (1 - rs**2*p2)
+        #         rp *= (1 - p2) / (1 - rp**2*p2)
+        # elif self.kind in ('plate', 'lens', 'FZP'):  # transmittivity
+        #     # tf = np.sqrt((q * n1.conjugate()).real / ct) / abs(n1)
+        #     tf = np.sqrt(np.real(q / a))  # flux-normalization factor
+        #     rs = 2 * a / (a + q) * tf
+        #     rp = 2 * a * n2 / (n2**2*ct + n1*q) * tf
+        # else:
+        #     raise ValueError('Unknown kind of material for {0}'.format(
+        #             self.name))
+        # R = (rs * np.conjugate(rs)).real
+        # print('RRRR1', fromVacuum, R.min(), R.max())
+
+        ct = np.clip(np.abs(beamInDotNormal), 0, 1)  # cosθ₁
+        st2 = 1 - ct**2  # sin²θ₁
+        q = np.sqrt(n2**2 - st2*n1**2 + 0j)  # = n₂cosθ₂
+        # choose the decaying transmitted-wave branch:
+        # q = np.where((q.imag < 0) | ((q.imag == 0) & (q.real < 0)), -q, q)
+        a = n1 * ct  # = n₁cosθ₁
+
         if self.kind in ('mirror', 'thin mirror', 'grating'):  # reflectivity
-            rs = (n1cosAlpha - n2cosBeta) / (n1cosAlpha + n2cosBeta)
-            rp = (n2*cosAlpha - n1*cosBeta) / (n2*cosAlpha + n1*cosBeta)
+            rs = (a - q) / (a + q)
+            rp = (n2**2*ct - n1*q) / (n2**2*ct + n1*q)
             if self.kind == 'thin mirror':
-                p2 = np.exp(2j * E / CHBAR * n2cosBeta * self.t * 1e7)
+                p2 = np.exp(2j * E/CHBAR * q * self.t * 1e7)
                 rs *= (1 - p2) / (1 - rs**2*p2)
                 rp *= (1 - p2) / (1 - rp**2*p2)
         elif self.kind in ('plate', 'lens', 'FZP'):  # transmittivity
-            tf = np.sqrt(
-                (n2cosBeta * n1.conjugate()).real / cosAlpha) / abs(n1)
-            rs = 2 * n1cosAlpha / (n1cosAlpha + n2cosBeta) * tf
-            rp = 2 * n1cosAlpha / (n2*cosAlpha + n1*cosBeta) * tf
+            # flux-normalization factors:
+            # tfs = np.sqrt(np.real(q) / np.real(a))
+            # tfp = np.sqrt(np.real(n2**2 / q) / np.real(n1 / ct))
+            # tfs and tfp are needed for real intencities (flux densities)
+            # but _not_ needed for rays.
+            tfs = 1.
+            tfp = 1.
+            rs = 2 * a / (a + q) * tfs
+            rp = 2 * a * n2 / (n2**2*ct + n1*q) * tfp
         else:
-            raise ValueError('Unknown kind of material for {0}'.format(
-                    self.name))
-#        return rs, rp, abs(n.imag) * E / CHBAR * 2e8  # 1/cm
+            raise ValueError('Unknown material kind for {0}'.format(self.name))
+
+        # R = (rs * np.conjugate(rs)).real
+        # print('RRRR2', fromVacuum, R.min(), R.max())
+
         return (rs, rp,
-                abs(n.imag) * E / CHBAR * 2e8,  # 1/cm
+                np.abs(n.imag) * E / CHBAR * 2e8,  # 1/cm
                 n.real * E / CHBAR * 1e8)

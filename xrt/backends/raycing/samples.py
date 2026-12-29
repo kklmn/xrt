@@ -13,29 +13,34 @@ from .materials import EmptyMaterial
 
 
 class Sphere(Plate):
+
     def __init__(self, *args, **kwargs):
         self.r = kwargs.pop('r')
+        self.rZ = kwargs.pop('rZ', self.r)
+        self.rZr2 = self.rZ**2 / self.r**2
+        self.z2min = 1e-2 * self.r**2
         super().__init__(*args, **kwargs)
 
     def rays_good(self, x, y, z, is2ndXtal=False):
         locState = np.ones(x.size, dtype=np.int32)
-        z2 = self.r**2 - x**2 - y**2
-        locState[z2 < 0] = raycing.stateOver
+        z2 = self.rZ**2 - (x**2 + y**2)*self.rZr2
+        locState[z2 < self.z2min] = raycing.stateOver
         return locState
 
     def local_z1(self, x, y):
-        z2 = self.r**2 - x**2 - y**2
+        z2 = self.rZ**2 - (x**2 + y**2)*self.rZr2
         z = np.zeros_like(x)
-        z[z2 > 0] = z2[z2 > 0]**0.5
+        z[z2 > self.z2min] = z2[z2 > self.z2min]**0.5
         return z
 
     def local_n1(self, x, y):
         """Determines the normal vector of OE at (x, y) position."""
-        z2 = self.r**2 - x**2 - y**2
+        z2 = self.rZ**2 - (x**2 + y**2)*self.rZr2
         a = np.zeros_like(x)
         b = np.zeros_like(x)
-        a[z2 > 0] = x[z2 > 0] * z2[z2 > 0]**(-0.5)  # -dz/dx=x/z
-        b[z2 > 0] = y[z2 > 0] * z2[z2 > 0]**(-0.5)  # -dz/dy=y/z
+        overz = z2[z2 > self.z2min]**(-0.5)
+        a[z2 > self.z2min] = x[z2 > self.z2min]*overz*self.rZr2  # -dz/dx=x/z
+        b[z2 > self.z2min] = y[z2 > self.z2min]*overz*self.rZr2  # -dz/dy=y/z
         c = np.ones_like(x)
         norm = (a**2 + b**2 + 1)**0.5
         return [a/norm, b/norm, c/norm]

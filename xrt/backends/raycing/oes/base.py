@@ -993,8 +993,9 @@ class OE(OEMainMethods):
             # stackoverflow.com/questions/1687566/why-does-an
             # -assignment-for-double-sliced-numpy-arrays-not-work
             swap = np.sign(dz2[ind]) == np.sign(dz1[ind])
-            t1[np.where(ind)[0][swap]] = t[swap]
-            dz1[np.where(ind)[0][swap]] = dz[swap]
+            whereInd = np.where(ind)[0][swap]
+            t1[whereInd] = t[swap]
+            dz1[whereInd] = dz[swap]
             ind = ind & (abs(dz2) > raycing.zEps)
             numit += 1
 # t2 holds the ray parameter at the intersection point
@@ -1020,10 +1021,9 @@ class OE(OEMainMethods):
         """
         swap = abs(dz1[ind]) < abs(dz2[ind])
         if swap.sum() > 0:
-            t1[np.where(ind)[0][swap]], t2[np.where(ind)[0][swap]] =\
-                t2[np.where(ind)[0][swap]], t1[np.where(ind)[0][swap]]
-            dz1[np.where(ind)[0][swap]], dz2[np.where(ind)[0][swap]] =\
-                dz2[np.where(ind)[0][swap]], dz1[np.where(ind)[0][swap]]
+            whereInd = np.where(ind)[0][swap]
+            t1[whereInd], t2[whereInd] = t2[whereInd], t1[whereInd]
+            dz1[whereInd], dz2[whereInd] = dz2[whereInd], dz1[whereInd]
         t3 = np.copy(t1)  # c:=a
         dz3 = np.copy(dz1)  # f(c)
         t4 = np.zeros_like(t1)  # d
@@ -1043,10 +1043,9 @@ class OE(OEMainMethods):
                 fai = fa[inq]
                 fbi = fb[inq]
                 fci = fc[inq]
-                xs[inq] = \
-                    xai * fbi * fci / (fai-fbi) / (fai-fci) + \
-                    fai * xbi * fci / (fbi-fai) / (fbi-fci) + \
-                    fai * fbi * xci / (fci-fai) / (fci-fbi)
+                xs[inq] = (xai * fbi * fci / (fai-fbi) / (fai-fci) +
+                           fai * xbi * fci / (fbi-fai) / (fbi-fci) +
+                           fai * fbi * xci / (fci-fai) / (fci-fbi))
             inx = ~inq
             if inx.sum() > 0:
                 xai = xa[inx]
@@ -1086,7 +1085,7 @@ class OE(OEMainMethods):
 
             ind = ind & (abs(dz2) > raycing.zEps)
             numit += 1
-# t2 holds the ray parameter at the intersection point
+        # t2 holds the ray parameter at the intersection point
         return t2, x2, y2, z2, numit
 
     def get_surface_limits(self):
@@ -1198,8 +1197,7 @@ class OE(OEMainMethods):
                     centerY = 0
                 if not np.isinf(radiusX):
                     locState[((x-centerX)/radiusX)**2 +
-                             ((y-centerY)/radiusY)**2 > 1] =\
-                        self.lostNum
+                             ((y-centerY)/radiusY)**2 > 1] = self.lostNum
         elif isinstance(self.shape, list):
             footprint = mpl.path.Path(self.shape)
             locState[:] = footprint.contains_points(np.column_stack((x, y)))

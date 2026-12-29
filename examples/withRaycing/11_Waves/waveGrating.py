@@ -100,16 +100,16 @@ The factors which definitely will affect the efficiency are (1) restricted
 coherence radius and (2) roughness. Both will be added into this example in a
 later release of xrt.
 """
-# Set proper setting for the grating and comment/uncomment one of the three main
-# invoked functions (at the very bottom).
+# Set proper setting for the grating and comment/uncomment one of the three
+# invoked functions at the very bottom.
 __author__ = "Konstantin Klementiev", "Roman Chernikov"
-__date__ = "16 Mar 2017"
+__date__ = "20 Dec 2026"
 import os, sys; sys.path.append(os.path.join('..', '..', '..'))  # analysis:ignore
 import pickle
 import numpy as np
 import matplotlib as mpl
+mpl.use('Agg')
 import matplotlib.pyplot as plt
-import matplotlib.cm as cm
 
 import xrt.plotter as xrtp
 import xrt.runner as xrtr
@@ -126,77 +126,77 @@ import xrt.backends.raycing.waves as rw
 
 cwd = os.getcwd()
 dE = 0.1
-dx = 2.0
-dz = 0.5
+dx = 5
+dz = 5
 minOrder = 0  # even -1 is wrong because |beta| becomes > pi/2
-maxOrder = 3
-maxDisplayOrder = 3
+maxOrder = 2
+maxDisplayOrder = 2
 
-# LEG:
-pitch = np.radians(4.)
-blazeDeg = 1.85
-blaze = np.radians(blazeDeg)
-rho = 600.  # lines/mm
-material = 'Au'
-coating = rm.Material('Au', rho=19.3, kind='mirror')
-coatingGr = rm.Material('Au', rho=19.3, kind='grating')
-# energies = np.linspace(60, 275, 44)
-energies = np.linspace(60, 280, 23)
-prefix = '1-LEG'
+# # LEG:
+# rho = 600.  # lines/mm
+# # blaze = np.radians(1.85)  # nominal
+# blaze = np.radians(2.35)  # exp
+# antiblaze = np.radians(89)
+# material = 'Au'
+# coating = rm.Material('Au', rho=19.3, kind='mirror')
+# coatingGr = rm.Material('Au', rho=19.3, kind='grating')
+# pitch = np.radians(4.)
+# energies = np.linspace(60, 280, 45)
+# prefix = '1-LEG'
 
-# #IMP:
-# pitch = np.radians(3.)
-# blaze = np.radians(1.11)
-# rho = 900.  # lines/mm
-# material = 'Ni'
-# coating = rm.Material('Ni', rho=8.902)
-# coatingGr = rm.Material('Ni', rho=8.902, kind='grating')
-# #energies = np.linspace(75, 905, 84)
-# energies = np.linspace(75, 915, 22)
-# prefix = '2-IMP'
+# IMP:
+rho = 900.  # lines/mm
+# blaze = np.radians(1.11)  # nominal
+blaze = np.radians(1.65)  # exp
+antiblaze = np.radians(89)
+material = 'Ni'
+coating = rm.Material('Ni', rho=8.902)
+coatingGr = rm.Material('Ni', rho=8.902, kind='grating')
+pitch = np.radians(3.)
+energies = np.linspace(75, 915, 85)
+prefix = '2-IMP'
 
-# #MEG:
-# pitch = np.radians(2.)
-# blaze = np.radians(1.48)
+# # MEG:
 # rho = 1200.  # lines/mm
+# blaze = np.radians(1.48)
+# antiblaze = np.radians(89)
 # material = 'Ni'
 # coating = rm.Material('Ni', rho=8.902)
 # coatingGr = rm.Material('Ni', rho=8.902, kind='grating')
-# #energies = np.linspace(125, 925, 161)
+# # energies = np.linspace(125, 925, 161)
+# pitch = np.radians(2.)
 # energies = np.linspace(125, 925, 41)
 # prefix = '3-MEG'
 
-# #HEG:
-# pitch = np.radians(2.)
-# blaze = np.radians(1.52)
+# # HEG:
 # rho = 2000.  # lines/mm
+# blaze = np.radians(1.52)
+# antiblaze = np.radians(89)
 # material = 'Pt'
 # coating = rm.Material('Pt', rho=21.45)
 # coatingGr = rm.Material('Pt', rho=21.45, kind='grating')
+# pitch = np.radians(2.)
 # energies = np.linspace(240, 1160, 185)
 # prefix = '4-HEG'
 
-angles = np.linspace(0, 2e-3, 41)
-# whatToScan = 'angle'
-whatToScan = 'energy'
-if whatToScan == 'energy':
-    suffix = '_E'
-else:
-    suffix = '_pitch'
+# whatToScan, suffix = 'angle', '_pitch'
+whatToScan, suffix = 'energy', '_E'
+if whatToScan == 'angle':
+    angles = np.linspace(0, 2e-3, 41)
 
 p = 50.
-q = 5000.
+q = 1e6
 
-nrays = 2e5
-xBins, xppb = 128, 2
-zBins, zppb = 128, 2
+# nrays = 2e5
+nrays = 2e6
+xBins, xppb = 256, 1  # xBins cannot be just 1, this ruins determination of flux
+zBins, zppb = 256, 1
 eBins, eppb = 128, 2
-xName = 'yaw'
-yName = 'pitch'
 thetaOffset = pitch
 
-xmaxW = 12.5 * dx / q
-zmaxW = 2.5 * dz / q
+wavelength0 = 1e-7 * rm.ch / energies[0]
+xmaxW = 1.2*wavelength0/dx + dx/q*64
+zmaxW = 1.2*wavelength0/dz + dz/q*4
 screenThetas = np.linspace(-zmaxW, zmaxW, zBins)
 orders = maxOrder + 1 - minOrder
 
@@ -217,7 +217,9 @@ def order_2theta(order, E, pitch, rho=rho):
     if wrong.sum() > 0:
         raise ValueError('wrong orders:', np.asarray(order)[wrong])
     beta = np.arcsin(np.asarray(order)*l_d - np.cos(pitch))  # <0!
-    return np.pi/2 + beta + pitch
+    res = np.pi/2 + beta + pitch
+    # print('order_2theta', order, res)
+    return res
 
 
 sourceType = 'flat'
@@ -242,24 +244,10 @@ kw['distE'] = 'lines'
 polarization = 'horizontal'
 visualizeCrossSection = True
 
-# cmap = mpl.colormaps['jet']
 cmap = plt.get_cmap('jet')
 fName = os.path.join(cwd, prefix + suffix)
-pickleName = fName + '.pickle'
 
 efficiencyFileName = 'efficiency' + prefix
-
-
-def get_grating_area_fraction(rho, blaze, pitch):
-    rho_1 = 1. / rho
-    y1 = rho_1 * np.tan(blaze) / (np.tan(blaze) + np.tan(pitch))
-    z1 = -y1 * np.tan(pitch)
-    y2 = rho_1
-    z2 = 0
-    d = ((y2-y1)**2 + (z2-z1)**2)**0.5
-    print('d*rho =', d*rho)
-    print('d, 1/rho, rho =', d, rho_1, rho)
-    return y1, y2, z1, z2, d*rho
 
 
 def visualize_grating():
@@ -269,12 +257,12 @@ def visualize_grating():
     bg = roe.BlazedGrating(
         beamLine, 'BlazedGrating', (0, p, 0), pitch=pitch, material=coating,
         blaze=blaze,
-        # antiblaze=pitch,
+        antiblaze=antiblaze,
         rho=rho,
         # gratingDensity=['y', rho, 1, 0, 1e-7]
         )
 
-    fig1 = plt.figure(figsize=(8, 6), dpi=100)
+    fig1 = plt.figure(figsize=(8, 6))
     rect2d = [0.1, 0.1, 0.8, 0.8]
     ax = fig1.add_axes(rect2d, aspect='auto')
     ax.set_xlabel(u'y (µm)')
@@ -282,48 +270,60 @@ def visualize_grating():
     ax.set_title(
         u'Grating profile with {0:.0f} lines/mm and {1:.2f}° blaze angle\n'
         .format(rho, np.degrees(blaze)) +
-        u'and beam footprint at {0}° pitch angle'.format(np.degrees(pitch)))
+        u'and beam footprint at {0:.1f}° pitch angle'.format(np.degrees(pitch)))
 
     maxY = 2.2 * bg.rho_1
-    y = np.linspace(-2*maxY, 2*maxY, 1000)
+    y = np.linspace(-2*maxY, 2*maxY, 100000)
     z = bg.local_z(0, y)
     ax.plot(y*1e3, z*1e6, '-k', lw=2)
 
     y = np.linspace(-2*maxY, 2*maxY, 300)
     z = bg.local_z(0, y)
     beamSource = rs.Beam(nrays=len(y), forceState=1)
+    beamSource.E[:] = energies[-1]
+    # beamSource.E[:] = 660
     beamSourceLoc = rs.Beam(copyFrom=beamSource)
     raycing.global_to_virgin_local(bg.bl, beamSource, beamSourceLoc,
                                    bg.center, slice(None))
     raycing.rotate_beam(beamSourceLoc, slice(None), pitch=-pitch)
 
     beamSource.z[:] = y * np.tan(pitch)
-    beamGloSG, beamLoSG = bg.reflect(beamSource)
-
-    ax.plot([beamSourceLoc.y*1e3, beamLoSG.y*1e3],
-            [beamSourceLoc.z*1e6, beamLoSG.z*1e6], '-r', alpha=0.2, lw=0.5)
-    ax.plot(beamLoSG.y*1e3, beamLoSG.z*1e6, 'or', alpha=0.5, lw=3)
+    beamSource2 = rs.Beam(copyFrom=beamSource)
+    beamGloSG1, beamLoSG1 = bg.reflect(beamSource)
+    print('after reflect 1')
+    ax.plot([beamSourceLoc.y*1e3, beamLoSG1.y*1e3],
+            [beamSourceLoc.z*1e6, beamLoSG1.z*1e6], '-r', alpha=0.2, lw=0.5)
+    ax.plot(beamLoSG1.y*1e3, beamLoSG1.z*1e6, 'or', alpha=0.5, lw=3)
+    ridge_transmit = bg.ridge_transmit(beamSource2)
+    if ridge_transmit is not None:
+        beamGloSG3, beamLoSG1b, beamLoSG2, beamLoSG3 = ridge_transmit
+        ax.plot([beamLoSG1b.y*1e3, beamLoSG2.y*1e3],
+                [beamLoSG1b.z*1e6, beamLoSG2.z*1e6], '-g', alpha=0.2, lw=0.5)
+        ax.plot(beamLoSG2.y*1e3, beamLoSG2.z*1e6, 'og', alpha=0.5, lw=3)
+        ax.plot([beamLoSG2.y*1e3, beamLoSG3.y*1e3],
+                [beamLoSG2.z*1e6, beamLoSG3.z*1e6], '-b', alpha=0.2, lw=0.5)
+        ax.plot(beamLoSG3.y*1e3, beamLoSG3.z*1e6, 'ob', alpha=0.5, lw=3)
 
     ax.set_xlim(-maxY*1e3, maxY*1e3)
-    mz = bg.rho_1*np.tan(blaze)
+    mz = bg.rho_1/(bg.tanBlaze+bg.tanAntiblaze)*bg.tanBlaze*bg.tanAntiblaze
     ax.set_ylim(-mz*1.1e6, mz*0.2e6)
-
-#    y1, y2, z1, z2, d = get_grating_area_fraction(rho, blaze, pitch)
-#    xs = np.array([y1, y2]) * 1e3
-#    ys = np.array([z1, z2]) * 1e6
-#    ax.plot(xs, ys, 'og', lw=3)
 
     if bg.gratingDensity is not None:
         ax.plot(bg.ticks*1e3, np.zeros_like(bg.ticks), 'og', lw=3)
 
-    ax.plot([-0.5, 2.2], [-mz*1e6, -mz*1e6], alpha=0.5, lw=1)
-    ax.add_patch(Arc([0, -mz*1e6], maxY*0.22e3, mz*0.2e6, theta1=0,
-                     theta2=90-blazeDeg, color='b'))
-    ax.add_patch(Arc([bg.rho_1*1e3, -mz*1e6], maxY*0.22e3, mz*0.2e6, theta1=90,
+    ax.plot([-0.5, 3], [-mz*1e6, -mz*1e6], alpha=0.5, lw=1)
+    visBlaze = np.arctan2(mz*1e3, bg.rho_1/(1 + bg.tanBlaze/bg.tanAntiblaze))
+    visABlaze = np.arctan2(mz*1e3, bg.rho_1 -
+                           bg.rho_1/(1 + bg.tanBlaze/bg.tanAntiblaze))
+    dip = bg.rho_1 / (1 + bg.tanAntiblaze/bg.tanBlaze)
+    ax.add_patch(Arc([dip*1e3, -mz*1e6], maxY*0.22e3, mz*0.2e6, theta1=0,
+                     theta2=np.degrees(visBlaze), color='b'))
+    ax.add_patch(Arc([(dip+bg.rho_1)*1e3, -mz*1e6], maxY*0.22e3, mz*0.2e6,
+                     theta1=180-np.degrees(visABlaze),
                      theta2=180, color='b'))
-    ax.text(bg.rho_1*0.15e3, -mz*0.9e6, 'blaze',
+    ax.text(dip*1e3+bg.rho_1*0.15e3, -mz*0.9e6, 'blaze',
             ha='left', va='center', fontsize=12, color='b')
-    ax.text(bg.rho_1*0.97e3, -mz*0.83e6, 'anti-\nblaze',
+    ax.text(dip*1e3+bg.rho_1*0.85e3, -mz*0.83e6, 'anti-\nblaze',
             ha='right', va='center', fontsize=12, color='b')
 
     fig1.savefig(prefix + '_profile.png')
@@ -338,11 +338,10 @@ def build_beamline(nrays=nrays):
     beamLine.bg = roe.BlazedGrating(
         beamLine, 'BlazedGrating', (0, p, 0), pitch=pitch, material=coating,
         blaze=blaze,
+        antiblaze=antiblaze,
         rho=rho,
         # gratingDensity=['y', rho, 1, 0, 1e-7]
         )
-    drho = beamLine.bg.get_grating_area_fraction()
-    beamLine.bg.area = dx * dz / np.sin(pitch) * drho
 
     beamLine.gr = Grating(
         beamLine, 'Grating', (0, p, 0), pitch=pitch, material=coatingGr,
@@ -367,14 +366,25 @@ def run_process(beamLine):
         beamGglobal, beamGlocal = beamLine.gr.reflect(beamSource)
         beamFSMrays = beamLine.fsm.expose(beamGglobal)
 
-        oeGlobal, oeLocal = beamLine.bg.reflect(beamSource)
-        oeLocal.area = beamLine.bg.area
+        _, oeLocal = beamLine.bg.reflect(beamSource)
+        fr = beamLine.bg.get_illuminated_fraction(oeLocal, blaze)
+        oeLocal.area = dx * dz / np.sin(pitch) * fr
+
+        ridge_transmit = beamLine.bg.ridge_transmit(beamSource)
+        if ridge_transmit is not None:
+            oeLocalBlaze = ridge_transmit[3]
+            print("There are {0} transmitted rays through ridges".format(
+                oeLocal.state.sum()))
+            oeLocal.concatenate(oeLocalBlaze)
+            fr = beamLine.bg.get_illuminated_fraction(oeLocal, blaze)
+            oeLocal.area = dx * dz / np.sin(pitch) * fr
         rw.diffract(oeLocal, waveFSM)
+
         if wrepeats > 1:
             print('wave repeats: {0} of {1} done'.format(repeat+1, wrepeats))
 
     beamLine.fluxIn /= wrepeats
-    beamLine.fluxOut = (oeLocal.Jss + oeLocal.Jpp)[oeLocal.state == 1].sum()
+    # beamLine.fluxOut = (oeLocal.Jss + oeLocal.Jpp)[oeLocal.state == 1].sum()
     outDict = {'beamSource': beamSource,
                'beamGglobal': beamGglobal, 'beamGlocal': beamGlocal,
                'beamFSMrays': beamFSMrays,
@@ -388,6 +398,8 @@ def run_process(beamLine):
     outDict['saw'] = saw
 
     return outDict
+
+
 rr.run_process = run_process
 
 
@@ -410,15 +422,15 @@ def define_plots(beamLine):
         caxis=xrtp.XYCAxis('energy', 'meV', bins=eBins, ppb=eppb))
     plots.append(plot)
 
-#    for order in range(minOrder, maxOrder+1):
-    for order in [1]:
+    # for order in [1]:
+    for order in range(minOrder, maxOrder+1):
         plot = xrtp.XYCPlot(
             'beamFSMrays', aspect='auto',
             xaxis=xrtp.XYCAxis(r'$\phi$', u'µrad', bins=xBins, ppb=xppb),
             yaxis=xrtp.XYCAxis(r'$\theta$', u'µrad', bins=zBins, ppb=zppb),
             caxis=xrtp.XYCAxis('energy', 'meV', bins=eBins, ppb=eppb))
-        plot.title = 'beamFSMrays{0}'.format(order)
-        plot.baseName = plot.title
+        plot.title = 'rays{0}'.format(order)
+        plot.baseName = 'rays'
         plot.order = order
         plots.append(plot)
         plotsR.append(plot)
@@ -428,8 +440,8 @@ def define_plots(beamLine):
             xaxis=xrtp.XYCAxis(r'$\phi$', u'µrad', bins=xBins, ppb=xppb),
             yaxis=xrtp.XYCAxis(r'$\theta$', u'µrad', bins=zBins, ppb=zppb),
             caxis=xrtp.XYCAxis('energy', 'meV', bins=eBins, ppb=eppb))
-        plot.title = 'beamFSMwave{0}'.format(order)
-        plot.baseName = plot.title
+        plot.title = 'wave{0}'.format(order)
+        plot.baseName = 'wave'
         plot.order = order
         plots.append(plot)
         plotsR.append(plot)
@@ -438,8 +450,6 @@ def define_plots(beamLine):
         # plot.xaxis.limits = [-xmax, xmax]
         plot.xaxis.fwhmFormatStr = None
         plot.fluxFormatStr = '%.2p'
-        if hasattr(plot, 'baseName'):
-            plot.saveName = [plot.baseName + '.png']
 #        plot.persistentName = plot.baseName + '.pickle'
     return plots, plotsR
 
@@ -454,6 +464,7 @@ def plot_generator(plots, plotsR, beamLine):
         scanAxis = angles
         lenAngles = len(angles)
         eff = np.zeros((lenAngles, orders))
+        eff0Cut = np.zeros((lenAngles, orders))
         if visualizeCrossSection:
             extFlux = np.zeros((lenAngles, ilen))
         E0 = (energies[0] + energies[-1]) / 2
@@ -462,6 +473,7 @@ def plot_generator(plots, plotsR, beamLine):
         scanAxis = energies
         lenEnergies = len(energies)
         eff = np.zeros((lenEnergies, orders))
+        eff0Cut = np.zeros((lenEnergies, orders))
         if visualizeCrossSection:
             extFlux = np.zeros((lenEnergies, ilen))
 
@@ -469,8 +481,6 @@ def plot_generator(plots, plotsR, beamLine):
         if whatToScan.startswith('angle'):
             print('angle scan:', sa, isa+1, 'of', lenAngles)
             pitchn = pitch + sa
-            drho = beamLine.bg.get_grating_area_fraction()
-            beamLine.bg.area = dx * dz / np.sin(pitchn) * drho
             thetaOffset = pitchn
             beamLine.fsm.x = 0, -np.sin(thetaOffset), np.cos(thetaOffset)
             beamLine.fsm.z = 0, np.cos(thetaOffset), np.sin(thetaOffset)
@@ -499,23 +509,29 @@ def plot_generator(plots, plotsR, beamLine):
             plot.yaxis.offset = round(th * zFactor, -1)
             plot.yaxis.offsetDisplayFactor = 1e-6
             plot.yaxis.offsetDisplayUnit = 'rad'
+            plot.saveName = ['{0}-ie{1:02d}-{2}.png'.format(
+                plot.baseName, isa, plot.order)]
         yield
 
         flux = beamLine.waveFSM.Jss + beamLine.waveFSM.Jpp
-        eff[isa, :] = flux.reshape(orders, zBins, xBins).sum(
-            axis=(1, 2)) / beamLine.fluxIn
+        eff3D = flux.reshape(orders, zBins, xBins)
+        eff[isa, :] = eff3D.sum(axis=(1, 2)) / beamLine.fluxIn
+        eff0Cut[isa, :] = eff3D[:, :, xBins//2].sum(axis=1) / beamLine.fluxIn
         print('efficiency sum over orders {0} through {1} = {2}'.format(
             minOrder, maxOrder, eff[isa, :].sum()))
         print('order efficiencies = {0}'.format(eff[isa, :]))
+        # zz = beamLine.waveFSM.zDiffr
+        # zz3D = np.mean(zz.reshape(orders, zBins, xBins), axis=(1, 2))
+        # print(zz3D)  # higher orders give higher z (away from the surface)
 
         if visualizeCrossSection:
             extFlux[isa, :] = flux
-    dump = [minOrder, maxOrder, scanAxis, eff,
+    dump = [minOrder, maxOrder, scanAxis, eff, eff0Cut,
             xBins, zBins, screenPhis, screenThetas, visualizeCrossSection]
 
     if visualizeCrossSection:
         dump.append(extFlux)
-    with open(pickleName, 'wb') as f:
+    with open(fName+'.pickle', 'wb') as f:
         pickle.dump(dump, f, protocol=2)
 
     if whatToScan == 'energy':
@@ -538,20 +554,20 @@ def get_efficiency():
     beamLine = build_beamline()
     plots, plotsR = define_plots(beamLine)
     args = [plots, plotsR, beamLine]
-    xrtr.run_ray_tracing(plots, repeats=2, beamLine=beamLine, processes=1,
+    xrtr.run_ray_tracing(plots, repeats=1, beamLine=beamLine, processes=1,
                          generator=plot_generator, generatorArgs=args,
                          afterScript=afterScript)
 
 
-def read_curves():
-    with open(pickleName, 'rb') as f:
+def read_curves(suffix=''):
+    with open(fName+suffix+'.pickle', 'rb') as f:
         res = pickle.load(f)
     return res
 
 
 def create_fig(rect2d, cap, scanAxis, axisLabel, scanAxisFactor,
                maxOrder, withEbar=True, textcolor='k'):
-    fig1 = plt.figure(figsize=(12, 6), dpi=72)
+    fig1 = plt.figure(figsize=(12, 6))
     rect2dX = rect2d[2] / (maxOrder+1)
     ax = []
     sharey = None
@@ -595,38 +611,50 @@ def visualize_efficiency():
         axisLabel = 'pitch (mrad)'
         scanAxisFactor = 1e3
 
-    fCalc1 = None
-    fCalc2 = None
-    fCalc3 = None
+    rsCalc1 = None
+    rsCalc2 = None
     if prefix.startswith('1-LEG'):
-        eCalc1, fCalc1 = np.loadtxt('LEG_1st_1p85.dat', unpack=True)
-        eCalc2, fCalc2 = np.loadtxt('LEG_2nd_1p85.dat', unpack=True)
+        eCalc1, rsCalc1 = np.loadtxt('1-LEG-1.csv.gz', delimiter=',',
+                                     unpack=True, skiprows=3, usecols=(0, 1))
+        eCalc2, rsCalc2 = np.loadtxt('1-LEG-2.csv.gz', delimiter=',',
+                                     unpack=True, skiprows=3, usecols=(0, 1))
     elif prefix.startswith('2-IMP'):
-        eCalc1, fCalc1 = np.loadtxt('IMP_1st_1p11.dat', unpack=True)
-        eCalc2, fCalc2 = np.loadtxt('IMP_2nd_1p11.dat', unpack=True)
-        eCalc3, fCalc3 = np.loadtxt('apex175p9.dat', unpack=True)
-    elif prefix.startswith('3-MEG'):
-        eCalc1, fCalc1 = np.loadtxt('MEG_1st_1p48.dat', unpack=True)
-        eCalc2, fCalc2 = np.loadtxt('MEG_2nd_1p48.dat', unpack=True)
+        eCalc1, rsCalc1 = np.loadtxt('2-IMP-1.csv.gz', delimiter=',',
+                                     unpack=True, skiprows=3, usecols=(0, 1))
+        eCalc2, rsCalc2 = np.loadtxt('2-IMP-2.csv.gz', delimiter=',',
+                                     unpack=True, skiprows=3, usecols=(0, 1))
 
-    res = read_curves()
-    minOrder, maxOrder, scanAxis, eff, xBins, zBins, \
-        screenPhis, screenThetas, pickleCrossSection = res[0:9]
-    maxPlotOrder = min(maxDisplayOrder, maxOrder)
-
-    figEff = plt.figure(figsize=(6, 6), dpi=72)
+    figEff = plt.figure(figsize=(6, 6))
     rect2d = [0.15, 0.1, 0.8, 0.8]
     axEff = figEff.add_axes(rect2d, aspect='auto', xlabel=axisLabel,
                             ylabel='absolute grating efficiency')
     axEff.set_title(
-        u'{0} {1} at {2}° pitch and {3:.2f}° blaze angles'.format(
+        u'{0} {1} at {2:.1f}° pitch and {3:.2f}° blaze angles'.format(
             material, prefix[2:5], np.degrees(pitch), np.degrees(blaze)))
+
+    # res = read_curves('-next')
+    res = read_curves()
+    minOrder, maxOrder, scanAxis, eff, eff0Cut, xBins, zBins, \
+        screenPhis, screenThetas, pickleCrossSection = res[0:10]
+    maxPlotOrder = min(maxDisplayOrder, maxOrder)
+
+    # axEff.plot(scanAxis*scanAxisFactor, eff[:, 0-minOrder], '.k', lw=2,
+    #            label='0 xrt')
     axEff.plot(scanAxis*scanAxisFactor, eff[:, 1-minOrder], '.r', lw=2,
                label='1 xrt')
     axEff.plot(scanAxis*scanAxisFactor, eff[:, 2-minOrder], '.g', lw=2,
                label='2 xrt')
-    axEff.plot(scanAxis*scanAxisFactor, eff[:, 3-minOrder], '.b', lw=2,
-               label='3 xrt')
+    # axEff.plot(scanAxis*scanAxisFactor, eff[:, 3-minOrder], '.b', lw=2,
+    #            label='3 xrt')
+
+    # eff0Cut[:, 1-minOrder] *= \
+    #     eff[:, 1-minOrder].max() / eff0Cut[:, 1-minOrder].max()
+    # axEff.plot(scanAxis*scanAxisFactor, eff0Cut[:, 1-minOrder], '--r', lw=2,
+    #            label='1-cut xrt')
+    # eff0Cut[:, 2-minOrder] *= \
+    #     eff[:, 2-minOrder].max() / eff0Cut[:, 2-minOrder].max()
+    # axEff.plot(scanAxis*scanAxisFactor, eff0Cut[:, 2-minOrder], '--g', lw=2,
+    #            label='2-cut xrt')
 
     # axEff.plot(scanAxis*scanAxisFactor, eff[:, 4-minOrder], '.-', lw=2,
     #            label='4 xrt')
@@ -638,24 +666,22 @@ def visualize_efficiency():
     #            label='7 xrt')
 
     if whatToScan == 'energy':
-        if fCalc1 is not None:
-            axEff.plot(eCalc1, fCalc1, '-r', lw=1, label='1 reflec')
-        if fCalc2 is not None:
-            axEff.plot(eCalc2, fCalc2, '-g', lw=1, label='2 reflec')
-        if fCalc3 is not None:
-            axEff.plot(eCalc3, fCalc3, '-m', lw=1,
-                       label=u'1 reflec, 3° anti-blaze')
+        if rsCalc1 is not None:
+            axEff.plot(eCalc1, rsCalc1, '-r', lw=1, label='1 Popov-Nevière')
+        if rsCalc2 is not None:
+            axEff.plot(eCalc2, rsCalc2, '-g', lw=1, label='2 Popov-Nevière')
 
+        scanAxis2 = np.linspace(scanAxis[0], scanAxis[-1], 251)
         refl = coating.get_amplitude(
-            scanAxis*scanAxisFactor, np.sin(pitch+blaze))
+            scanAxis2*scanAxisFactor, np.sin(pitch+blaze))
         rs = refl[0]
         axEff.plot(
-            scanAxis*scanAxisFactor, abs(rs)**2, '-b', lw=2,
+            scanAxis2*scanAxisFactor, abs(rs)**2, '-b', lw=2,
             label=material+u' mirror at\n{0:.2f}° pitch'.format(
                 np.degrees(pitch+blaze)))
 
     lines = axEff.lines
-    labels = [l.get_label() for l in lines]
+    labels = [line.get_label() for line in lines]
     axEff.legend(lines, labels, title='orders', loc='upper right')
     # axEff.add_artist(hvLegend)
     axEff.set_xlim(scanAxis[0]*scanAxisFactor, scanAxis[-1]*scanAxisFactor)
@@ -665,7 +691,7 @@ def visualize_efficiency():
     figEff.savefig(fName + '-eff.png')
 
     if pickleCrossSection:
-        extFlux = res[9]
+        extFlux = res[10]
         elen = extFlux.shape[0]
         orders = maxOrder + 1 - minOrder
         extFlux = extFlux.reshape(elen, orders, zBins, xBins)
@@ -687,10 +713,8 @@ def visualize_efficiency():
                           '-', lw=0.5, color=cmap(float(iE)/(elen-1)))
                 iaxz.plot(screenThetas*xFactor, extFluxZ[iE, o, :]*yFactor,
                           '-', lw=0.5, color=cmap(float(iE)/(elen-1)))
-                iaxx.set_xlim(screenPhis[0]*xFactor*0.99,
-                              screenPhis[-1]*xFactor*0.99)
-                iaxz.set_xlim(screenThetas[0]*xFactor*0.99,
-                              screenThetas[-1]*xFactor*0.99)
+                iaxx.set_xlim(-xmaxW*xFactor*0.99, xmaxW*xFactor*0.99)
+                iaxz.set_xlim(-zmaxW*xFactor*0.99, zmaxW*xFactor*0.99)
 
         maxY = max(extFluxX.max(), extFluxZ.max()) * yFactor
         iaxx.set_ylim(0, maxY)
@@ -715,14 +739,10 @@ def visualize_efficiency():
                 iaxc.imshow(a, aspect='auto', cmap=cmap, origin="lower",
                             vmin=0, vmax=vmax,
                             interpolation='none',
-                            extent=[screenThetas[0]*xFactor*0.99,
-                                    screenThetas[-1]*xFactor*0.99,
-                                    screenPhis[0]*xFactor*0.99,
-                                    screenPhis[-1]*xFactor*0.99])
-                iaxc.set_xlim(screenThetas[0]*xFactor*0.99,
-                              screenThetas[-1]*xFactor*0.99)
-                iaxc.set_ylim(screenPhis[0]*xFactor*0.99,
-                              screenPhis[-1]*xFactor*0.99)
+                            extent=[-zmaxW*xFactor*0.99, zmaxW*xFactor*0.99,
+                                    -xmaxW*xFactor*0.99, xmaxW*xFactor*0.99])
+                iaxc.set_xlim(-zmaxW*xFactor*0.99, zmaxW*xFactor*0.99)
+                iaxc.set_ylim(-xmaxW*xFactor*0.99, xmaxW*xFactor*0.99)
 
             figc.savefig(fName + '-xz-{0}.png'.format(scanAxis[iE]))
     plt.show()

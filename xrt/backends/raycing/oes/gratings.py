@@ -7,6 +7,7 @@ from ... import raycing
 from ..physconsts import CH
 from ..materials import EmptyMaterial
 from .base import OE
+from .. import sources as rs
 
 
 class NormalFZP(OE):
@@ -318,7 +319,8 @@ class GeneralFZP(OE):  # renamed from GeneralFZPin0YZ
 
 
 class ProfiledGrating(OE):
-    """Common propagation and target-energy diagnostics for profiled gratings."""
+    """Common propagation and target-energy diagnostics for profiled gratings.
+    """
 
     def __init__(self, *args, **kwargs):
         self.propagationMode = kwargs.pop('propagationMode', 'wave')
@@ -428,8 +430,7 @@ class ProfiledGrating(OE):
                           invertNormal, derivOrder=0):
         if self.propagationMode == 'rays':
             return super().find_intersection(
-                local_f, t1, t2, x, y, z, a, b, c, invertNormal,
-                derivOrder)
+                local_f, t1, t2, x, y, z, a, b, c, invertNormal, derivOrder)
         return self._find_intersection_wave(
             local_f, t1, t2, x, y, z, a, b, c, invertNormal, derivOrder)
 
@@ -552,7 +553,7 @@ class BlazedGrating(ProfiledGrating):
 
     def __pop_kwargs(self, **kwargs):
         self.blaze = kwargs.pop('blaze', 0.05)
-        self.antiblaze = kwargs.pop('antiblaze', np.pi*0.4999)
+        self.antiblaze = kwargs.pop('antiblaze', np.radians(89))
         self.rho0 = kwargs.pop('rho', 500)
         if kwargs.get('gratingDensity') is None:
             kwargs['gratingDensity'] = ['y', self.rho0, 1]
@@ -574,7 +575,7 @@ class BlazedGrating(ProfiledGrating):
         y0 = (y // self.rho_1) * self.rho_1
         y1 = y0 + self.rho_1
         yL = y % self.rho_1
-        yC = (y1-y0) / (1 + self.tanAntiblaze/self.tanBlaze)
+        yC = self.rho_1 / (1 + self.tanAntiblaze/self.tanBlaze)
         return y0, y1, yC, yL
 
     def _local_z_wave(self, x, y):
@@ -592,42 +593,133 @@ class BlazedGrating(ProfiledGrating):
     def _find_intersection_wave(self, local_f, t1, t2, x, y, z, a, b, c,
                                 invertNormal, derivOrder=0):
         b_c = b / c
-        n = np.floor((y - b_c*z) / self.rho_1)
-        y0 = self.rho_1 * n
-        y1 = y0 + self.rho_1
+        yL = y - b_c*z  # at zL=0
+        if isinstance(local_f, str):
+            n = np.floor(y / self.rho_1)
+            yC = self.rho_1 / (1 + self.tanAntiblaze/self.tanBlaze)
+            maxDepth = -(self.rho_1-yC)*self.tanBlaze
+            if local_f.startswith('anti'):
+                y0 = self.rho_1 * (n+1)  # next period
+                y1 = y0 + self.rho_1
+                if self.antiblaze == np.pi/2:
+                    z2 = z + (y0-y)/b_c
+                else:
+                    z2 = -self.tanAntiblaze*(yL-y0) / (1+self.tanAntiblaze*b_c)
+            else:
+                y0 = self.rho_1 * n  # same period
+                y1 = y0 + self.rho_1
+                z2 = -self.tanBlaze*(y1-yL) / (1-self.tanBlaze*b_c)
+            z2[z2 > 0] = -1e10
+            z2[z2 < maxDepth] = -1e10
+        else:
+            n = np.floor(yL / self.rho_1)
+            y0 = self.rho_1 * n
+            y1 = y0 + self.rho_1
+            if self.antiblaze == np.pi/2:
+                zabl = z + (y0-y)/b_c
+            else:
+                zabl = -self.tanAntiblaze*(yL-y0) / (1+self.tanAntiblaze*b_c)
 
-        if self.antiblaze == np.pi/2:
-            zabl = (y0-y) / b_c + z
-        else:
-            zabl = -self.tanAntiblaze * (y - b_c*z - y0) /\
-                (1 + self.tanAntiblaze*b_c)
-        if self.blaze == np.pi/2:
-            zbl = (y1-y) / b_c + z
-        else:
-            zbl = self.tanBlaze * (y - b_c*z - y1) / (1 - self.tanBlaze*b_c)
-        if ((zabl > 0) & (zbl > 0)).any():
-            raise
-        zabl[zabl > 0] = zbl[zabl > 0] - 1
-        zbl[zbl > 0] = zabl[zbl > 0] - 1
-        z2 = np.fmax(zabl, zbl)
-        z2 = zbl
-        y2 = b_c * (z2 - z) + y
-        t2 = (y2 - y) / b
-        x2 = x + t2 * a
+            zbl = -self.tanBlaze*(y1-yL) / (1-self.tanBlaze*b_c)
+            zabl[zabl > 0] = -1e10
+            zbl[zbl > 0] = -1e10
+            z2 = np.fmax(zabl, zbl)
+        t2 = (z2-z) / c
+        z2[t2 < 0] = -1e10
+
+        y2 = b_c*(z2-z) + y
+        t2 = (y2-y) / b
+        x2 = x + t2*a
         return t2, x2, y2, z2
 
-    def get_grating_area_fraction(self):
+    def get_illuminated_fraction(self, beam, angle):
         """This method is used in wave propagation for the calculation of the
-        illuminated surface area. It returns the fraction of the longitudinal
-        (along *y*) dimension that is illuminated.
+        illuminated surface area. It returns the illuminated lengths of a
+        terrace (blazed or anti-blazed) at the angle *angle* divided by the
+        period length.
         """
-        tanPitch = np.tan(abs(self.pitch))
-        y1 = self.rho_1 * self.tanBlaze / (self.tanBlaze + tanPitch)
-        z1 = -y1 * tanPitch
-        y2 = self.rho_1
-        z2 = 0
-        d = ((y2-y1)**2 + (z2-z1)**2)**0.5
-        return d * self.rho0
+        dz = beam.z.max() - beam.z.min()
+        dl = dz / np.sin(angle)
+        return dl / self.rho_1
+
+    def ridge_transmit(self, beam):
+        """
+        If not forbidden by total external reflection, transmits through the
+        ridges to the anti-blaze side and further to the next blaze side.
+        Returns the global beam that reaches there, the corresponding
+        local beam on the first blaze side, the corresponding local beam on the
+        anti-blaze side and the next blaze side. All four beams have the same
+        number of rays, all of them are good (state=1).
+        """
+        gb1 = rs.Beam(copyFrom=beam)  # global
+        lo1 = rs.Beam(copyFrom=beam)  # local
+        good1 = beam.state > 0
+        if good1.sum() == 0:
+            return
+        raycing.global_to_virgin_local(self.bl, beam, lo1, self.center, good1)
+        prevKind = self.material.kind
+        self.material.kind = 'plate'
+        self._reflect_local(
+            good1, lo1, gb1,
+            self.pitch, self.roll + self.positionRoll, self.yaw,
+            fromVacuum=True, material=self.material)
+        goodAfter1 = gb1.state == 1
+
+        # not intersected rays remain unchanged except their state:
+        notGood = ~goodAfter1
+        if notGood.sum() > 0:
+            rs.copy_beam(gb1, beam, notGood)
+
+        gb2 = rs.Beam(copyFrom=gb1)
+        lo2 = rs.Beam(copyFrom=gb2)
+        good2 = goodAfter1
+        if (~good2).sum() > 0:
+            lo2.state[~good2] = 0
+            lo2.x[~good2] = 0.
+            lo2.y[~good2] = 0.
+            lo2.z[~good2] = 0.
+        gb2.state[~good2] = self.lostNum
+        if good2.sum() == 0:
+            self.material.kind = prevKind
+            return
+        self._reflect_local(
+            good2, lo2, gb2,
+            self.pitch, self.roll + self.positionRoll, self.yaw,
+            local_z='anti', fromVacuum=False, material=self.material)
+        arrived = lo2.z > -1e6
+        self.material.kind = prevKind
+        if arrived.sum() == 0:
+            return
+        gb1.filter_by_index(arrived)
+        gb2.filter_by_index(arrived)
+        lo1.filter_by_index(arrived)
+        lo2.filter_by_index(arrived)
+        goodAfter2 = gb2.state == 1
+
+        gb3 = rs.Beam(copyFrom=gb2)
+        lo3 = rs.Beam(copyFrom=gb3)
+        good3 = goodAfter2
+        self._reflect_local(
+            good3, lo3, gb3,
+            self.pitch, self.roll + self.positionRoll, self.yaw,
+            local_z='blaze', fromVacuum=True, material=self.material)
+        goodAfter3 = lo3.z > -1e6
+        if goodAfter3.sum() == 0:
+            return
+        gb3.filter_by_index(goodAfter3)
+        lo1.filter_by_index(goodAfter3)
+        lo2.filter_by_index(goodAfter3)
+        lo3.filter_by_index(goodAfter3)
+        gb3.state[:] = 1
+        lo1.state[:] = 1
+        lo2.state[:] = 1
+        lo3.state[:] = 1
+        goodAfter3 = gb3.state == 1
+
+        # in global coordinate system:
+        raycing.virgin_local_to_global(self.bl, gb3, self.center, goodAfter3)
+
+        return gb3, lo1, lo2, lo3
 
 
 class LaminarGrating(ProfiledGrating):

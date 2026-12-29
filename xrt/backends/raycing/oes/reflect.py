@@ -243,9 +243,10 @@ class OEMainMethods(object):
                 isMulti = True
                 lb.nRefl = np.zeros_like(lb.state)
             ov = lb.state[good] == 3
-            lb.x[np.where(good)[0][ov]] = tmpX[ov]
-            lb.y[np.where(good)[0][ov]] = tmpY[ov]
-            lb.z[np.where(good)[0][ov]] = tmpZ[ov]
+            whereInd = np.where(good)[0][ov]
+            lb.x[whereInd] = tmpX[ov]
+            lb.y[whereInd] = tmpY[ov]
+            lb.z[whereInd] = tmpZ[ov]
             good = (lb.state == 1) | (lb.state == 2)
             lb.nRefl[good] += 1
             if iRefl == 0:
@@ -941,8 +942,7 @@ class OEMainMethods(object):
                         lb.theta = np.zeros_like(lb.x)
                         beamInDotNormal[beamInDotNormal < -1] = -1
                         beamInDotNormal[beamInDotNormal > 1] = 1
-                        lb.theta[goodN] = np.arccos(beamInDotNormal)\
-                            - np.pi/2
+                        lb.theta[goodN] = np.arccos(beamInDotNormal) - np.pi/2
                 else:
                     beamInDotSurfaceNormal = beamInDotNormal
 
@@ -1037,15 +1037,32 @@ class OEMainMethods(object):
                 signN = np.sign(-beamInDotNormal)
                 n1overn2cosTheta1 = -n1overn2 * beamInDotNormal
                 radicand = 1 - n1overn2**2 + n1overn2cosTheta1**2
-                cosTheta2 = np.zeros(goodNsum)
-                cosTheta2[radicand > 0] = signN[radicand > 0] * \
-                    np.sqrt(radicand[radicand > 0])
+                goodNR = radicand > 0
+                cosTheta2 = signN * np.sqrt(np.abs(radicand))
                 dn = (n1overn2cosTheta1 - cosTheta2)
-                dn[radicand < 0] = 0
-                n1overn2[radicand < 0] = 1
-                lb.a[goodN] = lb.a[goodN] * n1overn2 + oeNormal[0]*dn
-                lb.b[goodN] = lb.b[goodN] * n1overn2 + oeNormal[1]*dn
-                lb.c[goodN] = lb.c[goodN] * n1overn2 + oeNormal[2]*dn
+                # lb.a[goodN] = lb.a[goodN] * n1overn2 + oeNormal[0]*dn
+                # lb.b[goodN] = lb.b[goodN] * n1overn2 + oeNormal[1]*dn
+                # lb.c[goodN] = lb.c[goodN] * n1overn2 + oeNormal[2]*dn
+                # using double slicing, see
+                # stackoverflow.com/questions/1687566/why-does-an
+                # -assignment-for-double-sliced-numpy-arrays-not-work
+                whereInd = np.where(goodN)[0][goodNR]
+                lb.a[whereInd] *= n1overn2[goodNR]
+                lb.b[whereInd] *= n1overn2[goodNR]
+                lb.c[whereInd] *= n1overn2[goodNR]
+                lb.a[whereInd] += (oeNormal[0]*dn)[goodNR]
+                lb.b[whereInd] += (oeNormal[1]*dn)[goodNR]
+                lb.c[whereInd] += (oeNormal[2]*dn)[goodNR]
+                whereNotInd = np.where(goodN)[0][~goodNR]
+                lb.state[whereNotInd] = self.lostNum  # total ext refl
+                # evanescent wave directed along the surface:
+                ae = lb.a[whereNotInd] - (oeNormal[0]*beamInDotNormal)[~goodNR]
+                be = lb.b[whereNotInd] - (oeNormal[1]*beamInDotNormal)[~goodNR]
+                ce = lb.c[whereNotInd] - (oeNormal[2]*beamInDotNormal)[~goodNR]
+                norm_evan = (ae**2 + be**2 + ce**2)**0.5
+                lb.a[whereNotInd] = ae / norm_evan
+                lb.b[whereNotInd] = be / norm_evan
+                lb.c[whereNotInd] = ce / norm_evan
             elif toWhere in [5, 6, 7]:  # powder, 'monocrystal', 'harmonics'
                 if self.targetOpenCL is not None and self.ucl is not None:
                     trc0 = time.time()
@@ -1060,7 +1077,6 @@ class OEMainMethods(object):
                 lb.b[goodN] = bP
                 lb.c[goodN] = cP
                 goodN = (lb.state == 1) | (lb.state == 2)
-#                good = np.append(good, good)
             else:  # pass straight, do nothing
                 pass
 # flux:
@@ -1147,7 +1163,12 @@ class OEMainMethods(object):
                                 x=lb.x[goodN], y=lb.y[goodN], z=lb.z[goodN])
                     else:
                         refl = matSur.get_amplitude(
-                            lb.E[goodN], beamInDotNormal, fromVacuum)
+                            lb.E[goodN], beamInDotNormal, fromVacuum,
+                            vacuumMaterial)
+                        if toWhere == 1:  # refract
+                            # total ext refl, evanescent rays
+                            # using double slicing
+                            refl[2][~goodNR] = lb.E[whereNotInd]/CH*2e8
             else:
                 refl = 1., 1., 0., lb.E[goodN]/CHBAR*1e8
             ras, rap = refl[0], refl[1]
@@ -1160,9 +1181,10 @@ class OEMainMethods(object):
                 rap[np.isnan(rap)] = 0.
                 # self._reportNaN(rap, 'rap')
 
-            lb.Jss[goodN] = (localJ[0] * ras * np.conjugate(ras)).real
-            lb.Jpp[goodN] = (localJ[1] * rap * np.conjugate(rap)).real
-            lb.Jsp[goodN] = localJ[2] * ras * np.conjugate(rap)
+            with np.errstate(all='ignore'):
+                lb.Jss[goodN] = (localJ[0] * ras * np.conjugate(ras)).real
+                lb.Jpp[goodN] = (localJ[1] * rap * np.conjugate(rap)).real
+                lb.Jsp[goodN] = localJ[2] * ras * np.conjugate(rap)
             # self._reportNaN(lb.Jss[goodN], 'lb.Jss[goodN]')
             # self._reportNaN(lb.Jpp[goodN], 'lb.Jpp[goodN]')
             # self._reportNaN(lb.Jsp[goodN], 'lb.Jsp[goodN]')
@@ -1216,20 +1238,17 @@ class OEMainMethods(object):
                     # using double slicing, see
                     # stackoverflow.com/questions/1687566/why-does-an
                     # -assignment-for-double-sliced-numpy-arrays-not-work
-                    lb.a[np.where(goodN)[0][through]] = lb.olda[through]
-                    lb.b[np.where(goodN)[0][through]] = lb.oldb[through]
-                    lb.c[np.where(goodN)[0][through]] = lb.oldc[through]
-                    att = np.exp(-abs(n.imag) * lb.E[goodN] / CHBAR * 2e8 *
-                                 length * 0.1)
-                    lb.Jss[np.where(goodN)[0][through]] =\
-                        lb.oldJss[through] * att[through]
-                    lb.Jpp[np.where(goodN)[0][through]] = \
-                        lb.oldJpp[through] * att[through]
-                    lb.Jsp[np.where(goodN)[0][through]] = \
-                        lb.oldJsp[through] * att[through]
+                    whereInd = np.where(goodN)[0][through]
+                    lb.a[whereInd] = lb.olda[through]
+                    lb.b[whereInd] = lb.oldb[through]
+                    lb.c[whereInd] = lb.oldc[through]
+                    att = np.exp(-abs(n.imag)*lb.E[goodN]/CHBAR*2e8*length*0.1)
+                    lb.Jss[whereInd] = lb.oldJss[through] * att[through]
+                    lb.Jpp[whereInd] = lb.oldJpp[through] * att[through]
+                    lb.Jsp[whereInd] = lb.oldJsp[through] * att[through]
                     if hasattr(lb, 'Es'):
-                        lb.Es[np.where(goodN)[0][through]] = lb.oldEs[through]
-                        lb.Ep[np.where(goodN)[0][through]] = lb.oldEp[through]
+                        lb.Es[whereInd] = lb.oldEs[through]
+                        lb.Ep[whereInd] = lb.oldEp[through]
                 if hasattr(lb, 'Es'):
                     nk = n.real * lb.E[goodN] / CHBAR * 1e8  # [1/cm]
                     mPh = np.exp(1j * nk * 0.2*length)  # *2: in and out

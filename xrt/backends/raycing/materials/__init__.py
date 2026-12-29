@@ -32,7 +32,7 @@ reflectivity, transmittivity, refractive index, absorption coefficient etc.
    :members: __init__, get_refractive_index, get_absorption_coefficient,
              get_amplitude
 .. autoclass:: TXMMaterial()
-   :members: __init__, get_refractive_index, get_absorption_coefficient,
+   :members: __init__,
 
 .. autoclass:: Multilayer()
    :members: __init__, get_t_thickness, get_b_thickness, get_amplitude,

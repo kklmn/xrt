@@ -414,9 +414,9 @@ class Multilayer(object):
         """
 
         k = E / CHBAR
-        nt = self.tLayer.get_refractive_index(E).conjugate() if self.tLayer else 1.  # analysis:ignore
-        nb = self.bLayer.get_refractive_index(E).conjugate() if self.bLayer else 1.  # analysis:ignore
-        ns = self.substrate.get_refractive_index(E).conjugate() if self.substrate else 1.  # analysis:ignore
+        nt = self.tLayer.get_refractive_index(E) if self.tLayer else 1.  # analysis:ignore
+        nb = self.bLayer.get_refractive_index(E) if self.bLayer else 1.  # analysis:ignore
+        ns = self.substrate.get_refractive_index(E) if self.substrate else 1.  # analysis:ignore
 
         Q = 2 * k * abs(beamInDotNormal)
         Q2 = Q**2
