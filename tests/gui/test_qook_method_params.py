@@ -1,0 +1,62 @@
+"""Check propagation parameters when Qook opens older layouts."""
+import os
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import DEFAULT, patch
+
+from xrt.backends import raycing
+from xrt.backends.raycing import oes, sources
+
+
+class QookMethodParamsTest(unittest.TestCase):
+    def test_plate_defaults_saved_values_and_hidden_parameters(self):
+        home = TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        profile = patch.dict(os.environ, HOME=home.name, USERPROFILE=home.name)
+        profile.start()
+        self.addCleanup(profile.stop)
+        try:
+            from xrt.gui.commons import ext, qt
+            from xrt.gui.xrtQook import XrtQook
+        except ImportError as exc:
+            self.skipTest(str(exc))
+
+        self.app = qt.QApplication.instance() or qt.QApplication(
+            ['qook-test', '-platform', 'offscreen'])
+        bl = raycing.BeamLine()
+        source = sources.GeometricSource(bl, 'Source')
+        first = oes.Plate(bl, 'Foil1')
+        second = oes.Plate(bl, 'Foil2')
+        bl.flowU[source.uuid] = {'shine': {}}
+        bl.flowU[first.uuid] = {
+            'double_refract': {'beam': source.uuid, 'needLocal': False}}
+        bl.flowU[second.uuid] = {
+            'double_refract': {'beam': first.uuid, 'lostAsOver': True}}
+
+        with patch.multiple(ext, isSphinx=False, LocalWebServer=DEFAULT), \
+                patch.multiple(XrtQook, check_pypi_version=DEFAULT,
+                               blRunGlow=DEFAULT, showWelcomeScreen=DEFAULT,
+                               showDoc=DEFAULT, showTutorial=DEFAULT):
+            qook = XrtQook()
+            self.addCleanup(qook.close)
+            qook.isGlowAutoUpdate = False
+            qook.importLayout(layoutJSON=bl.export_to_json())
+
+            flow = qook.beamLine.flowU
+            self.assertEqual(flow[first.uuid]['double_refract'],
+                             {'beam': source.uuid, 'lostAsOver': False})
+            self.assertEqual(flow[second.uuid]['double_refract'],
+                             {'beam': first.uuid, 'lostAsOver': True})
+
+            firstRow, _ = qook.beamLineModel.findItems(
+                'lostAsOver', qt.Qt.MatchRecursive)
+            index = firstRow.parent().child(firstRow.row(), 1).index()
+            delegate = qook.tree.itemDelegateForColumn(1)
+            editor = delegate.createEditor(qook.tree, None, index)
+            self.assertIsInstance(editor, qt.QComboBox)
+            delegate.setEditorData(editor, index)
+            self.assertEqual(editor.currentText(), 'False')
+            editor.setCurrentText('True')
+            delegate.setModelData(editor, index.model(), index)
+            params = qook.beamLine.flowU[first.uuid]['double_refract']
+            self.assertIs(params['lostAsOver'], True)

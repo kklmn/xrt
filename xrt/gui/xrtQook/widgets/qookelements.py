@@ -256,21 +256,20 @@ class XrtQookElements(XrtQookBase):
 
     def addMethod(self, name, parentItem, outBeams, methProps=None):
         self.beamModel.sort(3)
-        hiddenParams = set(getattr(
-            self.getVal(name), 'hiddenParams', ()))
 
         elstr = str(parentItem.text())
         eluuid = parentItem.data(qt.Qt.UserRole)
 
         methodOutputDict = OrderedDict()
 
+        # Older layouts may omit parameters added since they were saved.
+        methodInputDict = OrderedDict(self.getParams(name))
         if methProps is not None:
-            methodInputDict = methProps.get('parameters')
-            if not isinstance(methodInputDict, dict):
-                methodInputDict = OrderedDict()
-            else:
-                methodInputDict = OrderedDict(
-                    (arg, value) for arg, value in methodInputDict.items()
+            savedParams = methProps.get('parameters')
+            if isinstance(savedParams, dict):
+                hiddenParams = getattr(self.getVal(name), 'hiddenParams', ())
+                methodInputDict.update(
+                    (arg, value) for arg, value in savedParams.items()
                     if arg not in hiddenParams)
             if 'beam' in methodInputDict:
                 refs = raycing.beam_input_ids(methodInputDict['beam'])
@@ -280,10 +279,9 @@ class XrtQookElements(XrtQookBase):
                 methodInputDict['beam'] = names if len(names) > 1 else (
                     names[0] if names else 'None')
         else:
-            methodInputDict = OrderedDict()
-            for pName, pVal in self.getParams(name):
+            for pName in methodInputDict:
                 if pName == 'bl':
-                    pVal = self.rootBLItem.text()  # Ever a case?
+                    methodInputDict[pName] = self.rootBLItem.text()
                 elif 'beam' in pName:
                     fModel0 = qt.QSortFilterProxyModel()
                     fModel0.setSourceModel(self.beamModel)
@@ -298,9 +296,9 @@ class XrtQookElements(XrtQookBase):
                     lastIndex = fModel.rowCount() - 1
                     if pName.lower() == 'accubeam':
                         lastIndex = 0
-                    pVal = fModel.data(fModel.index(lastIndex, 0)) if\
-                        fModel.rowCount() > 0 else "None"
-                methodInputDict[pName] = pVal
+                    methodInputDict[pName] = (
+                        fModel.data(fModel.index(lastIndex, 0))
+                        if fModel.rowCount() else "None")
 
         # Will always auto-generate with new naming scheme
         for outstr in outBeams:
