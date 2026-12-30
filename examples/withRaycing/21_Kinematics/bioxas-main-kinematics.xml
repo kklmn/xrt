@@ -1,0 +1,3309 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project>
+	<Beams type="prop">
+		<None type="flat"></None>
+		<Wiggler_global type="flat"></Wiggler_global>
+		<FEMask_local type="flat"></FEMask_local>
+		<DiamondFilter700umFrame_local type="flat"></DiamondFilter700umFrame_local>
+		<DiamondFilter700um_global type="flat"></DiamondFilter700um_global>
+		<DiamondFilter700um_local1 type="flat"></DiamondFilter700um_local1>
+		<DiamondFilter700um_local2 type="flat"></DiamondFilter700um_local2>
+		<DiamondFilter50umFrame_local type="flat"></DiamondFilter50umFrame_local>
+		<DiamondFilter50um_global type="flat"></DiamondFilter50um_global>
+		<DiamondFilter50um_local1 type="flat"></DiamondFilter50um_local1>
+		<DiamondFilter50um_local2 type="flat"></DiamondFilter50um_local2>
+		<WhiteBeamSlits_local type="flat"></WhiteBeamSlits_local>
+		<Mirror1_global type="flat"></Mirror1_global>
+		<Mirror1_local type="flat"></Mirror1_local>
+		<CM_Slits_local type="flat"></CM_Slits_local>
+		<X1_global type="flat"></X1_global>
+		<X1_local type="flat"></X1_local>
+		<X2_global type="flat"></X2_global>
+		<X2_local type="flat"></X2_local>
+		<PreM2Screen_local type="flat"></PreM2Screen_local>
+		<Mirror2_global type="flat"></Mirror2_global>
+		<Mirror2_local type="flat"></Mirror2_local>
+		<PhotonShutter_local type="flat"></PhotonShutter_local>
+		<BeWindowFlange_local type="flat"></BeWindowFlange_local>
+		<BeWindowFrame_local type="flat"></BeWindowFrame_local>
+		<BeWindow25um_global type="flat"></BeWindow25um_global>
+		<BeWindow25um_local1 type="flat"></BeWindow25um_local1>
+		<BeWindow25um_local2 type="flat"></BeWindow25um_local2>
+		<DiamondWindowCF40_local type="flat"></DiamondWindowCF40_local>
+		<DiamondWindow150um_global type="flat"></DiamondWindow150um_global>
+		<DiamondWindow150um_local1 type="flat"></DiamondWindow150um_local1>
+		<DiamondWindow150um_local2 type="flat"></DiamondWindow150um_local2>
+		<PreDBHRScreenFrame_local type="flat"></PreDBHRScreenFrame_local>
+		<PreDBHRScreen_local type="flat"></PreDBHRScreen_local>
+		<DBHR1_global type="flat"></DBHR1_global>
+		<DBHR1_local type="flat"></DBHR1_local>
+		<DBHR2_global type="flat"></DBHR2_global>
+		<DBHR2_local type="flat"></DBHR2_local>
+		<AlFilter250umFrame_local type="flat"></AlFilter250umFrame_local>
+		<AlFilter250um_global type="flat"></AlFilter250um_global>
+		<AlFilter250um_local1 type="flat"></AlFilter250um_local1>
+		<AlFilter250um_local2 type="flat"></AlFilter250um_local2>
+		<AlFilter500umFrame_local type="flat"></AlFilter500umFrame_local>
+		<AlFilter500um_global type="flat"></AlFilter500um_global>
+		<AlFilter500um_local1 type="flat"></AlFilter500um_local1>
+		<AlFilter500um_local2 type="flat"></AlFilter500um_local2>
+		<AlFilter1000umFrame_local type="flat"></AlFilter1000umFrame_local>
+		<AlFilter1000um_global type="flat"></AlFilter1000um_global>
+		<AlFilter1000um_local1 type="flat"></AlFilter1000um_local1>
+		<AlFilter1000um_local2 type="flat"></AlFilter1000um_local2>
+		<AlFilter10000umFrame_local type="flat"></AlFilter10000umFrame_local>
+		<AlFilter10000um_global type="flat"></AlFilter10000um_global>
+		<AlFilter10000um_local1 type="flat"></AlFilter10000um_local1>
+		<AlFilter10000um_local2 type="flat"></AlFilter10000um_local2>
+		<JJslits_local type="flat"></JJslits_local>
+		<SampleScreen_local type="flat"></SampleScreen_local>
+		<EndstationExitScreenFrame_local type="flat"></EndstationExitScreenFrame_local>
+		<EndstationExitScreen_local type="flat"></EndstationExitScreen_local>
+	</Beams>
+	<Materials type="prop">
+		<CVD type="value">
+			<properties type="prop">
+				<elements type="param">['C']</elements>
+				<quantities type="param">[1.0]</quantities>
+				<kind type="param">plate</kind>
+				<rho type="param">3.52</rho>
+				<t type="param">None</t>
+				<table type="param">Chantler total</table>
+				<efficiency type="param">None</efficiency>
+				<efficiencyFile type="param">None</efficiencyFile>
+				<name type="param">CVD</name>
+				<refractiveIndex type="param">None</refractiveIndex>
+			</properties>
+			<_object type="param">xrt.backends.raycing.materials.material.Material</_object>
+		</CVD>
+		<Aluminum type="value">
+			<properties type="prop">
+				<elements type="param">['Al']</elements>
+				<quantities type="param">[1.0]</quantities>
+				<kind type="param">plate</kind>
+				<rho type="param">2.699</rho>
+				<t type="param">None</t>
+				<table type="param">Chantler total</table>
+				<efficiency type="param">None</efficiency>
+				<efficiencyFile type="param">None</efficiencyFile>
+				<name type="param">Aluminum</name>
+				<refractiveIndex type="param">None</refractiveIndex>
+			</properties>
+			<_object type="param">xrt.backends.raycing.materials.material.Material</_object>
+		</Aluminum>
+		<WindowBe type="value">
+			<properties type="prop">
+				<elements type="param">['Be']</elements>
+				<quantities type="param">[1.0]</quantities>
+				<kind type="param">plate</kind>
+				<rho type="param">1.848</rho>
+				<t type="param">None</t>
+				<table type="param">Chantler total</table>
+				<efficiency type="param">None</efficiency>
+				<efficiencyFile type="param">None</efficiencyFile>
+				<name type="param">WindowBe</name>
+				<refractiveIndex type="param">None</refractiveIndex>
+			</properties>
+			<_object type="param">xrt.backends.raycing.materials.material.Material</_object>
+		</WindowBe>
+		<Rh type="value">
+			<properties type="prop">
+				<elements type="param">['Rh']</elements>
+				<quantities type="param">[1.0]</quantities>
+				<kind type="param">mirror</kind>
+				<rho type="param">12.41</rho>
+				<t type="param">None</t>
+				<table type="param">Chantler total</table>
+				<efficiency type="param">None</efficiency>
+				<efficiencyFile type="param">None</efficiencyFile>
+				<name type="param">Rh</name>
+				<refractiveIndex type="param">None</refractiveIndex>
+			</properties>
+			<_object type="param">xrt.backends.raycing.materials.material.Material</_object>
+		</Rh>
+		<Si220 type="value">
+			<properties type="prop">
+				<tK type="param">297.15</tK>
+				<hkl type="param">[2, 2, 0]</hkl>
+				<d type="param">1.9200677810242166</d>
+				<elements type="param">['Si']</elements>
+				<quantities type="param">[1.0]</quantities>
+				<rho type="param">0</rho>
+				<t type="param">None</t>
+				<factDW type="param">1.0</factDW>
+				<geom type="param">Bragg reflected</geom>
+				<table type="param">Chantler</table>
+				<name type="param">Si220</name>
+				<volumetricDiffraction type="param">False</volumetricDiffraction>
+				<useTT type="param">False</useTT>
+				<nu type="param">None</nu>
+				<mosaicity type="param">0</mosaicity>
+				<efficiency type="param">None</efficiency>
+				<efficiencyFile type="param">None</efficiencyFile>
+				<refractiveIndex type="param">None</refractiveIndex>
+			</properties>
+			<_object type="param">xrt.backends.raycing.materials.crystals_basic.CrystalSi</_object>
+		</Si220>
+		<CVDcoating type="value">
+			<properties type="prop">
+				<elements type="param">['C']</elements>
+				<quantities type="param">[1.0]</quantities>
+				<kind type="param">mirror</kind>
+				<rho type="param">3.52</rho>
+				<t type="param">None</t>
+				<table type="param">Chantler total</table>
+				<efficiency type="param">None</efficiency>
+				<efficiencyFile type="param">None</efficiencyFile>
+				<name type="param">CVDcoating</name>
+				<refractiveIndex type="param">None</refractiveIndex>
+			</properties>
+			<_object type="param">xrt.backends.raycing.materials.material.Material</_object>
+		</CVDcoating>
+		<Si type="value">
+			<properties type="prop">
+				<elements type="param">['Si']</elements>
+				<quantities type="param">[1.0]</quantities>
+				<kind type="param">mirror</kind>
+				<rho type="param">2.33</rho>
+				<t type="param">None</t>
+				<table type="param">Chantler total</table>
+				<efficiency type="param">None</efficiency>
+				<efficiencyFile type="param">None</efficiencyFile>
+				<name type="param">Si</name>
+				<refractiveIndex type="param">None</refractiveIndex>
+			</properties>
+			<_object type="param">xrt.backends.raycing.materials.material.Material</_object>
+		</Si>
+		<RhOnSi_M1 type="value">
+			<properties type="prop">
+				<coating type="param">Rh</coating>
+				<cThickness type="param">930.0</cThickness>
+				<surfaceRoughness type="param">2.01</surfaceRoughness>
+				<substrate type="param">Si</substrate>
+				<substRoughness type="param">2.71</substRoughness>
+				<substThickness type="param">inf</substThickness>
+				<name type="param">RhOnSi_M1</name>
+				<geom type="param">reflected</geom>
+			</properties>
+			<_object type="param">xrt.backends.raycing.materials.multilayer.Coated</_object>
+		</RhOnSi_M1>
+		<RhOnSi_M2 type="value">
+			<properties type="prop">
+				<coating type="param">Rh</coating>
+				<cThickness type="param">1000.0</cThickness>
+				<surfaceRoughness type="param">2</surfaceRoughness>
+				<substrate type="param">Si</substrate>
+				<substRoughness type="param">3.0</substRoughness>
+				<substThickness type="param">inf</substThickness>
+				<name type="param">RhOnSi_M2</name>
+				<geom type="param">reflected</geom>
+			</properties>
+			<_object type="param">xrt.backends.raycing.materials.multilayer.Coated</_object>
+		</RhOnSi_M2>
+	</Materials>
+	<BioXAS_Main_Kinematics type="value">
+		<properties type="prop">
+			<azimuth type="param">0.0</azimuth>
+			<height type="param">0.0</height>
+			<alignE type="param">8000</alignE>
+			<name type="param">BioXAS_Main_Kinematics</name>
+			<description type="param">None</description>
+		</properties>
+		<_object type="param">xrt.backends.raycing.BeamLine</_object>
+		<Wiggler type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">Wiggler</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0</pitch>
+				<yaw type="param">0</yaw>
+				<nrays type="param">200000</nrays>
+				<eE type="param">2.9</eE>
+				<eI type="param">0.25</eI>
+				<eEspread type="param">0.0</eEspread>
+				<eSigmaX type="param">405.84479792157003</eSigmaX>
+				<eSigmaZ type="param">10.067770358922576</eSigmaZ>
+				<eEpsilonX type="param">18.099999999999998</eEpsilonX>
+				<eEpsilonZ type="param">0.0362</eEpsilonZ>
+				<betaX type="param">9.100000000000001</betaX>
+				<betaZ type="param">2.8000000000000007</betaZ>
+				<xPrimeMax type="param">1.0</xPrimeMax>
+				<zPrimeMax type="param">0.375</zPrimeMax>
+				<distE type="param">eV</distE>
+				<eMin type="param">7998.0</eMin>
+				<eMax type="param">8002.0</eMax>
+				<B0 type="param">2.498940853962759</B0>
+				<K type="param">35.0</K>
+				<period type="param">150</period>
+				<n type="param">11</n>
+				<R0 type="param">None</R0>
+				<filamentBeam type="param">False</filamentBeam>
+				<uniformRayDensity type="param">False</uniformRayDensity>
+			</properties>
+			<_object type="param">xrt.backends.raycing.sources.synchr.Wiggler</_object>
+			<shine type="prop">
+				<parameters type="prop">
+					<withAmplitudes type="param">True</withAmplitudes>
+					<fixedEnergy type="param">None</fixedEnergy>
+					<accuBeam type="param">None</accuBeam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.sources.synchr.Wiggler.shine</_object>
+				<output type="prop">
+					<beamGlobal type="param">Wiggler_global</beamGlobal>
+				</output>
+			</shine>
+		</Wiggler>
+		<FEMask type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">FEMask</name>
+				<center type="param">[0.0, 12000.0, 0.0]</center>
+				<blades type="param">{'left': -12, 'right': 12, 'bottom': -1.75, 'top': 1.75}</blades>
+				<outerLimits type="param">None</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<renderStyle type="param">mask</renderStyle>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'color': 'Copper', 'slitThicknessFraction': 50, 'apertureBladeWidth': 93.125, 'thickness': 50}</renderOptions>
+				<mount type="param">None</mount>
+				<mountOffset type="param">None</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">Wiggler_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">FEMask_local</beamLocal>
+				</output>
+			</propagate>
+		</FEMask>
+		<DiamondFilter700umFrame type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">DiamondFilter700umFrame</name>
+				<center type="param">[0.0, 13550.0, 0.0]</center>
+				<blades type="param">{'left': -5, 'right': 5, 'bottom': -5, 'top': 5}</blades>
+				<outerLimits type="param">{'left': -17.0, 'right': 17.0, 'bottom': -9.0, 'top': 9.0}</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<renderStyle type="param">mask</renderStyle>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'color': 'Copper', 'thickness': 3}</renderOptions>
+				<mount type="param">Diamond700um_Z</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 9.0], 'pitch': 3.141592653589793, 'roll': 0.0, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">Wiggler_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">DiamondFilter700umFrame_local</beamLocal>
+				</output>
+			</propagate>
+		</DiamondFilter700umFrame>
+		<DiamondFilter700um type="value">
+			<properties type="prop">
+				<t type="param">0.7</t>
+				<wedgeAngle type="param">0</wedgeAngle>
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">DiamondFilter700um</name>
+				<center type="param">[0.0, 13550.0, 0.0]</center>
+				<pitch type="param">1.5707963267948966</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<positionRoll type="param">0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<alarmLevel type="param">None</alarmLevel>
+				<material type="param">CVD</material>
+				<figureError type="param">None</figureError>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-5.0, 5.0]</limPhysX>
+				<limOptX type="param">[-5.0, 5.0]</limOptX>
+				<limPhysY type="param">[-5.0, 5.0]</limPhysY>
+				<limOptY type="param">[-5.0, 5.0]</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">rect</shape>
+				<gratingDensity type="param">None</gratingDensity>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float64</precisionOpenCL>
+				<mount type="param">Diamond700um_Z</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 9.0], 'pitch': -1.5707963267948966, 'roll': 0.0, 'yaw': -3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{}</renderOptions>
+				<overEdge type="param">all</overEdge>
+			</properties>
+			<_object type="param">xrt.backends.raycing.oes.refractive.Plate</_object>
+			<double_refract type="prop">
+				<parameters type="prop">
+					<beam type="param">Wiggler_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.oes.refractive.Plate.double_refract</_object>
+				<output type="prop">
+					<beamGlobal type="param">DiamondFilter700um_global</beamGlobal>
+					<beamLocal1 type="param">DiamondFilter700um_local1</beamLocal1>
+					<beamLocal2 type="param">DiamondFilter700um_local2</beamLocal2>
+				</output>
+			</double_refract>
+		</DiamondFilter700um>
+		<DiamondFilter50umFrame type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">DiamondFilter50umFrame</name>
+				<center type="param">[0.0, 13600.0, 0.0]</center>
+				<blades type="param">{'left': -5, 'right': 5, 'bottom': -5, 'top': 5}</blades>
+				<outerLimits type="param">{'left': -17.0, 'right': 17.0, 'bottom': -9.0, 'top': 9.0}</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<renderStyle type="param">mask</renderStyle>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'color': 'Copper', 'thickness': 3}</renderOptions>
+				<mount type="param">Diamond50um_Z</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 9.0], 'pitch': 3.141592653589793, 'roll': 0.0, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">DiamondFilter700um_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">DiamondFilter50umFrame_local</beamLocal>
+				</output>
+			</propagate>
+		</DiamondFilter50umFrame>
+		<DiamondFilter50um type="value">
+			<properties type="prop">
+				<t type="param">0.05</t>
+				<wedgeAngle type="param">0</wedgeAngle>
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">DiamondFilter50um</name>
+				<center type="param">[0.0, 13600.0, 0.0]</center>
+				<pitch type="param">1.5707963267948966</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<positionRoll type="param">0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<alarmLevel type="param">None</alarmLevel>
+				<material type="param">CVD</material>
+				<figureError type="param">None</figureError>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-5.0, 5.0]</limPhysX>
+				<limOptX type="param">[-5.0, 5.0]</limOptX>
+				<limPhysY type="param">[-5.0, 5.0]</limPhysY>
+				<limOptY type="param">[-5.0, 5.0]</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">rect</shape>
+				<gratingDensity type="param">None</gratingDensity>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float64</precisionOpenCL>
+				<mount type="param">Diamond50um_Z</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 9.0], 'pitch': -1.5707963267948966, 'roll': 0.0, 'yaw': -3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{}</renderOptions>
+				<overEdge type="param">all</overEdge>
+			</properties>
+			<_object type="param">xrt.backends.raycing.oes.refractive.Plate</_object>
+			<double_refract type="prop">
+				<parameters type="prop">
+					<beam type="param">DiamondFilter700um_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.oes.refractive.Plate.double_refract</_object>
+				<output type="prop">
+					<beamGlobal type="param">DiamondFilter50um_global</beamGlobal>
+					<beamLocal1 type="param">DiamondFilter50um_local1</beamLocal1>
+					<beamLocal2 type="param">DiamondFilter50um_local2</beamLocal2>
+				</output>
+			</double_refract>
+		</DiamondFilter50um>
+		<WhiteBeamSlits type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">WhiteBeamSlits</name>
+				<center type="param">[0.0, 14000.0, 0.0]</center>
+				<blades type="param">{'left': -10, 'right': 10, 'bottom': -1, 'top': 1}</blades>
+				<outerLimits type="param">{'left': -41.0, 'right': 41.0, 'bottom': -32.0, 'top': 32.0}</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<renderStyle type="param">mask</renderStyle>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'slitThicknessFraction': 50, 'apertureBladeWidth': 31, 'thickness': 8}</renderOptions>
+				<mount type="param">M1_Platform</mount>
+				<mountOffset type="param">{'center': [0.0, -600.0, 50.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">DiamondFilter50um_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">WhiteBeamSlits_local</beamLocal>
+				</output>
+			</propagate>
+		</WhiteBeamSlits>
+		<Mirror1 type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">Mirror1</name>
+				<center type="param">[0.0, 14600.0, 0.0]</center>
+				<pitch type="param">0.15 deg</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<mount type="param">M1_Platform</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 50.0], 'pitch': 0.002617993877991494, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionRoll type="param">0</positionRoll>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<surface type="param">None</surface>
+				<material type="param">RhOnSi_M1</material>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-15.095, 15.095]</limPhysX>
+				<limOptX type="param">[-12.0, 12.0]</limOptX>
+				<limPhysY type="param">[-525.125, 525.125]</limPhysY>
+				<limOptY type="param">[-495.0, 495.0]</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">rect</shape>
+				<overEdge type="param">yMax</overEdge>
+				<gratingDensity type="param">None</gratingDensity>
+				<order type="param">1</order>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<R type="param">7120000.0</R>
+				<r type="param">68.62</r>
+				<alarmLevel type="param">None</alarmLevel>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float64</precisionOpenCL>
+				<figureError type="param">None</figureError>
+				<renderOptions type="param">{'thickness': 48.56}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.oes.ToroidMirror</_object>
+			<reflect type="prop">
+				<parameters type="prop">
+					<beam type="param">DiamondFilter50um_global</beam>
+					<noIntersectionSearch type="param">False</noIntersectionSearch>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.oes.ToroidMirror.reflect</_object>
+				<output type="prop">
+					<beamGlobal type="param">Mirror1_global</beamGlobal>
+					<beamLocal type="param">Mirror1_local</beamLocal>
+				</output>
+			</reflect>
+		</Mirror1>
+		<CM_Slits type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">CM_Slits</name>
+				<center type="param">[0, 24800, 'auto']</center>
+				<blades type="param">{'left': -5, 'right': 5, 'bottom': -2, 'top': 2}</blades>
+				<outerLimits type="param">None</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<renderStyle type="param">mask</renderStyle>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'slitThicknessFraction': 50, 'apertureBladeWidth': 28, 'thickness': 8}</renderOptions>
+				<mount type="param">DCM_Base</mount>
+				<mountOffset type="param">{'center': [0.0, -500.97535522765, 444.04232183763], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">Mirror1_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">CM_Slits_local</beamLocal>
+				</output>
+			</propagate>
+		</CM_Slits>
+		<X1 type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">X1</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<mount type="param">Bragg_disk</mount>
+				<mountOffset type="param">{'center': [-2.38832758654, 0.0, 223.5073], 'pitch': 0.0, 'roll': -1.5707963267948963, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionRoll type="param">0</positionRoll>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<surface type="param">None</surface>
+				<material type="param">Si220</material>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-40.20444, 40.31356]</limPhysX>
+				<limOptX type="param">[-23.44044, 23.54956]</limOptX>
+				<limPhysY type="param">[-72.39101081, 8.88898919]</limPhysY>
+				<limOptY type="param">[-72.39101081, 3.80898919]</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">rect</shape>
+				<overEdge type="param">yMax</overEdge>
+				<gratingDensity type="param">None</gratingDensity>
+				<order type="param">1</order>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<alarmLevel type="param">None</alarmLevel>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float32</precisionOpenCL>
+				<figureError type="param">None</figureError>
+				<renderOptions type="param">{'color': 'Silicon', 'thickness': 41.275}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.oes.base.OE</_object>
+			<reflect type="prop">
+				<parameters type="prop">
+					<beam type="param">Mirror1_global</beam>
+					<noIntersectionSearch type="param">False</noIntersectionSearch>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.oes.base.OE.reflect</_object>
+				<output type="prop">
+					<beamGlobal type="param">X1_global</beamGlobal>
+					<beamLocal type="param">X1_local</beamLocal>
+				</output>
+			</reflect>
+		</X1>
+		<X2 type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">X2</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<mount type="param">X2_cradle</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionRoll type="param">3.141592653589793</positionRoll>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<rotationSequence type="param">RyRzRx</rotationSequence>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<surface type="param">None</surface>
+				<material type="param">Si220</material>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-26.77536, 26.56464]</limPhysX>
+				<limOptX type="param">[-26.77536, 26.56464]</limOptX>
+				<limPhysY type="param">[-1.19481081, 94.05518919]</limPhysY>
+				<limOptY type="param">[-1.19481081, 94.05518919]</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">rect</shape>
+				<overEdge type="param">yMax</overEdge>
+				<gratingDensity type="param">None</gratingDensity>
+				<order type="param">1</order>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<alarmLevel type="param">None</alarmLevel>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float32</precisionOpenCL>
+				<figureError type="param">None</figureError>
+				<renderOptions type="param">{'color': 'Silicon', 'thickness': 15.875}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.oes.base.OE</_object>
+			<reflect type="prop">
+				<parameters type="prop">
+					<beam type="param">X1_global</beam>
+					<noIntersectionSearch type="param">False</noIntersectionSearch>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.oes.base.OE.reflect</_object>
+				<output type="prop">
+					<beamGlobal type="param">X2_global</beamGlobal>
+					<beamLocal type="param">X2_local</beamLocal>
+				</output>
+			</reflect>
+		</X2>
+		<PreM2Screen type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">PreM2Screen</name>
+				<center type="param">[0, 26000, 'auto']</center>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<compressX type="param">None</compressX>
+				<compressZ type="param">None</compressZ>
+				<limPhysX type="param">[-18.0, 18.0]</limPhysX>
+				<limPhysY type="param">[-10.0, 10.0]</limPhysY>
+				<mount type="param">PreM2_Z</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 10.0], 'pitch': 3.141592653589793, 'roll': 2.220446049250313e-16, 'yaw': 2.356194490192345, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<renderOptions type="param">{'width': 36, 'height': 20}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.screens.Screen</_object>
+			<expose type="prop">
+				<parameters type="prop">
+					<beam type="param">X2_global</beam>
+					<onlyPositivePath type="param">False</onlyPositivePath>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.screens.Screen.expose</_object>
+				<output type="prop">
+					<beamLocal type="param">PreM2Screen_local</beamLocal>
+				</output>
+			</expose>
+		</PreM2Screen>
+		<Mirror2 type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">Mirror2</name>
+				<center type="param">[0, 26900, 'auto']</center>
+				<pitch type="param">-0.15 degree</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<mount type="param">M2_Backing</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, -68.73063292], 'pitch': 3.138974659711802, 'roll': 2.220446049250313e-16, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionRoll type="param">3.141592653589793</positionRoll>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<rotationSequence type="param">RyRzRx</rotationSequence>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<surface type="param">None</surface>
+				<material type="param">RhOnSi_M2</material>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-15.0, 15.0]</limPhysX>
+				<limOptX type="param">[-12.0, 12.0]</limOptX>
+				<limPhysY type="param">[-600.0, 600.0]</limPhysY>
+				<limOptY type="param">[-550.0, 550.0]</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">rect</shape>
+				<overEdge type="param">yMax</overEdge>
+				<gratingDensity type="param">None</gratingDensity>
+				<order type="param">1</order>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<R type="param">2500000.0</R>
+				<r type="param">35.95</r>
+				<alarmLevel type="param">None</alarmLevel>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float64</precisionOpenCL>
+				<figureError type="param">None</figureError>
+				<renderOptions type="param">{'thickness': 47.16}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.oes.ToroidMirror</_object>
+			<reflect type="prop">
+				<parameters type="prop">
+					<beam type="param">X2_global</beam>
+					<noIntersectionSearch type="param">False</noIntersectionSearch>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.oes.ToroidMirror.reflect</_object>
+				<output type="prop">
+					<beamGlobal type="param">Mirror2_global</beamGlobal>
+					<beamLocal type="param">Mirror2_local</beamLocal>
+				</output>
+			</reflect>
+		</Mirror2>
+		<PhotonShutter type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">PhotonShutter</name>
+				<center type="param">[0, 28300, 'auto']</center>
+				<blades type="param">{'left': -5, 'right': 5, 'bottom': -2, 'top': 2}</blades>
+				<outerLimits type="param">None</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<renderStyle type="param">mask</renderStyle>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'color': 'Steel', 'slitThicknessFraction': 50, 'apertureBladeWidth': 70, 'thickness': 100}</renderOptions>
+				<mount type="param">None</mount>
+				<mountOffset type="param">None</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">Mirror2_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">PhotonShutter_local</beamLocal>
+				</output>
+			</propagate>
+		</PhotonShutter>
+		<BeWindowFlange type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">BeWindowFlange</name>
+				<center type="param">[0, 29093, 'auto']</center>
+				<outerLimits type="param">None</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<r type="param">13</r>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'color': 'Stainless Steel (satin)', 'slitThicknessFraction': 50, 'apertureBladeWidth': 22, 'thickness': 10}</renderOptions>
+				<mount type="param">None</mount>
+				<mountOffset type="param">None</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RoundAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">Mirror2_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RoundAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">BeWindowFlange_local</beamLocal>
+				</output>
+			</propagate>
+		</BeWindowFlange>
+		<BeWindowFrame type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">BeWindowFrame</name>
+				<center type="param">[0, 29099, 'auto']</center>
+				<blades type="param">{'left': -10, 'right': 10, 'bottom': -5, 'top': 5}</blades>
+				<outerLimits type="param">None</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<renderStyle type="param">mask</renderStyle>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'color': 'Stainless Steel (satin)', 'slitThicknessFraction': 50, 'apertureBladeWidth': 9, 'thickness': 2}</renderOptions>
+				<mount type="param">None</mount>
+				<mountOffset type="param">None</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">Mirror2_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">BeWindowFrame_local</beamLocal>
+				</output>
+			</propagate>
+		</BeWindowFrame>
+		<BeWindow25um type="value">
+			<properties type="prop">
+				<t type="param">0.025</t>
+				<wedgeAngle type="param">0</wedgeAngle>
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">BeWindow25um</name>
+				<center type="param">[0, 29100, 'auto']</center>
+				<pitch type="param">1.5707963267948966</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<positionRoll type="param">0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<alarmLevel type="param">None</alarmLevel>
+				<material type="param">WindowBe</material>
+				<figureError type="param">None</figureError>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-10.0, 10.0]</limPhysX>
+				<limOptX type="param">[-10.0, 10.0]</limOptX>
+				<limPhysY type="param">[-5.0, 5.0]</limPhysY>
+				<limOptY type="param">[-5.0, 5.0]</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">rect</shape>
+				<gratingDensity type="param">None</gratingDensity>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float64</precisionOpenCL>
+				<mount type="param">None</mount>
+				<mountOffset type="param">None</mountOffset>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{}</renderOptions>
+				<overEdge type="param"></overEdge>
+			</properties>
+			<_object type="param">xrt.backends.raycing.oes.refractive.Plate</_object>
+			<double_refract type="prop">
+				<parameters type="prop">
+					<beam type="param">Mirror2_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.oes.refractive.Plate.double_refract</_object>
+				<output type="prop">
+					<beamGlobal type="param">BeWindow25um_global</beamGlobal>
+					<beamLocal1 type="param">BeWindow25um_local1</beamLocal1>
+					<beamLocal2 type="param">BeWindow25um_local2</beamLocal2>
+				</output>
+			</double_refract>
+		</BeWindow25um>
+		<DiamondWindowCF40 type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">DiamondWindowCF40</name>
+				<center type="param">[0, 29194, 'auto']</center>
+				<outerLimits type="param">None</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<r type="param">6</r>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'color': 'Stainless Steel (satin)', 'slitThicknessFraction': 50, 'apertureBladeWidth': 29, 'thickness': 12}</renderOptions>
+				<mount type="param">None</mount>
+				<mountOffset type="param">None</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RoundAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">BeWindow25um_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RoundAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">DiamondWindowCF40_local</beamLocal>
+				</output>
+			</propagate>
+		</DiamondWindowCF40>
+		<DiamondWindow150um type="value">
+			<properties type="prop">
+				<t type="param">0.15</t>
+				<wedgeAngle type="param">0</wedgeAngle>
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">DiamondWindow150um</name>
+				<center type="param">[0, 29200, 'auto']</center>
+				<pitch type="param">1.5707963267948966</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<positionRoll type="param">0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<alarmLevel type="param">None</alarmLevel>
+				<material type="param">CVD</material>
+				<figureError type="param">None</figureError>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-8.0, 8.0]</limPhysX>
+				<limOptX type="param">[-6.0, 6.0]</limOptX>
+				<limPhysY type="param">[-8.0, 8.0]</limPhysY>
+				<limOptY type="param">[-6.0, 6.0]</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">round</shape>
+				<gratingDensity type="param">None</gratingDensity>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float64</precisionOpenCL>
+				<mount type="param">None</mount>
+				<mountOffset type="param">None</mountOffset>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{}</renderOptions>
+				<overEdge type="param"></overEdge>
+			</properties>
+			<_object type="param">xrt.backends.raycing.oes.refractive.Plate</_object>
+			<double_refract type="prop">
+				<parameters type="prop">
+					<beam type="param">BeWindow25um_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.oes.refractive.Plate.double_refract</_object>
+				<output type="prop">
+					<beamGlobal type="param">DiamondWindow150um_global</beamGlobal>
+					<beamLocal1 type="param">DiamondWindow150um_local1</beamLocal1>
+					<beamLocal2 type="param">DiamondWindow150um_local2</beamLocal2>
+				</output>
+			</double_refract>
+		</DiamondWindow150um>
+		<PreDBHRScreenFrame type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">PreDBHRScreenFrame</name>
+				<center type="param">[0, 29750, 'auto']</center>
+				<blades type="param">{'left': -7.5, 'right': 7.5, 'bottom': -5.0, 'top': 5.0}</blades>
+				<outerLimits type="param">{'left': -10.5, 'right': 10.5, 'bottom': -8.0, 'top': 8.0}</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<renderStyle type="param">mask</renderStyle>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'color': 'Aluminum (machined)', 'thickness': 3}</renderOptions>
+				<mount type="param">PreDBHRScreen_X</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 8.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.7853981633974484, 'rotationSequence': 'RzRyRx'}</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">DiamondWindow150um_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">PreDBHRScreenFrame_local</beamLocal>
+				</output>
+			</propagate>
+		</PreDBHRScreenFrame>
+		<PreDBHRScreen type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">PreDBHRScreen</name>
+				<center type="param">[0, 29750, 'auto']</center>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<compressX type="param">None</compressX>
+				<compressZ type="param">None</compressZ>
+				<limPhysX type="param">[-7.5, 7.5]</limPhysX>
+				<limPhysY type="param">[-5.0, 5.0]</limPhysY>
+				<mount type="param">PreDBHRScreen_X</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 8.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.7853981633974484, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<renderOptions type="param">{}</renderOptions>
+				<cLimits type="param">[0.0, 0.0]</cLimits>
+				<histShape type="param">[256, 256]</histShape>
+			</properties>
+			<_object type="param">xrt.backends.raycing.detectors.DetectorScreen</_object>
+			<expose type="prop">
+				<parameters type="prop">
+					<beam type="param">DiamondWindow150um_global</beam>
+					<onlyPositivePath type="param">False</onlyPositivePath>
+					<withHistogram type="param">True</withHistogram>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.detectors.DetectorScreen.expose</_object>
+				<output type="prop">
+					<beamLocal type="param">PreDBHRScreen_local</beamLocal>
+				</output>
+			</expose>
+		</PreDBHRScreen>
+		<DBHR1 type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">DBHR1</name>
+				<center type="param">[0, 29900, 'auto']</center>
+				<pitch type="param">0.2 deg</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<mount type="param">DBHR1_Z</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 10.0], 'pitch': 0.003490658503988659, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionRoll type="param">0</positionRoll>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<surface type="param">None</surface>
+				<material type="param">CVDcoating</material>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-10.0, 10.0]</limPhysX>
+				<limOptX type="param">[-10.0, 10.0]</limOptX>
+				<limPhysY type="param">[-75.0, 75.0]</limPhysY>
+				<limOptY type="param">[-75.0, 75.0]</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">rect</shape>
+				<overEdge type="param">yMax</overEdge>
+				<gratingDensity type="param">None</gratingDensity>
+				<order type="param">1</order>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<alarmLevel type="param">None</alarmLevel>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float64</precisionOpenCL>
+				<figureError type="param">None</figureError>
+				<renderOptions type="param">{'thickness': 9.7}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.oes.base.OE</_object>
+			<reflect type="prop">
+				<parameters type="prop">
+					<beam type="param">DiamondWindow150um_global</beam>
+					<noIntersectionSearch type="param">False</noIntersectionSearch>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.oes.base.OE.reflect</_object>
+				<output type="prop">
+					<beamGlobal type="param">DBHR1_global</beamGlobal>
+					<beamLocal type="param">DBHR1_local</beamLocal>
+				</output>
+			</reflect>
+		</DBHR1>
+		<DBHR2 type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">DBHR2</name>
+				<center type="param">[0, 30075, 'auto']</center>
+				<pitch type="param">-0.2 deg</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<mount type="param">DBHR_Backing</mount>
+				<mountOffset type="param">{'center': [7.0, 0.0, -16.77824967466], 'pitch': 3.1381019950858047, 'roll': 2.220446049250313e-16, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionRoll type="param">3.141592653589793</positionRoll>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<rotationSequence type="param">RyRzRx</rotationSequence>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<surface type="param">None</surface>
+				<material type="param">CVDcoating</material>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-10.0, 10.0]</limPhysX>
+				<limOptX type="param">[-10.0, 10.0]</limOptX>
+				<limPhysY type="param">[-75.0, 75.0]</limPhysY>
+				<limOptY type="param">[-75.0, 75.0]</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">rect</shape>
+				<overEdge type="param">yMax</overEdge>
+				<gratingDensity type="param">None</gratingDensity>
+				<order type="param">1</order>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<alarmLevel type="param">None</alarmLevel>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float64</precisionOpenCL>
+				<figureError type="param">None</figureError>
+				<renderOptions type="param">{'thickness': 9.7}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.oes.base.OE</_object>
+			<reflect type="prop">
+				<parameters type="prop">
+					<beam type="param">DBHR1_global</beam>
+					<noIntersectionSearch type="param">False</noIntersectionSearch>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.oes.base.OE.reflect</_object>
+				<output type="prop">
+					<beamGlobal type="param">DBHR2_global</beamGlobal>
+					<beamLocal type="param">DBHR2_local</beamLocal>
+				</output>
+			</reflect>
+		</DBHR2>
+		<AlFilter250umFrame type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">AlFilter250umFrame</name>
+				<center type="param">[0.0, 30239.875, 77.52353688157]</center>
+				<blades type="param">{'left': -5, 'right': 5, 'bottom': -5, 'top': 5}</blades>
+				<outerLimits type="param">{'left': -17.0, 'right': 17.0, 'bottom': -9.0, 'top': 9.0}</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<renderStyle type="param">mask</renderStyle>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'color': 'Aluminum (black anodized)', 'thickness': 3}</renderOptions>
+				<mount type="param">Al250um_Z</mount>
+				<mountOffset type="param">{'center': [0.0, -0.125, 9.0], 'pitch': 3.141592653589793, 'roll': 0.0, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">DBHR2_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">AlFilter250umFrame_local</beamLocal>
+				</output>
+			</propagate>
+		</AlFilter250umFrame>
+		<AlFilter250um type="value">
+			<properties type="prop">
+				<t type="param">0.25</t>
+				<wedgeAngle type="param">0</wedgeAngle>
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">AlFilter250um</name>
+				<center type="param">[0.0, 30239.875, 77.52353688157]</center>
+				<pitch type="param">1.5707963267948966</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<positionRoll type="param">0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<alarmLevel type="param">None</alarmLevel>
+				<material type="param">Aluminum</material>
+				<figureError type="param">None</figureError>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-5.0, 5.0]</limPhysX>
+				<limOptX type="param">[-5.0, 5.0]</limOptX>
+				<limPhysY type="param">[-5.0, 5.0]</limPhysY>
+				<limOptY type="param">[-5.0, 5.0]</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">rect</shape>
+				<gratingDensity type="param">None</gratingDensity>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float64</precisionOpenCL>
+				<mount type="param">Al250um_Z</mount>
+				<mountOffset type="param">{'center': [0.0, -0.125, 9.0], 'pitch': -1.5707963267948966, 'roll': 0.0, 'yaw': -3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'color': 'Aluminum'}</renderOptions>
+				<overEdge type="param">all</overEdge>
+			</properties>
+			<_object type="param">xrt.backends.raycing.oes.refractive.Plate</_object>
+			<double_refract type="prop">
+				<parameters type="prop">
+					<beam type="param">DBHR2_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.oes.refractive.Plate.double_refract</_object>
+				<output type="prop">
+					<beamGlobal type="param">AlFilter250um_global</beamGlobal>
+					<beamLocal1 type="param">AlFilter250um_local1</beamLocal1>
+					<beamLocal2 type="param">AlFilter250um_local2</beamLocal2>
+				</output>
+			</double_refract>
+		</AlFilter250um>
+		<AlFilter500umFrame type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">AlFilter500umFrame</name>
+				<center type="param">[0.0, 30259.75, 77.52353688157]</center>
+				<blades type="param">{'left': -5, 'right': 5, 'bottom': -5, 'top': 5}</blades>
+				<outerLimits type="param">{'left': -17.0, 'right': 17.0, 'bottom': -9.0, 'top': 9.0}</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<renderStyle type="param">mask</renderStyle>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'color': 'Aluminum (black anodized)', 'thickness': 3}</renderOptions>
+				<mount type="param">Al500um_Z</mount>
+				<mountOffset type="param">{'center': [0.0, -0.25, 9.0], 'pitch': 3.141592653589793, 'roll': 0.0, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">AlFilter250um_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">AlFilter500umFrame_local</beamLocal>
+				</output>
+			</propagate>
+		</AlFilter500umFrame>
+		<AlFilter500um type="value">
+			<properties type="prop">
+				<t type="param">0.5</t>
+				<wedgeAngle type="param">0</wedgeAngle>
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">AlFilter500um</name>
+				<center type="param">[0.0, 30259.75, 77.52353688157]</center>
+				<pitch type="param">1.5707963267948966</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<positionRoll type="param">0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<alarmLevel type="param">None</alarmLevel>
+				<material type="param">Aluminum</material>
+				<figureError type="param">None</figureError>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-5.0, 5.0]</limPhysX>
+				<limOptX type="param">[-5.0, 5.0]</limOptX>
+				<limPhysY type="param">[-5.0, 5.0]</limPhysY>
+				<limOptY type="param">[-5.0, 5.0]</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">rect</shape>
+				<gratingDensity type="param">None</gratingDensity>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float64</precisionOpenCL>
+				<mount type="param">Al500um_Z</mount>
+				<mountOffset type="param">{'center': [0.0, -0.25, 9.0], 'pitch': -1.5707963267948966, 'roll': 0.0, 'yaw': -3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'color': 'Aluminum'}</renderOptions>
+				<overEdge type="param">all</overEdge>
+			</properties>
+			<_object type="param">xrt.backends.raycing.oes.refractive.Plate</_object>
+			<double_refract type="prop">
+				<parameters type="prop">
+					<beam type="param">AlFilter250um_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.oes.refractive.Plate.double_refract</_object>
+				<output type="prop">
+					<beamGlobal type="param">AlFilter500um_global</beamGlobal>
+					<beamLocal1 type="param">AlFilter500um_local1</beamLocal1>
+					<beamLocal2 type="param">AlFilter500um_local2</beamLocal2>
+				</output>
+			</double_refract>
+		</AlFilter500um>
+		<AlFilter1000umFrame type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">AlFilter1000umFrame</name>
+				<center type="param">[0.0, 30279.5, 77.52353688157]</center>
+				<blades type="param">{'left': -5, 'right': 5, 'bottom': -5, 'top': 5}</blades>
+				<outerLimits type="param">{'left': -17.0, 'right': 17.0, 'bottom': -9.0, 'top': 9.0}</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<renderStyle type="param">mask</renderStyle>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'color': 'Aluminum (black anodized)', 'thickness': 3}</renderOptions>
+				<mount type="param">Al1000um_Z</mount>
+				<mountOffset type="param">{'center': [0.0, -0.5, 9.0], 'pitch': 3.141592653589793, 'roll': 0.0, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">AlFilter500um_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">AlFilter1000umFrame_local</beamLocal>
+				</output>
+			</propagate>
+		</AlFilter1000umFrame>
+		<AlFilter1000um type="value">
+			<properties type="prop">
+				<t type="param">1.0</t>
+				<wedgeAngle type="param">0</wedgeAngle>
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">AlFilter1000um</name>
+				<center type="param">[0.0, 30279.5, 77.52353688157]</center>
+				<pitch type="param">1.5707963267948966</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<positionRoll type="param">0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<alarmLevel type="param">None</alarmLevel>
+				<material type="param">Aluminum</material>
+				<figureError type="param">None</figureError>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-5.0, 5.0]</limPhysX>
+				<limOptX type="param">[-5.0, 5.0]</limOptX>
+				<limPhysY type="param">[-5.0, 5.0]</limPhysY>
+				<limOptY type="param">[-5.0, 5.0]</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">rect</shape>
+				<gratingDensity type="param">None</gratingDensity>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float64</precisionOpenCL>
+				<mount type="param">Al1000um_Z</mount>
+				<mountOffset type="param">{'center': [0.0, -0.5, 9.0], 'pitch': -1.5707963267948966, 'roll': 0.0, 'yaw': -3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'color': 'Aluminum'}</renderOptions>
+				<overEdge type="param">all</overEdge>
+			</properties>
+			<_object type="param">xrt.backends.raycing.oes.refractive.Plate</_object>
+			<double_refract type="prop">
+				<parameters type="prop">
+					<beam type="param">AlFilter500um_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.oes.refractive.Plate.double_refract</_object>
+				<output type="prop">
+					<beamGlobal type="param">AlFilter1000um_global</beamGlobal>
+					<beamLocal1 type="param">AlFilter1000um_local1</beamLocal1>
+					<beamLocal2 type="param">AlFilter1000um_local2</beamLocal2>
+				</output>
+			</double_refract>
+		</AlFilter1000um>
+		<AlFilter10000umFrame type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">AlFilter10000umFrame</name>
+				<center type="param">[0.0, 30295.0, 77.52353688157]</center>
+				<blades type="param">{'left': -5, 'right': 5, 'bottom': -5, 'top': 5}</blades>
+				<outerLimits type="param">{'left': -17.0, 'right': 17.0, 'bottom': -9.0, 'top': 9.0}</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<renderStyle type="param">mask</renderStyle>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'color': 'Aluminum (black anodized)', 'thickness': 3}</renderOptions>
+				<mount type="param">Al10000um_Z</mount>
+				<mountOffset type="param">{'center': [0.0, -5.0, 9.0], 'pitch': 3.141592653589793, 'roll': 0.0, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">AlFilter1000um_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">AlFilter10000umFrame_local</beamLocal>
+				</output>
+			</propagate>
+		</AlFilter10000umFrame>
+		<AlFilter10000um type="value">
+			<properties type="prop">
+				<t type="param">10.0</t>
+				<wedgeAngle type="param">0</wedgeAngle>
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">AlFilter10000um</name>
+				<center type="param">[0.0, 30295.0, 77.52353688157]</center>
+				<pitch type="param">1.5707963267948966</pitch>
+				<roll type="param">0</roll>
+				<yaw type="param">0</yaw>
+				<positionRoll type="param">0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<extraPitch type="param">0</extraPitch>
+				<extraRoll type="param">0</extraRoll>
+				<extraYaw type="param">0</extraYaw>
+				<extraRotationSequence type="param">RzRyRx</extraRotationSequence>
+				<alarmLevel type="param">None</alarmLevel>
+				<material type="param">Aluminum</material>
+				<figureError type="param">None</figureError>
+				<alpha type="param">None</alpha>
+				<limPhysX type="param">[-5.0, 5.0]</limPhysX>
+				<limOptX type="param">[-5.0, 5.0]</limOptX>
+				<limPhysY type="param">[-5.0, 5.0]</limPhysY>
+				<limOptY type="param">[-5.0, 5.0]</limOptY>
+				<isParametric type="param">False</isParametric>
+				<shape type="param">rect</shape>
+				<gratingDensity type="param">None</gratingDensity>
+				<shouldCheckCenter type="param">False</shouldCheckCenter>
+				<targetOpenCL type="param">None</targetOpenCL>
+				<precisionOpenCL type="param">float64</precisionOpenCL>
+				<mount type="param">Al10000um_Z</mount>
+				<mountOffset type="param">{'center': [0.0, -5.0, 9.0], 'pitch': -1.5707963267948966, 'roll': 0.0, 'yaw': -3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'color': 'Aluminum'}</renderOptions>
+				<overEdge type="param">all</overEdge>
+			</properties>
+			<_object type="param">xrt.backends.raycing.oes.refractive.Plate</_object>
+			<double_refract type="prop">
+				<parameters type="prop">
+					<beam type="param">AlFilter1000um_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.oes.refractive.Plate.double_refract</_object>
+				<output type="prop">
+					<beamGlobal type="param">AlFilter10000um_global</beamGlobal>
+					<beamLocal1 type="param">AlFilter10000um_local1</beamLocal1>
+					<beamLocal2 type="param">AlFilter10000um_local2</beamLocal2>
+				</output>
+			</double_refract>
+		</AlFilter10000um>
+		<JJslits type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">JJslits</name>
+				<center type="param">[0, 30350, 'auto']</center>
+				<blades type="param">{'left': -5, 'right': 5, 'bottom': -0.2, 'top': 0.2}</blades>
+				<outerLimits type="param">None</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<renderStyle type="param">mask</renderStyle>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'slitThicknessFraction': 50, 'apertureBladeWidth': 47.3, 'thickness': 50}</renderOptions>
+				<mount type="param">JJslits_Support</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 47.5], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">AlFilter10000um_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">JJslits_local</beamLocal>
+				</output>
+			</propagate>
+		</JJslits>
+		<SampleScreen type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">SampleScreen</name>
+				<center type="param">[0, 30650, 'auto']</center>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<compressX type="param">None</compressX>
+				<compressZ type="param">None</compressZ>
+				<limPhysX type="param">[0.0, 0.0]</limPhysX>
+				<limPhysY type="param">[0.0, 0.0]</limPhysY>
+				<mount type="param">Sample_Support</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 10.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<renderOptions type="param">{'width': 20, 'height': 20}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.screens.Screen</_object>
+			<expose type="prop">
+				<parameters type="prop">
+					<beam type="param">AlFilter10000um_global</beam>
+					<onlyPositivePath type="param">False</onlyPositivePath>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.screens.Screen.expose</_object>
+				<output type="prop">
+					<beamLocal type="param">SampleScreen_local</beamLocal>
+				</output>
+			</expose>
+		</SampleScreen>
+		<EndstationExitScreenFrame type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">EndstationExitScreenFrame</name>
+				<center type="param">[0, 31250, 'auto']</center>
+				<blades type="param">{'left': -7.5, 'right': 7.5, 'bottom': -5.0, 'top': 5.0}</blades>
+				<outerLimits type="param">{'left': -10.5, 'right': 10.5, 'bottom': -8.0, 'top': 8.0}</outerLimits>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<alarmLevel type="param">None</alarmLevel>
+				<renderStyle type="param">mask</renderStyle>
+				<renderSize type="param">{'slitThicknessFraction': None, 'apertureBladeWidth': None, 'apertureDefaultSpan': None, 'apertureThickness': None}</renderSize>
+				<renderColor type="param">auto</renderColor>
+				<renderOptions type="param">{'style': 'mask', 'color': 'Aluminum (machined)', 'thickness': 3}</renderOptions>
+				<mount type="param">EndstationExitScreen_X</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 8.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.7853981633974484, 'rotationSequence': 'RzRyRx'}</mountOffset>
+			</properties>
+			<_object type="param">xrt.backends.raycing.apertures.RectangularAperture</_object>
+			<propagate type="prop">
+				<parameters type="prop">
+					<beam type="param">AlFilter10000um_global</beam>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.apertures.RectangularAperture.propagate</_object>
+				<output type="prop">
+					<beamLocal type="param">EndstationExitScreenFrame_local</beamLocal>
+				</output>
+			</propagate>
+		</EndstationExitScreenFrame>
+		<EndstationExitScreen type="value">
+			<properties type="prop">
+				<bl type="param">BioXAS_Main_Kinematics</bl>
+				<name type="param">EndstationExitScreen</name>
+				<center type="param">[0, 31250, 'auto']</center>
+				<x type="param">auto</x>
+				<z type="param">auto</z>
+				<compressX type="param">None</compressX>
+				<compressZ type="param">None</compressZ>
+				<limPhysX type="param">[-7.5, 7.5]</limPhysX>
+				<limPhysY type="param">[-5.0, 5.0]</limPhysY>
+				<mount type="param">EndstationExitScreen_X</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 8.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.7853981633974484, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<renderOptions type="param">{}</renderOptions>
+				<cLimits type="param">[0.0, 0.0]</cLimits>
+				<histShape type="param">[256, 256]</histShape>
+			</properties>
+			<_object type="param">xrt.backends.raycing.detectors.DetectorScreen</_object>
+			<expose type="prop">
+				<parameters type="prop">
+					<beam type="param">AlFilter10000um_global</beam>
+					<onlyPositivePath type="param">False</onlyPositivePath>
+					<withHistogram type="param">True</withHistogram>
+				</parameters>
+				<_object type="param">xrt.backends.raycing.detectors.DetectorScreen.expose</_object>
+				<output type="prop">
+					<beamLocal type="param">EndstationExitScreen_local</beamLocal>
+				</output>
+			</expose>
+		</EndstationExitScreen>
+	</BioXAS_Main_Kinematics>
+	<FigureErrors type="prop">
+	</FigureErrors>
+	<Stages type="prop">
+		<Diamond_Post type="value">
+			<properties type="prop">
+				<name type="param">Diamond_Post</name>
+				<center type="param">[0.0, 13575.0, -110.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">None</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (black anodized)', 'width': 180.0, 'height': 1290.0, 'length': 240.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</Diamond_Post>
+		<Diamond_Table type="value">
+			<properties type="prop">
+				<name type="param">Diamond_Table</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">Diamond_Post</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 18.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Stainless Steel (satin)', 'width': 380.0, 'height': 18.0, 'length': 620.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</Diamond_Table>
+		<Diamond_Bridge type="value">
+			<properties type="prop">
+				<name type="param">Diamond_Bridge</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">Diamond_Table</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 237.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (black anodized)', 'width': 164.0, 'height': 16.0, 'length': 390.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</Diamond_Bridge>
+		<Diamond700um_Z type="value">
+			<properties type="prop">
+				<name type="param">Diamond700um_Z</name>
+				<axis type="param">z</axis>
+				<position type="param">12.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">Diamond_Bridge</mount>
+				<mountOffset type="param">{'center': [0.0, -25.0, -136.0], 'pitch': 3.141592653589793, 'roll': 2.220446049250313e-16, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">0.0</positionMin>
+				<positionMax type="param">12.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 20.0, 'topLength': 16.0, 'bottomLength': 26.0, 'topHeight': 8.0, 'bottomHeight': 8.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 98.0}</renderOptions>
+				<direction type="param">-1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</Diamond700um_Z>
+		<Diamond50um_Z type="value">
+			<properties type="prop">
+				<name type="param">Diamond50um_Z</name>
+				<axis type="param">z</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">Diamond_Bridge</mount>
+				<mountOffset type="param">{'center': [0.0, 25.0, -136.0], 'pitch': 3.141592653589793, 'roll': 2.220446049250313e-16, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">0.0</positionMin>
+				<positionMax type="param">12.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 20.0, 'topLength': 16.0, 'bottomLength': 26.0, 'topHeight': 8.0, 'bottomHeight': 8.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 98.0}</renderOptions>
+				<direction type="param">-1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</Diamond50um_Z>
+		<M1_SteelFrame type="value">
+			<properties type="prop">
+				<name type="param">M1_SteelFrame</name>
+				<center type="param">[0.0, 14600.0, -350.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">None</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (blue anodized)', 'width': 620.0, 'height': 1050.0, 'length': 1460.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</M1_SteelFrame>
+		<M1_Downstream type="value">
+			<properties type="prop">
+				<name type="param">M1_Downstream</name>
+				<axis type="param">z</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M1_SteelFrame</mount>
+				<mountOffset type="param">{'center': [0.0, 619.125, 118.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-10.0</positionMin>
+				<positionMax type="param">10.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 110.0, 'topLength': 100.0, 'bottomLength': 120.0, 'topHeight': 16.0, 'bottomHeight': 38.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 54.0}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</M1_Downstream>
+		<M1_UpstreamLeft type="value">
+			<properties type="prop">
+				<name type="param">M1_UpstreamLeft</name>
+				<axis type="param">z</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M1_SteelFrame</mount>
+				<mountOffset type="param">{'center': [-101.6, -619.125, 118.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-10.0</positionMin>
+				<positionMax type="param">10.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 110.0, 'topLength': 100.0, 'bottomLength': 120.0, 'topHeight': 16.0, 'bottomHeight': 38.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 54.0}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</M1_UpstreamLeft>
+		<M1_UpstreamRight type="value">
+			<properties type="prop">
+				<name type="param">M1_UpstreamRight</name>
+				<axis type="param">z</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M1_SteelFrame</mount>
+				<mountOffset type="param">{'center': [101.6, -619.125, 118.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-10.0</positionMin>
+				<positionMax type="param">10.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 110.0, 'topLength': 100.0, 'bottomLength': 120.0, 'topHeight': 16.0, 'bottomHeight': 38.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 54.0}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</M1_UpstreamRight>
+		<M1_Support type="value">
+			<properties type="prop">
+				<name type="param">M1_Support</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M1_Downstream</mount>
+				<mountOffset type="param">{'center': [0.0, 206.375, 42.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">M1_UpstreamLeft</mount2>
+				<mount3 type="param">M1_UpstreamRight</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Steel', 'width': 560.0, 'height': 42.0, 'length': 1410.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</M1_Support>
+		<M1_X1 type="value">
+			<properties type="prop">
+				<name type="param">M1_X1</name>
+				<axis type="param">x</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M1_Support</mount>
+				<mountOffset type="param">{'center': [0.0, -374.0, 110.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-25.0</positionMin>
+				<positionMax type="param">25.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Aluminum (black anodized)', 'width': 180.0, 'topLength': 310.0, 'bottomLength': 380.0, 'topHeight': 42.0, 'bottomHeight': 66.0, 'grooves': None, 'grooveWidth': 24.0, 'grooveDepth': 14.0, 'gap': 2.0}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</M1_X1>
+		<M1_X2 type="value">
+			<properties type="prop">
+				<name type="param">M1_X2</name>
+				<axis type="param">x</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M1_Support</mount>
+				<mountOffset type="param">{'center': [0.0, 374.0, 110.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-25.0</positionMin>
+				<positionMax type="param">25.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Aluminum (black anodized)', 'width': 180.0, 'topLength': 310.0, 'bottomLength': 380.0, 'topHeight': 42.0, 'bottomHeight': 66.0, 'grooves': None, 'grooveWidth': 24.0, 'grooveDepth': 14.0, 'gap': 2.0}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</M1_X2>
+		<M1_Platform type="value">
+			<properties type="prop">
+				<name type="param">M1_Platform</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M1_X1</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 30.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">M1_X2</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">M1_X2</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (machined)', 'width': 410.0, 'height': 30.0, 'length': 1300.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</M1_Platform>
+		<M1_SlitSupport type="value">
+			<properties type="prop">
+				<name type="param">M1_SlitSupport</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M1_Platform</mount>
+				<mountOffset type="param">{'center': [0.0, -600.0, 18.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (machined)', 'width': 82.0, 'height': 18.0, 'length': 36.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</M1_SlitSupport>
+		<DCM_SteelFrame type="value">
+			<properties type="prop">
+				<name type="param">DCM_SteelFrame</name>
+				<center type="param">[-419.1, 25175.97535522765, -550.63475865949]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">None</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (blue anodized)', 'width': 1100.0, 'height': 849.36524134051, 'length': 840.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</DCM_SteelFrame>
+		<DCM_Base type="value">
+			<properties type="prop">
+				<name type="param">DCM_Base</name>
+				<axis type="param">z</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">DCM_SteelFrame</mount>
+				<mountOffset type="param">{'center': [419.1, 125.0, 160.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-20.0</positionMin>
+				<positionMax type="param">20.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Stainless Steel (satin)', 'width': [-1019.1, 180.9], 'topLength': [-600.0, 350.0], 'bottomLength': [-600.0, 350.0], 'topHeight': 32.0, 'bottomHeight': 38.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 70.0}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</DCM_Base>
+		<CM_SlitSupport type="value">
+			<properties type="prop">
+				<name type="param">CM_SlitSupport</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">DCM_Base</mount>
+				<mountOffset type="param">{'center': [0.0, -500.97535522765, 414.04232183763], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (machined)', 'width': 100.0, 'height': 414.04232183763, 'length': 90.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</CM_SlitSupport>
+		<DCM_BearingSupport type="value">
+			<properties type="prop">
+				<name type="param">DCM_BearingSupport</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">DCM_Base</mount>
+				<mountOffset type="param">{'center': [-378.5073, 0.0, 664.48025], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Steel', 'width': 60.0, 'height': 664.48025, 'length': 440.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</DCM_BearingSupport>
+		<Bragg_disk type="value">
+			<properties type="prop">
+				<name type="param">Bragg_disk</name>
+				<axis type="param">yaw</axis>
+				<position type="param">8000.0</position>
+				<pivotPoint type="param">[0.0, 0.0, 0.0]</pivotPoint>
+				<crystal type="param">Si220</crystal>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">DCM_Base</mount>
+				<mountOffset type="param">{'center': [-223.5073, 0.0, 444.48025], 'pitch': 0.005235987755983107, 'roll': 1.5707963267948966, 'yaw': -0.0, 'rotationSequence': 'RzRxRy'}</mountOffset>
+				<positionMin type="param">4000.0</positionMin>
+				<positionMax type="param">30000.0</positionMax>
+				<positionUnit type="param">eV</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Stainless Steel (satin)', 'width': None, 'length': None, 'shape': None, 'topHeight': 16.0, 'bottomHeight': 109.0, 'radius': 220.0}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.RotationStage</_object>
+		</Bragg_disk>
+		<DCM_Carriage type="value">
+			<properties type="prop">
+				<name type="param">DCM_Carriage</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">Bragg_disk</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 151.60366], 'pitch': 0.0, 'roll': 0.0, 'yaw': -0.623894121064153, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'round', 'color': 'Aluminum (machined)', 'width': 200.0, 'height': 151.60366, 'length': 200.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</DCM_Carriage>
+		<X1_Support type="value">
+			<properties type="prop">
+				<name type="param">X1_Support</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">Bragg_disk</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 183.30286], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (machined)', 'width': [-2.38832758654, 38.88667241346], 'height': 31.6992, 'length': [-72.39101081, 3.80898919]}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</X1_Support>
+		<X2_Support type="value">
+			<properties type="prop">
+				<name type="param">X2_Support</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">Bragg_disk</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 196.94266], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (machined)', 'width': [-28.76572758654, -8.89072758654], 'height': 45.339, 'length': [-1.19481081, 94.05518919]}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</X2_Support>
+		<X2_cradle type="value">
+			<properties type="prop">
+				<name type="param">X2_cradle</name>
+				<axis type="param">pitch</axis>
+				<position type="param">0.0</position>
+				<pivotPoint type="param">[0.0, 0.0, 0.0]</pivotPoint>
+				<crystal type="param">None</crystal>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">Bragg_disk</mount>
+				<mountOffset type="param">{'center': [-8.89072758654, 0.0, 223.5073], 'pitch': -0.0, 'roll': 1.5707963267948966, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-2.0</positionMin>
+				<positionMax type="param">2.0</positionMax>
+				<positionUnit type="param">mrad</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Aluminum (black anodized)', 'width': None, 'length': None, 'shape': None, 'topHeight': 4.0, 'bottomHeight': 4.0, 'radius': 40.0}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.RotationStage</_object>
+		</X2_cradle>
+		<M2_SteelFrame type="value">
+			<properties type="prop">
+				<name type="param">M2_SteelFrame</name>
+				<center type="param">[0.0, 26900.0, -353.69822337287]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">None</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (blue anodized)', 'width': 620.0, 'height': 1046.30177662713, 'length': [-980.0, 730.0]}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</M2_SteelFrame>
+		<M2_Downstream type="value">
+			<properties type="prop">
+				<name type="param">M2_Downstream</name>
+				<axis type="param">z</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M2_SteelFrame</mount>
+				<mountOffset type="param">{'center': [0.0, 619.125, 118.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-10.0</positionMin>
+				<positionMax type="param">10.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 110.0, 'topLength': 100.0, 'bottomLength': 120.0, 'topHeight': 16.0, 'bottomHeight': 38.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 54.0}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</M2_Downstream>
+		<M2_UpstreamLeft type="value">
+			<properties type="prop">
+				<name type="param">M2_UpstreamLeft</name>
+				<axis type="param">z</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M2_SteelFrame</mount>
+				<mountOffset type="param">{'center': [-101.6, -619.125, 118.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-10.0</positionMin>
+				<positionMax type="param">10.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 110.0, 'topLength': 100.0, 'bottomLength': 120.0, 'topHeight': 16.0, 'bottomHeight': 38.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 54.0}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</M2_UpstreamLeft>
+		<M2_UpstreamRight type="value">
+			<properties type="prop">
+				<name type="param">M2_UpstreamRight</name>
+				<axis type="param">z</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M2_SteelFrame</mount>
+				<mountOffset type="param">{'center': [101.6, -619.125, 118.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-10.0</positionMin>
+				<positionMax type="param">10.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 110.0, 'topLength': 100.0, 'bottomLength': 120.0, 'topHeight': 16.0, 'bottomHeight': 38.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 54.0}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</M2_UpstreamRight>
+		<M2_Support type="value">
+			<properties type="prop">
+				<name type="param">M2_Support</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M2_Downstream</mount>
+				<mountOffset type="param">{'center': [0.0, 206.375, 42.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">M2_UpstreamLeft</mount2>
+				<mount3 type="param">M2_UpstreamRight</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Steel', 'width': 560.0, 'height': 42.0, 'length': [-955.0, 705.0]}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</M2_Support>
+		<M2_X1 type="value">
+			<properties type="prop">
+				<name type="param">M2_X1</name>
+				<axis type="param">x</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M2_Support</mount>
+				<mountOffset type="param">{'center': [0.0, -651.0, 110.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-25.0</positionMin>
+				<positionMax type="param">25.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Aluminum (black anodized)', 'width': 180.0, 'topLength': 310.0, 'bottomLength': 380.0, 'topHeight': 42.0, 'bottomHeight': 66.0, 'grooves': None, 'grooveWidth': 24.0, 'grooveDepth': 14.0, 'gap': 2.0}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</M2_X1>
+		<M2_X2 type="value">
+			<properties type="prop">
+				<name type="param">M2_X2</name>
+				<axis type="param">x</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M2_Support</mount>
+				<mountOffset type="param">{'center': [0.0, 301.0, 110.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-25.0</positionMin>
+				<positionMax type="param">25.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Aluminum (black anodized)', 'width': 180.0, 'topLength': 310.0, 'bottomLength': 380.0, 'topHeight': 42.0, 'bottomHeight': 66.0, 'grooves': None, 'grooveWidth': 24.0, 'grooveDepth': 14.0, 'gap': 2.0}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</M2_X2>
+		<M2_Platform type="value">
+			<properties type="prop">
+				<name type="param">M2_Platform</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M2_X1</mount>
+				<mountOffset type="param">{'center': [0.0, 175.0, 30.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">M2_X2</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">M2_X2</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (machined)', 'width': 410.0, 'height': 30.0, 'length': [-955.0, 650.0]}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</M2_Platform>
+		<M2_Backing type="value">
+			<properties type="prop">
+				<name type="param">M2_Backing</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M2_Platform</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 198.73063292], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (machined)', 'width': 170.0, 'height': 20.0, 'length': [-955.0, 650.0]}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</M2_Backing>
+		<PreM2_Z type="value">
+			<properties type="prop">
+				<name type="param">PreM2_Z</name>
+				<axis type="param">z</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">M2_Backing</mount>
+				<mountOffset type="param">{'center': [0.0, -900.0, -63.44306496513], 'pitch': 3.141592653589793, 'roll': 2.220446049250313e-16, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">0.0</positionMin>
+				<positionMax type="param">30.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Aluminum (black anodized)', 'width': 76.0, 'topLength': 36.0, 'bottomLength': 68.0, 'topHeight': 10.0, 'bottomHeight': 155.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 23.44306496513}</renderOptions>
+				<direction type="param">-1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</PreM2_Z>
+		<Window_Post type="value">
+			<properties type="prop">
+				<name type="param">Window_Post</name>
+				<center type="param">[0.0, 29144.0, 41.30172]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">None</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (machined)', 'width': 102.0, 'height': 1441.30172, 'length': 152.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</Window_Post>
+		<Endstation_Upstream type="value">
+			<properties type="prop">
+				<name type="param">Endstation_Upstream</name>
+				<axis type="param">z</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 29900.0, -448.69824699429]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">None</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-40.0</positionMin>
+				<positionMax type="param">40.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 360.0, 'topLength': 360.0, 'bottomLength': 360.0, 'topHeight': 34.0, 'bottomHeight': 780.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 97.30175300571}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</Endstation_Upstream>
+		<Endstation_DownstreamLeft type="value">
+			<properties type="prop">
+				<name type="param">Endstation_DownstreamLeft</name>
+				<axis type="param">z</axis>
+				<position type="param">0.0</position>
+				<center type="param">[-450.0, 31100.0, -448.69824699429]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">None</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-40.0</positionMin>
+				<positionMax type="param">40.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 280.0, 'topLength': 280.0, 'bottomLength': 280.0, 'topHeight': 34.0, 'bottomHeight': 780.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 97.30175300571}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</Endstation_DownstreamLeft>
+		<Endstation_DownstreamRight type="value">
+			<properties type="prop">
+				<name type="param">Endstation_DownstreamRight</name>
+				<axis type="param">z</axis>
+				<position type="param">0.0</position>
+				<center type="param">[450.0, 31100.0, -448.69824699429]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">None</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 0.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-40.0</positionMin>
+				<positionMax type="param">40.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 280.0, 'topLength': 280.0, 'bottomLength': 280.0, 'topHeight': 34.0, 'bottomHeight': 780.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 97.30175300571}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</Endstation_DownstreamRight>
+		<Endstation_Frame type="value">
+			<properties type="prop">
+				<name type="param">Endstation_Frame</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">Endstation_Upstream</mount>
+				<mountOffset type="param">{'center': [0.0, 200.0, 188.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">Endstation_DownstreamLeft</mount2>
+				<mount3 type="param">Endstation_DownstreamRight</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (black anodized)', 'width': 1200.0, 'height': 188.0, 'length': 1600.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</Endstation_Frame>
+		<Endstation_Table type="value">
+			<properties type="prop">
+				<name type="param">Endstation_Table</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">Endstation_Frame</mount>
+				<mountOffset type="param">{'center': [0.0, 0.0, 12.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Stainless Steel (satin)', 'width': 1200.0, 'height': 12.0, 'length': 1600.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</Endstation_Table>
+		<DBHR_Base type="value">
+			<properties type="prop">
+				<name type="param">DBHR_Base</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">Endstation_Table</mount>
+				<mountOffset type="param">{'center': [0.0, -512.5, 225.00002362142], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Granite (honed)', 'width': 200.0, 'height': 225.00002362142, 'length': 440.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</DBHR_Base>
+		<DBHR_pitch type="value">
+			<properties type="prop">
+				<name type="param">DBHR_pitch</name>
+				<axis type="param">pitch</axis>
+				<position type="param">0.0</position>
+				<pivotPoint type="param">[0.0, 0.0, 40.0]</pivotPoint>
+				<crystal type="param">None</crystal>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">DBHR_Base</mount>
+				<mountOffset type="param">{'center': [0.0, -87.5, 60.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-5.0</positionMin>
+				<positionMax type="param">5.0</positionMax>
+				<positionUnit type="param">mrad</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'cradle', 'color': 'Aluminum (black anodized)', 'width': 88.0, 'length': 184.0, 'shape': None, 'topHeight': 6.0, 'bottomHeight': 8.0, 'radius': 100.0}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.RotationStage</_object>
+		</DBHR_pitch>
+		<DBHR_Platform type="value">
+			<properties type="prop">
+				<name type="param">DBHR_Platform</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">DBHR_pitch</mount>
+				<mountOffset type="param">{'center': [0.0, 87.5, 10.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (machined)', 'width': 96.0, 'height': 10.0, 'length': 350.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</DBHR_Platform>
+		<DBHR1_Z type="value">
+			<properties type="prop">
+				<name type="param">DBHR1_Z</name>
+				<axis type="param">z</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">DBHR_Platform</mount>
+				<mountOffset type="param">{'center': [0.0, -87.5, 20.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-1.0</positionMin>
+				<positionMax type="param">1.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 76.0, 'topLength': 158.0, 'bottomLength': 164.0, 'topHeight': 11.0, 'bottomHeight': 7.5, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 0.53826024}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</DBHR1_Z>
+		<DBHR2_Z type="value">
+			<properties type="prop">
+				<name type="param">DBHR2_Z</name>
+				<axis type="param">z</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">DBHR_Platform</mount>
+				<mountOffset type="param">{'center': [0.0, 87.5, 20.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">-1.0</positionMin>
+				<positionMax type="param">1.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 76.0, 'topLength': 158.0, 'bottomLength': 164.0, 'topHeight': 11.0, 'bottomHeight': 7.5, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 0.5}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</DBHR2_Z>
+		<DBHR_Upright type="value">
+			<properties type="prop">
+				<name type="param">DBHR_Upright</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">DBHR2_Z</mount>
+				<mountOffset type="param">{'center': [-28.0, 0.0, 22.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Steel', 'width': 12.0, 'height': 22.0, 'length': 150.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</DBHR_Upright>
+		<DBHR_Backing type="value">
+			<properties type="prop">
+				<name type="param">DBHR_Backing</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">DBHR_Upright</mount>
+				<mountOffset type="param">{'center': [21.0, 0.0, 6.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (machined)', 'width': 54.0, 'height': 6.0, 'length': 150.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</DBHR_Backing>
+		<JJslits_Support type="value">
+			<properties type="prop">
+				<name type="param">JJslits_Support</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">Endstation_Table</mount>
+				<mountOffset type="param">{'center': [0.0, -150.0, 278.72178387586], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (machined)', 'width': 95.0, 'height': 278.72178387586, 'length': 64.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</JJslits_Support>
+		<AlFilter_Bridge type="value">
+			<properties type="prop">
+				<name type="param">AlFilter_Bridge</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">JJslits_Support</mount>
+				<mountOffset type="param">{'center': [0.0, -55.0, 103.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (black anodized)', 'width': 34.0, 'height': 8.0, 'length': 130.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</AlFilter_Bridge>
+		<Al250um_Z type="value">
+			<properties type="prop">
+				<name type="param">Al250um_Z</name>
+				<axis type="param">z</axis>
+				<position type="param">20.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">AlFilter_Bridge</mount>
+				<mountOffset type="param">{'center': [0.0, -55.0, -46.5], 'pitch': 3.141592653589793, 'roll': 2.220446049250313e-16, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">0.0</positionMin>
+				<positionMax type="param">20.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 18.0, 'topLength': 14.0, 'bottomLength': 16.0, 'topHeight': 6.0, 'bottomHeight': 8.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 4.5}</renderOptions>
+				<direction type="param">-1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</Al250um_Z>
+		<Al500um_Z type="value">
+			<properties type="prop">
+				<name type="param">Al500um_Z</name>
+				<axis type="param">z</axis>
+				<position type="param">20.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">AlFilter_Bridge</mount>
+				<mountOffset type="param">{'center': [0.0, -35.0, -46.5], 'pitch': 3.141592653589793, 'roll': 2.220446049250313e-16, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">0.0</positionMin>
+				<positionMax type="param">20.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 18.0, 'topLength': 14.0, 'bottomLength': 16.0, 'topHeight': 6.0, 'bottomHeight': 8.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 4.5}</renderOptions>
+				<direction type="param">-1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</Al500um_Z>
+		<Al1000um_Z type="value">
+			<properties type="prop">
+				<name type="param">Al1000um_Z</name>
+				<axis type="param">z</axis>
+				<position type="param">20.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">AlFilter_Bridge</mount>
+				<mountOffset type="param">{'center': [0.0, -15.0, -46.5], 'pitch': 3.141592653589793, 'roll': 2.220446049250313e-16, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">0.0</positionMin>
+				<positionMax type="param">20.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 18.0, 'topLength': 14.0, 'bottomLength': 16.0, 'topHeight': 6.0, 'bottomHeight': 8.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 4.5}</renderOptions>
+				<direction type="param">-1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</Al1000um_Z>
+		<Al10000um_Z type="value">
+			<properties type="prop">
+				<name type="param">Al10000um_Z</name>
+				<axis type="param">z</axis>
+				<position type="param">20.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">AlFilter_Bridge</mount>
+				<mountOffset type="param">{'center': [0.0, 5.0, -46.5], 'pitch': 3.141592653589793, 'roll': 2.220446049250313e-16, 'yaw': 3.141592653589793, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">0.0</positionMin>
+				<positionMax type="param">20.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Steel', 'width': 18.0, 'topLength': 14.0, 'bottomLength': 16.0, 'topHeight': 6.0, 'bottomHeight': 8.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 5.0, 'gap': 4.5}</renderOptions>
+				<direction type="param">-1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</Al10000um_Z>
+		<Sample_Support type="value">
+			<properties type="prop">
+				<name type="param">Sample_Support</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">Endstation_Table</mount>
+				<mountOffset type="param">{'center': [0.0, 150.0, 316.221800651], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (machined)', 'width': 30.0, 'height': 316.221800651, 'length': 30.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</Sample_Support>
+		<PreDBHRScreen_Support type="value">
+			<properties type="prop">
+				<name type="param">PreDBHRScreen_Support</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">Endstation_Table</mount>
+				<mountOffset type="param">{'center': [25.0, -750.0, 307.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (machined)', 'width': 22.0, 'height': 307.0, 'length': 20.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</PreDBHRScreen_Support>
+		<PreDBHRScreen_X type="value">
+			<properties type="prop">
+				<name type="param">PreDBHRScreen_X</name>
+				<axis type="param">x</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">PreDBHRScreen_Support</mount>
+				<mountOffset type="param">{'center': [-25.0, 0.0, 10.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">0.0</positionMin>
+				<positionMax type="param">50.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Aluminum (black anodized)', 'width': 20.0, 'topLength': 22.0, 'bottomLength': None, 'topHeight': 4.5, 'bottomHeight': 5.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 2.0, 'gap': 0.5}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</PreDBHRScreen_X>
+		<EndstationExitScreen_Support type="value">
+			<properties type="prop">
+				<name type="param">EndstationExitScreen_Support</name>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">Endstation_Table</mount>
+				<mountOffset type="param">{'center': [25.0, 750.0, 307.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<mount2 type="param">None</mount2>
+				<mount3 type="param">None</mount3>
+				<yReference type="param">None</yReference>
+				<renderOptions type="param">{'style': 'rectangular', 'color': 'Aluminum (machined)', 'width': 22.0, 'height': 307.0, 'length': 20.0}</renderOptions>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.MountingFrame</_object>
+		</EndstationExitScreen_Support>
+		<EndstationExitScreen_X type="value">
+			<properties type="prop">
+				<name type="param">EndstationExitScreen_X</name>
+				<axis type="param">x</axis>
+				<position type="param">0.0</position>
+				<center type="param">[0.0, 0.0, 0.0]</center>
+				<pitch type="param">0.0</pitch>
+				<roll type="param">0.0</roll>
+				<yaw type="param">0.0</yaw>
+				<positionRoll type="param">0.0</positionRoll>
+				<rotationSequence type="param">RzRyRx</rotationSequence>
+				<mount type="param">EndstationExitScreen_Support</mount>
+				<mountOffset type="param">{'center': [-25.0, 0.0, 10.0], 'pitch': 0.0, 'roll': 0.0, 'yaw': 0.0, 'rotationSequence': 'RzRyRx'}</mountOffset>
+				<positionMin type="param">0.0</positionMin>
+				<positionMax type="param">50.0</positionMax>
+				<positionUnit type="param">mm</positionUnit>
+				<positionOffset type="param">0.0</positionOffset>
+				<renderOptions type="param">{'style': 'auto', 'color': 'Aluminum (black anodized)', 'width': 20.0, 'topLength': 22.0, 'bottomLength': None, 'topHeight': 4.5, 'bottomHeight': 5.0, 'grooves': None, 'grooveWidth': 6.0, 'grooveDepth': 2.0, 'gap': 0.5}</renderOptions>
+				<direction type="param">1</direction>
+			</properties>
+			<_object type="param">xrt.backends.raycing.stages.LinearStage</_object>
+		</EndstationExitScreen_X>
+	</Stages>
+	<plots type="value">
+		<plot01 type="value">
+			<beam type="param">Wiggler_global</beam>
+			<rayFlag type="param">(1,)</rayFlag>
+			<xaxis type="prop">
+				<label type="param">x</label>
+				<unit type="param">mm</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">None</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</xaxis>
+			<yaxis type="prop">
+				<label type="param">z</label>
+				<unit type="param">mm</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">None</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</yaxis>
+			<caxis type="prop">
+				<label type="param">energy</label>
+				<unit type="param">eV</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">None</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</caxis>
+			<aspect type="param">auto</aspect>
+			<xPos type="param">1</xPos>
+			<yPos type="param">1</yPos>
+			<ePos type="param">1</ePos>
+			<title type="param">01 - Wiggler Source</title>
+			<invertColorMap type="param">False</invertColorMap>
+			<negative type="param">False</negative>
+			<showCornerLabels type="param">True</showCornerLabels>
+			<fluxKind type="param">total</fluxKind>
+			<fluxUnit type="param">auto</fluxUnit>
+			<fluxFormatStr type="param">%g</fluxFormatStr>
+			<contourLevels type="param">None</contourLevels>
+			<contourColors type="param">None</contourColors>
+			<contourFmt type="param">%.1f</contourFmt>
+			<contourFactor type="param">1.0</contourFactor>
+			<saveName type="param">None</saveName>
+			<persistentName type="param">None</persistentName>
+			<raycingParam type="param">0</raycingParam>
+			<beamState type="param">None</beamState>
+			<beamC type="param">None</beamC>
+			<beamAbsorb type="param">None</beamAbsorb>
+			<showAbsorbed type="param">False</showAbsorbed>
+			<name type="param">plot01</name>
+			<drawOeArea type="param">False</drawOeArea>
+			<_object type="param">xrt.plotter.XYCPlot</_object>
+		</plot01>
+		<plot02 type="value">
+			<beam type="param">DiamondFilter50um_local2</beam>
+			<rayFlag type="param">(1,)</rayFlag>
+			<xaxis type="prop">
+				<label type="param">x</label>
+				<unit type="param">mm</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">None</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</xaxis>
+			<yaxis type="prop">
+				<label type="param">y</label>
+				<unit type="param">mm</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">None</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</yaxis>
+			<caxis type="prop">
+				<label type="param">energy</label>
+				<unit type="param">eV</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">None</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</caxis>
+			<aspect type="param">equal</aspect>
+			<xPos type="param">1</xPos>
+			<yPos type="param">1</yPos>
+			<ePos type="param">1</ePos>
+			<title type="param">02 - 50 um diamond exit power</title>
+			<invertColorMap type="param">False</invertColorMap>
+			<negative type="param">False</negative>
+			<showCornerLabels type="param">True</showCornerLabels>
+			<fluxKind type="param">power</fluxKind>
+			<fluxUnit type="param">auto</fluxUnit>
+			<fluxFormatStr type="param">%g</fluxFormatStr>
+			<contourLevels type="param">None</contourLevels>
+			<contourColors type="param">None</contourColors>
+			<contourFmt type="param">%.1f</contourFmt>
+			<contourFactor type="param">1.0</contourFactor>
+			<saveName type="param">None</saveName>
+			<persistentName type="param">None</persistentName>
+			<raycingParam type="param">0</raycingParam>
+			<beamState type="param">None</beamState>
+			<beamC type="param">None</beamC>
+			<beamAbsorb type="param">None</beamAbsorb>
+			<showAbsorbed type="param">False</showAbsorbed>
+			<name type="param">plot02</name>
+			<drawOeArea type="param">False</drawOeArea>
+			<_object type="param">xrt.plotter.XYCPlot</_object>
+		</plot02>
+		<plot03 type="value">
+			<beam type="param">Mirror1_local</beam>
+			<rayFlag type="param">(1,)</rayFlag>
+			<xaxis type="prop">
+				<label type="param">x</label>
+				<unit type="param">mm</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">None</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</xaxis>
+			<yaxis type="prop">
+				<label type="param">y</label>
+				<unit type="param">mm</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">None</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</yaxis>
+			<caxis type="prop">
+				<label type="param">energy</label>
+				<unit type="param">eV</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">None</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</caxis>
+			<aspect type="param">auto</aspect>
+			<xPos type="param">1</xPos>
+			<yPos type="param">1</yPos>
+			<ePos type="param">1</ePos>
+			<title type="param">03 - M1 reflected power</title>
+			<invertColorMap type="param">False</invertColorMap>
+			<negative type="param">False</negative>
+			<showCornerLabels type="param">True</showCornerLabels>
+			<fluxKind type="param">power</fluxKind>
+			<fluxUnit type="param">auto</fluxUnit>
+			<fluxFormatStr type="param">%g</fluxFormatStr>
+			<contourLevels type="param">None</contourLevels>
+			<contourColors type="param">None</contourColors>
+			<contourFmt type="param">%.1f</contourFmt>
+			<contourFactor type="param">1.0</contourFactor>
+			<saveName type="param">None</saveName>
+			<persistentName type="param">None</persistentName>
+			<raycingParam type="param">0</raycingParam>
+			<beamState type="param">None</beamState>
+			<beamC type="param">None</beamC>
+			<beamAbsorb type="param">None</beamAbsorb>
+			<showAbsorbed type="param">False</showAbsorbed>
+			<name type="param">plot03</name>
+			<drawOeArea type="param">False</drawOeArea>
+			<_object type="param">xrt.plotter.XYCPlot</_object>
+		</plot03>
+		<plot04 type="value">
+			<beam type="param">PreM2Screen_local</beam>
+			<rayFlag type="param">(1,)</rayFlag>
+			<xaxis type="prop">
+				<label type="param">x</label>
+				<unit type="param">mm</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">None</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</xaxis>
+			<yaxis type="prop">
+				<label type="param">z</label>
+				<unit type="param">mm</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">None</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</yaxis>
+			<caxis type="prop">
+				<label type="param">energy</label>
+				<unit type="param">eV</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">None</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</caxis>
+			<aspect type="param">equal</aspect>
+			<xPos type="param">1</xPos>
+			<yPos type="param">1</yPos>
+			<ePos type="param">1</ePos>
+			<title type="param">04 - preM2 Screen Footprint</title>
+			<invertColorMap type="param">False</invertColorMap>
+			<negative type="param">False</negative>
+			<showCornerLabels type="param">True</showCornerLabels>
+			<fluxKind type="param">total</fluxKind>
+			<fluxUnit type="param">auto</fluxUnit>
+			<fluxFormatStr type="param">%g</fluxFormatStr>
+			<contourLevels type="param">None</contourLevels>
+			<contourColors type="param">None</contourColors>
+			<contourFmt type="param">%.1f</contourFmt>
+			<contourFactor type="param">1.0</contourFactor>
+			<saveName type="param">None</saveName>
+			<persistentName type="param">None</persistentName>
+			<raycingParam type="param">0</raycingParam>
+			<beamState type="param">None</beamState>
+			<beamC type="param">None</beamC>
+			<beamAbsorb type="param">None</beamAbsorb>
+			<showAbsorbed type="param">False</showAbsorbed>
+			<name type="param">plot04</name>
+			<drawOeArea type="param">False</drawOeArea>
+			<_object type="param">xrt.plotter.XYCPlot</_object>
+		</plot04>
+		<plot05 type="value">
+			<beam type="param">SampleScreen_local</beam>
+			<rayFlag type="param">(1, 3)</rayFlag>
+			<xaxis type="prop">
+				<label type="param">x</label>
+				<unit type="param">mm</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">None</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</xaxis>
+			<yaxis type="prop">
+				<label type="param">z</label>
+				<unit type="param">mm</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">None</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</yaxis>
+			<caxis type="prop">
+				<label type="param">energy</label>
+				<unit type="param">eV</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">[7998, 8002]</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</caxis>
+			<aspect type="param">equal</aspect>
+			<xPos type="param">1</xPos>
+			<yPos type="param">1</yPos>
+			<ePos type="param">1</ePos>
+			<title type="param">05 - Sample</title>
+			<invertColorMap type="param">False</invertColorMap>
+			<negative type="param">False</negative>
+			<showCornerLabels type="param">True</showCornerLabels>
+			<fluxKind type="param">total</fluxKind>
+			<fluxUnit type="param">auto</fluxUnit>
+			<fluxFormatStr type="param">%g</fluxFormatStr>
+			<contourLevels type="param">None</contourLevels>
+			<contourColors type="param">None</contourColors>
+			<contourFmt type="param">%.1f</contourFmt>
+			<contourFactor type="param">1.0</contourFactor>
+			<saveName type="param">None</saveName>
+			<persistentName type="param">None</persistentName>
+			<raycingParam type="param">0</raycingParam>
+			<beamState type="param">None</beamState>
+			<beamC type="param">None</beamC>
+			<beamAbsorb type="param">None</beamAbsorb>
+			<showAbsorbed type="param">False</showAbsorbed>
+			<name type="param">plot05</name>
+			<drawOeArea type="param">False</drawOeArea>
+			<_object type="param">xrt.plotter.XYCPlot</_object>
+		</plot05>
+		<plot06 type="value">
+			<beam type="param">PreDBHRScreen_local</beam>
+			<rayFlag type="param">(1,)</rayFlag>
+			<xaxis type="prop">
+				<label type="param">x</label>
+				<unit type="param">mm</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">[-7.5, 7.5]</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</xaxis>
+			<yaxis type="prop">
+				<label type="param">z</label>
+				<unit type="param">mm</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">[-5, 5]</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</yaxis>
+			<caxis type="prop">
+				<label type="param">energy</label>
+				<unit type="param">eV</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">[7998, 8002]</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</caxis>
+			<aspect type="param">equal</aspect>
+			<xPos type="param">1</xPos>
+			<yPos type="param">1</yPos>
+			<ePos type="param">1</ePos>
+			<title type="param">06 - Incoming beam at the DBHR</title>
+			<invertColorMap type="param">False</invertColorMap>
+			<negative type="param">False</negative>
+			<showCornerLabels type="param">True</showCornerLabels>
+			<fluxKind type="param">total</fluxKind>
+			<fluxUnit type="param">auto</fluxUnit>
+			<fluxFormatStr type="param">%g</fluxFormatStr>
+			<contourLevels type="param">None</contourLevels>
+			<contourColors type="param">None</contourColors>
+			<contourFmt type="param">%.1f</contourFmt>
+			<contourFactor type="param">1.0</contourFactor>
+			<saveName type="param">None</saveName>
+			<persistentName type="param">None</persistentName>
+			<raycingParam type="param">0</raycingParam>
+			<beamState type="param">None</beamState>
+			<beamC type="param">None</beamC>
+			<beamAbsorb type="param">None</beamAbsorb>
+			<showAbsorbed type="param">False</showAbsorbed>
+			<name type="param">plot06</name>
+			<drawOeArea type="param">False</drawOeArea>
+			<_object type="param">xrt.plotter.XYCPlot</_object>
+		</plot06>
+		<plot07 type="value">
+			<beam type="param">EndstationExitScreen_local</beam>
+			<rayFlag type="param">(1, 3)</rayFlag>
+			<xaxis type="prop">
+				<label type="param">x</label>
+				<unit type="param">mm</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">[-7.5, 7.5]</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</xaxis>
+			<yaxis type="prop">
+				<label type="param">z</label>
+				<unit type="param">mm</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">[-5, 5]</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</yaxis>
+			<caxis type="prop">
+				<label type="param">energy</label>
+				<unit type="param">eV</unit>
+				<factor type="param">None</factor>
+				<data type="param">auto</data>
+				<limits type="param">[7998, 8002]</limits>
+				<offset type="param">0</offset>
+				<bins type="param">128</bins>
+				<ppb type="param">2</ppb>
+				<density type="param">histogram</density>
+				<invertAxis type="param">False</invertAxis>
+				<outline type="param">0.5</outline>
+				<fwhmFormatStr type="param">%.1f</fwhmFormatStr>
+				<grid type="param">False</grid>
+				<_object type="param">xrt.plotter.XYCAxis</_object>
+			</caxis>
+			<aspect type="param">equal</aspect>
+			<xPos type="param">1</xPos>
+			<yPos type="param">1</yPos>
+			<ePos type="param">1</ePos>
+			<title type="param">07 - Beam at the table exit</title>
+			<invertColorMap type="param">False</invertColorMap>
+			<negative type="param">False</negative>
+			<showCornerLabels type="param">True</showCornerLabels>
+			<fluxKind type="param">total</fluxKind>
+			<fluxUnit type="param">auto</fluxUnit>
+			<fluxFormatStr type="param">%g</fluxFormatStr>
+			<contourLevels type="param">None</contourLevels>
+			<contourColors type="param">None</contourColors>
+			<contourFmt type="param">%.1f</contourFmt>
+			<contourFactor type="param">1.0</contourFactor>
+			<saveName type="param">None</saveName>
+			<persistentName type="param">None</persistentName>
+			<raycingParam type="param">0</raycingParam>
+			<beamState type="param">None</beamState>
+			<beamC type="param">None</beamC>
+			<beamAbsorb type="param">None</beamAbsorb>
+			<showAbsorbed type="param">False</showAbsorbed>
+			<name type="param">plot07</name>
+			<drawOeArea type="param">False</drawOeArea>
+			<_object type="param">xrt.plotter.XYCPlot</_object>
+		</plot07>
+	</plots>
+	<run_ray_tracing type="prop">
+		<_object type="param">xrt.runner.run_ray_tracing</_object>
+		<plots type="param">plots</plots>
+		<repeats type="param">10</repeats>
+		<updateEvery type="param">1</updateEvery>
+		<pickleEvery type="param">None</pickleEvery>
+		<energyRange type="param">None</energyRange>
+		<backend type="param">raycing</backend>
+		<beamLine type="param">BioXAS_Main_Kinematics</beamLine>
+		<threads type="param">1</threads>
+		<processes type="param">1</processes>
+		<generator type="param">None</generator>
+		<generatorArgs type="param">[]</generatorArgs>
+		<generatorKWargs type="param">auto</generatorKWargs>
+		<globalNorm type="param">0</globalNorm>
+		<afterScript type="param">None</afterScript>
+		<afterScriptArgs type="param">[]</afterScriptArgs>
+		<afterScriptKWargs type="param">{}</afterScriptKWargs>
+	</run_ray_tracing>
+<description>BioXAS Main with kinematics
+---------------------------
+
+The reference positions come from auto-aligning BioXAS_Main.xml with an
+on-axis 8 keV ray. The mounted optics follow their stages after alignment.
+
+After FEMask the beam passes through the 700 um and 50 um diamond
+positions in sequence, then through WhiteBeamSlits to M1. Each filter
+is independent. Set Diamond700um_Z and Diamond50um_Z to 0 mm to
+insert a plate or 12 mm to withdraw it. The default inserts only the
+50 um plate. Rays crossing both plates see 750 um of diamond.
+
+All six movable filters use overEdge='all'. Rays that miss both faces
+continue without attenuation by that plate. Plot 02 shows the exit
+footprint of the 50 um diamond only when that plate is in the beam.
+
+The source beam is at Z = 0 and the floor is at Z = -1400 mm.
+The source, copper mask and photon shutter are shown without stands.
+Both window flanges rest on one post downstream of the shutter.
+The shutter and windows retain their automatic beam alignment.
+
+Each blue block represents a steel support frame. For M1 and M2 the
+vertical jack positions in mm relative to the mirror center are
+HDA (UpstreamRight) at (+101.6, -619.125), HDB (UpstreamLeft) at
+(-101.6, -619.125) and HDC (Downstream) at (0, +619.125). The two X
+stages on each tripod approximate the tank translation and yaw.
+The midpoint of the M2 X slides is 175 mm upstream of the mirror.
+PreM2Screen is 900 mm upstream.
+
+The estimated support heights follow the photos. At zero travel the
+blue frame ends 350 mm below the M1 surface and 430 mm below the M2
+surface. Both assemblies use 118 mm jacks, a 42 mm support plate,
+110 mm X slides and a 30 mm platform. M1 faces up with its surface
+50 mm above the platform. M2 faces down 130 mm above its platform.
+
+M1 and M2 use the measured sagittal radii and the operating bends.
+M1 uses the measured 93 nm Rh coating. M2 uses the specified 100 nm
+Rh coating and assumes 2 angstroms RMS surface roughness after coating.
+
+DCM_Base models the wide vertical stage with a single central actuator.
+The lower plate stays on the blue pedestal. The upper plate carries
+CM_Slits and the Bragg disk through 40 mm of travel. The plate and
+pedestal dimensions are approximate.
+
+Set Bragg_disk in eV and rock X2 with X2_cradle in mrad.
+The model uses the pair nearest the Huber 430 axis in mo45100600.stp.
+At zero rock the X1 and X2 faces lie 2.38833 and 8.89073 mm from the
+axis on the same side (6.5024 mm gap).
+The 8 keV alignment keeps the original X1 beam intercept. X1 (mo45100669)
+uses the central 76.2 mm face within its full physical envelope. X2
+(mo45100701) has a 95.25 mm face. Glow shows simplified rectangular
+crystals and fixed supports.
+
+M2_Backing represents the top of the tank. M2 hangs underneath it.
+The PreM2_Z actuator sits on top and passes through the lid to carry
+PreM2Screen. Raise PreM2_Z to withdraw the paddle.
+
+After the photon shutter, the beam passes through a 25 um Be
+window with a 20 x 10 mm rectangular opening and a 150 um CVD diamond
+window. The CF40 flange limits the 16 mm diamond disk to a 12 mm clear
+diameter. Window locations (29100 and 29200 mm) and flange profiles
+are approximate.
+
+Three vertical stages support the 1600 x 1200 mm endstation table.
+Move Endstation_Upstream, Endstation_DownstreamLeft and
+Endstation_DownstreamRight equally to raise or lower the table
+without tilt. Each has +/-40 mm of travel about the 8 keV alignment.
+Differential motion adjusts pitch and roll. Leg positions are schematic.
+
+PreDBHRScreen_X and EndstationExitScreen_X move the screens independently.
+Each 10 mm high stage moves from 0 mm (centered on the beam) to +50 mm
+(withdrawn). Each detector records a 15 x 10 mm image. Its 3 mm wide
+aluminum frame moves with it and blocks rays striking the rim. Rays
+through the opening or outside the 21 x 16 mm frame continue downstream.
+
+Center the incoming spot at z = 0 on PreDBHRScreen. Its cross is 325 mm
+above the tabletop. Read the outgoing spot on EndstationExitScreen
+relative to the same height. Screen sizes and stations (29750 and
+31250 mm) are approximate. SampleScreen remains at 30650 mm.
+
+DBHR_Base is a single granite block on the endstation table.
+DBHR_pitch rotates both mirrors about the nominal DBHR1 surface center.
+DBHR1_Z and DBHR2_Z raise the mirrors independently along the platform's
+local Z axis. Both read zero at alignment. The +/-1 mm travel limits and
+support dimensions are illustrative.
+
+Four 10 x 10 mm aluminum filters hang immediately before JJslits.
+Their centers are 20 mm apart along the beam, from Y = 30240 to
+30300 mm. From upstream to downstream the controls are Al250um_Z,
+Al500um_Z, Al1000um_Z and Al10000um_Z. The number is the thickness
+in micrometers. Set any combination to 0 mm to insert those plates.
+At 20 mm they are fully withdrawn (default).
+
+At the nominal 0.2 deg grazing angle the two reflections lift the beam
+by about 1.22 mm. When changing pitch, adjust DBHR2_Z to recenter the
+footprint on DBHR2. The JJ slits are centered for the nominal setting.
+To check the direct beam, open the JJ slits vertically to +/-2 mm and
+set DBHR1_Z to -1 mm and DBHR2_Z to +1 mm at zero pitch offset.
+The exit and sample plots include rays passing over the mirrors.
+</description>
+</Project>
