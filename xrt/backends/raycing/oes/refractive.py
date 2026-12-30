@@ -4,7 +4,7 @@ import numpy as np
 import inspect
 
 from ... import raycing
-# from .. import sources as rs
+from .. import sources as rs
 
 from .dcm import DCM
 
@@ -13,11 +13,12 @@ class Plate(DCM):
     """Body with two surfaces. Derived from :class:`DCM` because it also has two
     interfaces but the parameters referring to the 2nd crystal are ignored.
 
-    With ``lostAsOver=True`` in :meth:`double_refract`, first-surface misses
-    are treated as over rays. Those that hit the second surface become lost;
-    those missing both surfaces remain over rays with their incident intensity.
+    Set ``overEdge='all'`` to let rays missing both faces pass unchanged as
+    over rays. Rays hitting only one face are lost. The two-surface model
+    does not trace refraction through the sides.
     """
 
+    _defaultOverEdge = ''
     # A plate miss can only be classified after checking both surfaces.
     _alarmPerSurface = False
     hiddenMethods = DCM.hiddenMethods + ['double_reflect']
@@ -35,10 +36,12 @@ class Plate(DCM):
         *wedgeAngle*: float
             Relative angular misorientation of the back plane.
 
+        *overEdge*: str
+            Defaults to ``''`` (no bypass). Specify edges in the local
+            coordinates of the entrance face, or ``'all'`` for all edges.
 
         """
         kwargs = self.__pop_kwargs(**kwargs)
-        kwargs.setdefault('overEdge', '')
         DCM.__init__(self, *args, **kwargs)
         self.cryst2perpTransl = -self.t
         self.cryst2pitch = self.wedgeAngle
@@ -168,6 +171,10 @@ class Plate(DCM):
     def assign_auto_material_kind(self, material):
         material.kind = 'plate'
 
+    def rays_good(self, x, y, z, is2ndXtal=False):
+        """Classify both faces in entrance coordinates. Exit x is reversed."""
+        return super().rays_good(-x if is2ndXtal else x, y, z)
+
     @staticmethod
     def _get_surface_footprint(beam):
         good = (beam.state == 1) | (beam.state == 2)
@@ -179,7 +186,7 @@ class Plate(DCM):
 
     @raycing.append_to_flow_decorator
     def double_refract(self, beam=None, needLocal=True,
-                       returnLocalAbsorbed=None, lostAsOver=False):
+                       returnLocalAbsorbed=None):
         """
         Returns the refracted beam in global and two local (if *needLocal*
         is true) systems.
@@ -195,12 +202,6 @@ class Plate(DCM):
             not be used as local-coordinate beams. xrtQook does not
             expose this option and ignores its value when importing
             layouts, using the default True.
-
-        *lostAsOver*: bool
-            If True, first-surface losses become over rays. They remain over
-            if they miss the second surface, or become lost if they hit it
-            (entry through a side). False preserves the usual classification.
-            This is a two-surface classification, not side-face propagation.
 
         *returnLocalAbsorbed*: None, int
             --DEPRECATED--
@@ -225,10 +226,16 @@ class Plate(DCM):
             if self.bl.flowSource != 'multiple_refract':
                 self.bl.flowSource = 'double_refract'
 
-        gb, lb1, lb2 = self.double_reflect(beam=beam, needLocal=needLocal,
-                                           fromVacuum1=True,
-                                           fromVacuum2=False,
-                                           lostAsOver=lostAsOver)
+        gb, lb1, lb2 = self.double_reflect(
+            beam=beam, needLocal=needLocal, fromVacuum2=False)
+
+        # Only a miss on both faces can bypass the plate.
+        over1 = lb1.state == 3
+        over2 = gb.state == 3
+        clipped = over1 ^ over2
+        gb.state[clipped] = lb2.state[clipped] = self.lostNum
+        if np.any(over1):
+            rs.copy_beam(gb, beam, over1)
 
         if self.alarmLevel is not None:
             raycing.check_alarm(self, beam.state > 0, gb, incidentBeam=beam)

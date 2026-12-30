@@ -945,6 +945,12 @@ class DynamicArgumentDelegate(QStyledItemDelegate):
                 self.openBeamInputDialog, QPersistentModelIndex(index),
                 beamChoices(index), button))
             return button
+        if editorHint is not None and editorHint.get('editor') == 'edges':
+            button = QPushButton('Select edges…', parent)
+            button.clicked.connect(partial(
+                self.openEdgeDialog, QPersistentModelIndex(index),
+                editorHint['choices'], button))
+            return button
         if editorHint is not None and editorHint.get('editor') == 'dict':
             btn = QPushButton('Edit...', parent)
             btn.clicked.connect(partial(self.openDictDialog, index,
@@ -1291,15 +1297,40 @@ class DynamicArgumentDelegate(QStyledItemDelegate):
             return self._createLineEditor(parent, argName)
 
     def openBeamInputDialog(self, index, choices, button):
+        def beam_value(selected):
+            return repr(selected) if len(selected) > 1 else (
+                selected[0] if selected else 'None')
+
+        self.openSelectionDialog(index, choices, button, 'Select input beams',
+                                 beam_input_ids, beam_value)
+
+    def openEdgeDialog(self, index, choices, button):
+        def edge_names(value):
+            edges = str(value).lower()
+            return tuple(edge for edge in choices
+                         if edges == 'all' or edge.lower() in edges)
+
+        def edge_value(selected):
+            if len(selected) == len(choices):
+                return 'all'
+            edges = ' '.join(edge for edge in choices if edge in selected)
+            return edges or 'none'
+
+        self.openSelectionDialog(
+            index, choices, button, 'Allow rays beyond selected edges',
+            edge_names, edge_value)
+
+    def openSelectionDialog(self, index, choices, button, title, parse,
+                            formatValue):
         if not index.isValid():
             return
-        selected = list(beam_input_ids(self._indexRawValue(QModelIndex(index))))
+        selected = parse(self._indexRawValue(QModelIndex(index)))
         dialog = QDialog(button.window())
-        dialog.setWindowTitle('Select input beams')
+        dialog.setWindowTitle(title)
         layout = QVBoxLayout(dialog)
-        beams = QListWidget(dialog)
+        items = QListWidget(dialog)
         for name in choices:
-            item = QListWidgetItem(name, beams)
+            item = QListWidgetItem(name, items)
             item.setCheckState(Qt.Checked if name in selected else Qt.Unchecked)
         selected = [name for name in selected if name in choices]
 
@@ -1314,15 +1345,14 @@ class DynamicArgumentDelegate(QStyledItemDelegate):
             if not index.isValid():
                 return
             modelIndex = QModelIndex(index)
-            current = beam_input_ids(self._indexRawValue(modelIndex))
+            current = parse(self._indexRawValue(modelIndex))
             if current == tuple(selected):
                 return
-            value = repr(selected) if len(selected) > 1 else (
-                selected[0] if selected else 'None')
-            self._setModelValue(index.model(), modelIndex, value)
+            self._setModelValue(
+                index.model(), modelIndex, formatValue(selected))
 
-        beams.itemChanged.connect(change_selection)
-        layout.addWidget(beams)
+        items.itemChanged.connect(change_selection)
+        layout.addWidget(items)
         buttons = QDialogButtonBox(
             QDialogButtonBox.Ok | QDialogButtonBox.Apply |
             QDialogButtonBox.Cancel, dialog)
@@ -1392,10 +1422,6 @@ class DynamicArgumentDelegate(QStyledItemDelegate):
                 editor.setEditText(value)
         elif isinstance(editor, QLineEdit):
             editor.setText(str(self._indexRawValue(index)))
-        elif isinstance(editor, QPushButton):
-            if editor.text() != 'Select beams…':
-                editor.setText('Edit...')
-#        elif isinstance(editor, QWidget):  # TODO: need better condition
         elif editor.property('fieldName') == 'kind':
             for cb in editor.cb:
                 cb.setChecked(str(cb.text()) in value)

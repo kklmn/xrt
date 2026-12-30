@@ -396,7 +396,12 @@ class XrtQook(QookScanMixin, XrtQookElements):
             for rootItem in (self.rootStageItem, self.rootBLItem):
                 self.iterateRename(rootItem, oldName, stage.name,
                                    rstages.MOUNT_REFERENCE_FIELDS)
-        for mountId in self.beamLine.stagesDict:
+        # importLayout resolves all mounts before adding the stage rows.
+        if '_object' in kwargs and oldName is not None and oldName == stage.name:
+            mountIds = (stageId,)
+        else:
+            mountIds = self.beamLine.stagesDict
+        for mountId in mountIds:
             self.updateBeamlineModel((mountId, {}))
 
         if self.blViewer is not None:

@@ -885,7 +885,10 @@ class BeamLine(object):
 
         for sourceid, rcv in receivers.items():
             if sourceid in self.flowU:
-                rcv.sort(key=lambda oid: distance(oid, sourceid), reverse=True)
+                # The final traversal is reversed. Reverse ties here too so
+                # coincident elements keep their order across stage updates.
+                rcv.sort(key=lambda oid: distance(oid, sourceid))
+                rcv.reverse()
 
         # In-place apertures filter the upstream beam read by farther
         # receivers. These dependencies also apply when receivers merge beams.

@@ -224,7 +224,13 @@ def append_to_flow(meth, bOut, frame):
     kwArgsOut = OrderedDict()
     for arg in argValues.args[1:]:
         if str(arg) == 'beam':
-            kwArgsIn[arg] = id(argValues.locals[arg])
+            beam = argValues.locals[arg]
+            if oe.bl._layoutLoaded:
+                # Shared layout inputs may be temporary copies. prepare_flow
+                # resolves names by the identity of the stored output beam.
+                parent = getattr(beam, 'parentId', None)
+                beam = oe.bl.beamsDictU.get(parent, {}).get('beamGlobal', beam)
+            kwArgsIn[arg] = id(beam)
         else:
             kwArgsIn[arg] = argValues.locals[arg]
 
@@ -1039,10 +1045,12 @@ def build_hist(beam, limits=None, isScreen=False, shape=[256, 256],
     returns only intensity histogram
     """
     shape = [int(val) for val in shape]  # sometimes arrives as float
-    good = (beam.state == 1) | (beam.state == 2)
     if isScreen:
+        # Rays that passed over an upstream element can still hit the detector.
+        good = beam.state > 0
         x, y, z = beam.x[good], beam.z[good], beam.y[good]
     else:
+        good = (beam.state == 1) | (beam.state == 2)
         x, y, z = beam.x[good], beam.y[good], beam.z[good]
     goodlen = len(beam.x[good])
     hist2dRGB = None

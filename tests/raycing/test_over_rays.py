@@ -13,10 +13,12 @@ class OverRayTest(unittest.TestCase):
         diamond = materials.Material('C', rho=3.5, kind='plate')
         withdrawn = oes.Plate(
             bl, center=[0., 13550., 12.], pitch=np.pi/2, t=0.7,
-            material=diamond, limPhysX=[-5., 5.], limPhysY=[-5., 5.])
+            material=diamond, limPhysX=[-5., 5.], limPhysY=[-5., 5.],
+            overEdge='all')
         inserted = oes.Plate(
             bl, center=[0., 13600., 0.], pitch=np.pi/2, t=0.05,
-            material=diamond, limPhysX=[-5., 5.], limPhysY=[-5., 5.])
+            material=diamond, limPhysX=[-5., 5.], limPhysY=[-5., 5.],
+            overEdge='all')
         beam = sources.Beam(5, forceState=1)
         beam.E[:] = 8000.
         beam.c[:] = np.linspace(-2e-4, 2e-4, 5)
@@ -26,10 +28,14 @@ class OverRayTest(unittest.TestCase):
         for needLocal in (True, False):
             with self.subTest(needLocal=needLocal):
                 bypass, _, _ = withdrawn.double_refract(
-                    beam, needLocal=needLocal, lostAsOver=True)
+                    beam, needLocal=needLocal)
                 np.testing.assert_array_equal(bypass.state, 3)
+                self.assertEqual(withdrawn.footprint, [])
+                for field in ('x', 'y', 'z', 'a', 'b', 'c', 'path', 'Jss'):
+                    np.testing.assert_array_equal(
+                        getattr(bypass, field), getattr(beam, field))
                 transmitted, _, _ = inserted.double_refract(
-                    bypass, needLocal=needLocal, lostAsOver=True)
+                    bypass, needLocal=needLocal)
                 np.testing.assert_array_equal(transmitted.state, 1)
                 np.testing.assert_allclose(transmitted.Jss, direct.Jss)
                 np.testing.assert_allclose(transmitted.path, direct.path)
@@ -45,6 +51,29 @@ class OverRayTest(unittest.TestCase):
         expected = [mirror.lostNum, 1, 3]
         np.testing.assert_array_equal(reflected.state, expected)
         np.testing.assert_array_equal(local.state, expected)
+
+    def test_selected_edges_use_the_same_frame_on_both_faces(self):
+        plate = oes.Plate(
+            raycing.BeamLine(), center=[0., 100., 0.], pitch=np.pi/2, t=1.,
+            limPhysX=[-2., 5.], limPhysY=[-4., 3.], overEdge='xMax yMin')
+        beam = sources.Beam(4, forceState=1)
+        beam.x[:] = [-3., 6., 0., 0.]
+        beam.z[:] = [0., 0., -5., 4.]
+        output, _, _ = plate.double_refract(beam)
+        np.testing.assert_array_equal(
+            output.state, [plate.lostNum, 3, 3, plate.lostNum])
+
+    def test_all_edges_on_nonrectangular_plates(self):
+        beam = sources.Beam(2, forceState=1)
+        beam.z[:] = [-6., 6.]
+        for shape in ('round', [[-5, -5], [5, -5], [0, 5]]):
+            with self.subTest(shape=shape):
+                plate = oes.Plate(
+                    raycing.BeamLine(), center=[0., 100., 0.], pitch=np.pi/2,
+                    t=1., shape=shape, limPhysX=[-5., 5.], limPhysY=[-5., 5.],
+                    overEdge='all')
+                output, _, _ = plate.double_refract(beam)
+                np.testing.assert_array_equal(output.state, 3)
 
 
 class PlateAlarmTest(unittest.TestCase):
@@ -88,7 +117,8 @@ class PlateAlarmTest(unittest.TestCase):
 
     def test_withdrawn_plate_raises_no_alarm(self):
         self.beam.x[:] = 6.
-        output, _, _ = self.plate.double_refract(self.beam, lostAsOver=True)
+        self.plate.overEdge = 'all'
+        output, _, _ = self.plate.double_refract(self.beam)
         np.testing.assert_array_equal(
             output.state, [-1001, self.plate.lostNum, 3, 3, 3])
         self.assertEqual(self.bl.alarms, [])
@@ -98,10 +128,18 @@ class PlateAlarmTest(unittest.TestCase):
         self.beam.c[2:4] = [-0.01, 0.01]
         self.beam.b[:] = np.sqrt(1. - self.beam.c**2)
         self.beam.z[2:] = [6.005, 3.995, 6.]
-        output, _, _ = self.plate.double_refract(
-            self.beam, needLocal=False, lostAsOver=True)
+        self.plate.overEdge = 'all'
         lost = self.plate.lostNum
-        np.testing.assert_array_equal(
-            output.state, [-1001, lost, lost, lost, 3])
-        self.assertEqual(len(self.bl.alarms), 1)
-        self.assertIn('66.67% of rays or 50.00% of flux', self.bl.alarms[0])
+        for needLocal in (True, False):
+            with self.subTest(needLocal=needLocal):
+                self.bl.alarms.clear()
+                output, _, local2 = self.plate.double_refract(
+                    self.beam, needLocal=needLocal)
+                np.testing.assert_array_equal(
+                    output.state, [-1001, lost, lost, lost, 3])
+                if needLocal:
+                    np.testing.assert_array_equal(
+                        local2.state, [0, 0, lost, lost, 3])
+                self.assertEqual(len(self.bl.alarms), 1)
+                self.assertIn('66.67% of rays or 50.00% of flux',
+                              self.bl.alarms[0])

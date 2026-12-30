@@ -108,6 +108,7 @@ def build_beamline(nrays=nrays, energy=energy):
         t=sampleThickness,
         limPhysX=tuple(xLimits),
         limPhysY=tuple(yLimits),
+        overEdge="all" if scanName == "rotation" else "",
         material=txmMaterial)
 
     beamLine.screen = rscreens.Screen(
@@ -129,8 +130,7 @@ def run_process(beamLine):
         }
 
     beamSampleGlobal, beamSampleLocal1, beamSampleLocal2 = \
-        beamLine.sample.double_refract(
-            beamSource, lostAsOver=(scanName == "rotation"))
+        beamLine.sample.double_refract(beamSource)
     beamScreenLocal = beamLine.screen.expose(beamSampleGlobal)
 
     return {

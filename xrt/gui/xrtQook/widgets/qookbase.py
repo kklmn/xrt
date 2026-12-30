@@ -3218,7 +3218,7 @@ class XrtQookBase(qt.QMainWindow):
         menu.exec_(self.stageTree.viewport().mapToGlobal(position))
 
     def getVal(self, value):
-        if str(value) == 'round':
+        if str(value) in ('round', 'all'):
             return str(value)
 
         try:

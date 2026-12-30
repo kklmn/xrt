@@ -40,7 +40,7 @@ allArguments = ['bl', 'name', 'center', 'bragg', 'pitch', 'roll', 'yaw',
                 'jack1', 'jack2', 'jack3', 'tx1', 'tx2', 'dx',
                 'limPhysX', 'limOptX', 'limPhysY', 'limOptY',
                 'limPhysX2', 'limPhysY2', 'limOptX2', 'limOptY2',
-                'isParametric', 'shape', 'gratingDensity', 'order',
+                'isParametric', 'shape', 'overEdge', 'gratingDensity', 'order',
                 'shouldCheckCenter', 'braggOffset',
                 'dxFacet', 'dyFacet', 'dxGap', 'dyGap', 'Rm',
                 'crossSection', 'Rs', 'R', 'r', 'r1', 'r2',
@@ -74,6 +74,7 @@ class OE(OEMainMethods):
     """The main base class for an optical element. It implements a generic flat
     mirror, crystal, multilayer or grating."""
     _renderOptionDefaults = dict(color=None, thickness=None)
+    _defaultOverEdge = 'yMax'
     hiddenMethods = ['multiple_reflect']
     cl_plist = ["center"]
     cl_local_z = """
@@ -98,6 +99,12 @@ class OE(OEMainMethods):
         return (float3)(y, atan2(x, z), sqrt(x*x + z*z));
     }"""
 
+    @classmethod
+    def get_argument_editor_hint(cls, argName):
+        if argName == 'overEdge':
+            return {'editor': 'edges', 'default': cls._defaultOverEdge,
+                    'choices': ('xMin', 'xMax', 'yMin', 'yMax')}
+
     def __init__(
         self, bl=None, name='', center=[0, 0, 0],
         pitch=0, roll=0, yaw=0, positionRoll=0, rotationSequence='RzRyRx',
@@ -111,7 +118,7 @@ class OE(OEMainMethods):
         gratingDensity=None, order=None, shouldCheckCenter=False,
         targetOpenCL=None, precisionOpenCL='float32',
         mount=None, mountOffset=None, renderColor='auto', renderOptions=None,
-        **kwargs):
+        overEdge=None, **kwargs):
         r"""
         *bl*: instance of :class:`~xrt.backends.raycing.BeamLine`
             Container for beamline elements. Optical elements are added to its
@@ -244,6 +251,15 @@ class OE(OEMainMethods):
             surface, see e.g. :class:`SurfaceOfRevolution` or
             :class:`EllipticalMirrorParam`.
 
+        *overEdge*: str
+            Rays missing a rectangular element beyond a selected physical edge
+            continue as over rays (state 3). Use any combination of ``xMin``,
+            ``xMax``, ``yMin`` and ``yMax`` in local coordinates, for example
+            ``'xMin xMax'``. Use ``''`` or ``'none'`` to disable bypass, or
+            ``'all'`` for the entire boundary, including round and polygonal
+            outlines. The default is ``'yMax'`` for a rectangular OE and
+            ``''`` for a plate.
+
         *gratingDensity*: None or list
             If material *kind* = 'grating', its density can be defined as list
             [axis, ρ\ :sub:`0`, *P*\ :sub:`0`, *P*\ :sub:`1`, ...],
@@ -348,7 +364,7 @@ class OE(OEMainMethods):
 
         self.isParametric = isParametric
         self.shape = shape
-        self.overEdge = kwargs['overEdge'] if 'overEdge' in kwargs else 'yMax'
+        self.overEdge = self._defaultOverEdge if overEdge is None else overEdge
 
         self.curSurface = 0
         self.surface = surface
@@ -1261,6 +1277,8 @@ class OE(OEMainMethods):
             surfOptY = self.surfOptY
 
         locState = np.ones(x.size, dtype=np.int32)
+        edges = str(self.overEdge).lower()
+        outsideState = 3 if edges == 'all' else self.lostNum
         if isinstance(self.shape, raycing.basestring):
             if self.shape.startswith('re'):
                 if surfOptX is not None:
@@ -1269,20 +1287,17 @@ class OE(OEMainMethods):
                 if surfOptY is not None:
                     locState[((surfPhysY[0] <= y) & (y < surfOptY[0])) |
                              ((surfOptY[1] <= y) & (y < surfPhysY[1]))] = 2
-                ovE = str(getattr(self, 'overEdge', 'yMax')).lower()
                 outside = (x < surfPhysX[0]) | (x > surfPhysX[1]) |\
                     (y < surfPhysY[0]) | (y > surfPhysY[1])
-                over = np.zeros_like(outside)
-                if 'xmin' in ovE:
-                    over |= x < surfPhysX[0]
-                if 'xmax' in ovE:
-                    over |= x > surfPhysX[1]
-                if 'ymin' in ovE:
-                    over |= y < surfPhysY[0]
-                if 'ymax' in ovE:
-                    over |= y > surfPhysY[1]
-                locState[outside] = self.lostNum
-                locState[over] = 3
+                locState[outside] = outsideState
+                if 'xmin' in edges:
+                    locState[x < surfPhysX[0]] = 3
+                if 'xmax' in edges:
+                    locState[x > surfPhysX[1]] = 3
+                if 'ymin' in edges:
+                    locState[y < surfPhysY[0]] = 3
+                if 'ymax' in edges:
+                    locState[y > surfPhysY[1]] = 3
             elif self.shape.startswith('ro'):
                 centerX = (surfPhysX[0]+surfPhysX[1]) * 0.5
                 if np.isnan(centerX):
@@ -1299,12 +1314,13 @@ class OE(OEMainMethods):
                 if not np.isinf(radiusX):
                     locState[((x-centerX)/radiusX)**2 +
                              ((y-centerY)/radiusY)**2 > 1] =\
-                        self.lostNum
+                        outsideState
         elif isinstance(self.shape, list):
             footprint = mpl.path.Path(self.shape)
-            locState[:] = footprint.contains_points(np.column_stack((x, y)))
-            locState[(locState == 0) & (y < surfPhysY[0])] = self.lostNum
-            locState[locState == 0] = 3
+            outside = ~footprint.contains_points(np.column_stack((x, y)))
+            locState[outside] = outsideState
+            if 'ymax' in edges:
+                locState[outside & (y >= surfPhysY[0])] = 3
         else:
             raise ValueError('Unknown shape of OE {0}!'.format(self.name))
         return locState

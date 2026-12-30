@@ -1449,18 +1449,28 @@ class OEMesh3D():
                     aheight = defaultHalfSpan
                     acenterY = 0.
 
-                if str(nsIndex) == 'left':
-                    xLimits = [blades['left'] - btX, blades['left']]
+                # Finite mask edges can be asymmetric. Use the configured
+                # blade width for slits and for any unbounded mask edges.
+                outer = getattr(self.oe, 'outerLimits', None)
+                edges = {}
+                if renderStyle == 'mask' and outer:
+                    edges = {k: v for k, v in outer.items() if np.isfinite(v)}
+
+                side = str(nsIndex)
+                edge = blades[side]
+                if side in ('left', 'right'):
+                    if side == 'left':
+                        xLimits = [edges.get(side, edge - btX), edge]
+                    else:
+                        xLimits = [edge, edges.get(side, edge + btX)]
                     yLimits = [acenterY - aheight, acenterY + aheight]
-                elif str(nsIndex) == 'right':
-                    xLimits = [blades['right'], blades['right'] + btX]
-                    yLimits = [acenterY - aheight, acenterY + aheight]
-                elif str(nsIndex) == 'bottom':
-                    xLimits = [acenterX - awidth, acenterX + awidth]
-                    yLimits = [blades['bottom'] - btY, blades['bottom']]
-                elif str(nsIndex) == 'top':
-                    xLimits = [acenterX - awidth, acenterX + awidth]
-                    yLimits = [blades['top'], blades['top'] + btY]
+                else:
+                    xLimits = [edges.get('left', acenterX - awidth),
+                               edges.get('right', acenterX + awidth)]
+                    if side == 'bottom':
+                        yLimits = [edges.get(side, edge - btY), edge]
+                    else:
+                        yLimits = [edge, edges.get(side, edge + btY)]
                 yDim = 2
         elif is2ndXtal:
             xLimits = list(getattr(

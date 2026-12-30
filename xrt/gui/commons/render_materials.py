@@ -37,6 +37,7 @@ _SURFACES = {
     'Aluminum': ((0.916, 0.923, 0.924), 0., None),
     'Aluminum (machined)': ((0.916, 0.923, 0.924), 0.42, None),
     'Aluminum (black anodized)': ((0.05, 0.05, 0.05), 0.3, 1.5),
+    'Aluminum (blue anodized)': ((0., 0., 0.6), 0.3, 1.5),
     'Aluminum (red anodized)': ((0.6, 0., 0.), 0.3, 1.5),
     'Brass': ((0.91, 0.778, 0.423), 0., None),
     'Cast Iron': ((0.027, 0.026, 0.026), 0.3, None),
